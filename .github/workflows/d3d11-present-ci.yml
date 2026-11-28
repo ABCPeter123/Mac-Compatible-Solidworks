@@ -10,6 +10,7 @@ on:
       - 'scripts/dxmt_macos_trial.py'
       - 'scripts/dxvk_macos_trial.py'
       - 'probes/metal_feature_probe.swift'
+      - 'scripts/dxmt_window_abi_audit.py'
       - 'tests/test_dxvk_macos_trial.py'
       - 'tests/test_magevk_backend_trial.py'
 permissions:
@@ -42,6 +43,9 @@ jobs:
           $lines = & build\d3d11_present_probe.exe
           $lines | Write-Output
           if ($LASTEXITCODE -ne 0 -or $lines -notcontains 'SWCOMPAT_D3D_PROBE=COMPLETE' -or $lines -notcontains 'SWCOMPAT_D3D_WARP_TEXTURE=MATCH') { throw "Native reference not established" }
+          $d2d = & build\d3d11_present_probe.exe --d2d-only
+          $d2d | Write-Output
+          if ($LASTEXITCODE -ne 0 -or $d2d -notcontains 'SWCOMPAT_D3D_D2DOFF_TEXTURE=MATCH') { throw "Native Direct2D reference not established" }
       - uses: actions/upload-artifact@v4
         with:
           name: self-authored-d3d11-present-control
@@ -83,6 +87,9 @@ jobs:
           echo "SWCOMPAT_WINE=$WINE_BIN" >> "$GITHUB_ENV"
           echo "WINEMSYNC=1" >> "$GITHUB_ENV"
           echo "MAGE_BACKGROUND_EXE=rundll32.exe:services.exe:explorer.exe:conhost.exe" >> "$GITHUB_ENV"
+      - name: Inspect native Wine window exports before attempting DXMT
+        shell: bash
+        run: python3 -m scripts.dxmt_window_abi_audit
       - name: Initialize fresh disposable prefix with same engine and Win11 profile
         shell: bash
         run: |
