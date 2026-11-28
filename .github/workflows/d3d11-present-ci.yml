@@ -7,6 +7,7 @@ on:
       - '.github/workflows/d3d11-present-ci.yml'
       - 'scripts/magevk_backend_trial.py'
       - 'scripts/d3d11_backend_matrix.py'
+      - 'scripts/dxvk_macos_trial.py'
       - 'tests/test_magevk_backend_trial.py'
 permissions:
   contents: read
@@ -47,7 +48,7 @@ jobs:
   wiage-control:
     needs: windows-control
     runs-on: macos-26
-    timeout-minutes: 15
+    timeout-minutes: 22
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -93,11 +94,13 @@ jobs:
           set -euo pipefail
           curl --fail --location --retry 3 --max-time 300 --output "$RUNNER_TEMP/magevk-lib.tar.gz" \
             "https://github.com/dttdrv/mage/releases/download/preview-2026-08-02/magevk-lib.tar.gz"
-      - name: Compare default GL original Vulkan and authenticated replacement Vulkan
+      - name: Compare original Vulkan feature levels and macOS DXVK
         shell: bash
         run: |
           set -euo pipefail
-          python3 -m scripts.d3d11_backend_matrix --profiles default gl vulkan_original vulkan
+          curl --fail --location --retry 3 --max-time 120 --output "$RUNNER_TEMP/dxvk-macos.tar.gz" \
+            "https://github.com/Gcenx/DXVK-macOS/releases/download/v1.10.3-20230507-repack/dxvk-macOS-async-v1.10.3-20230507-repack-builtin.tar.gz"
+          python3 -m scripts.d3d11_backend_matrix --profiles vulkan_original dxvk
       - uses: actions/upload-artifact@v4
         if: always()
         with:
