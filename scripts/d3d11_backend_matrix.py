@@ -24,6 +24,9 @@ def main():
         raise ValueError("Alternative backend must be the last, unique profile")
     # Each completed iteration proves its own shutdown. Do not issue a
     # second -k against an already quiesced Wine server.
+    # Start a known session first; initialization can leave an already-exited server.
+    if wineboot_restart(wine, prefix) != "COMPLETED":
+        raise ValueError("Unable to establish initial isolated graphics session")
     if not _terminate_private_setup_wineserver(wine, prefix):
         raise ValueError("Unable to quiesce initial isolated graphics prefix")
     for profile in args.profiles:

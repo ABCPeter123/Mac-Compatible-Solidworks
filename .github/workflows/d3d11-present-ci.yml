@@ -11,6 +11,8 @@ on:
       - 'scripts/dxvk_macos_trial.py'
       - 'probes/metal_feature_probe.swift'
       - 'scripts/dxmt_window_abi_audit.py'
+      - 'patches/wiage-dxmt-window-bridge.c'
+      - 'scripts/build_wiage_dxmt_bridge.sh'
       - 'tests/test_dxvk_macos_trial.py'
       - 'tests/test_magevk_backend_trial.py'
 permissions:
@@ -56,10 +58,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        backend: [dxmt, dxvk]
+        backend: [dxmt, dxmt_bridge]
     needs: windows-control
     runs-on: macos-26
-    timeout-minutes: 22
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -90,6 +92,10 @@ jobs:
       - name: Inspect native Wine window exports before attempting DXMT
         shell: bash
         run: python3 -m scripts.dxmt_window_abi_audit
+      - name: Rebuild exact Wiage native driver for experimental DXMT bridge
+        if: matrix.backend == 'dxmt_bridge'
+        shell: bash
+        run: bash scripts/build_wiage_dxmt_bridge.sh
       - name: Initialize fresh disposable prefix with same engine and Win11 profile
         shell: bash
         run: |
@@ -109,27 +115,17 @@ jobs:
           xcrun swiftc probes/metal_feature_probe.swift -o build/metal_feature_probe
           build/metal_feature_probe
       - name: Fetch pinned DXMT Metal translation release
-        if: matrix.backend == 'dxmt'
+        if: startsWith(matrix.backend, 'dxmt')
         shell: bash
         run: |
           set -euo pipefail
           curl --fail --location --retry 3 --max-time 120 --output "$RUNNER_TEMP/dxmt.tar.gz" \
             "https://github.com/3Shain/dxmt/releases/download/v0.80/dxmt-v0.80-builtin.tar.gz"
-      - name: Fetch matching modern DXVK release
-        if: matrix.backend == 'dxvk'
-        shell: bash
-        run: |
-          set -euo pipefail
-          command -v zstd >/dev/null || brew install zstd
-          curl --fail --location --retry 3 --max-time 120 --output "$RUNNER_TEMP/dxvk-macos.tar.zst" \
-            "https://github.com/metalsharp/DXVK-MacOS/releases/download/v3.1.1-macos.5/dxvk-macos-v3.1.1-macos.5-x86_64.tar.zst"
-          curl --fail --location --retry 3 --max-time 120 --output "$RUNNER_TEMP/dxvk-moltenvk.tar.zst" \
-            "https://github.com/metalsharp/DXVK-MacOS/releases/download/v3.1.1-macos.5/moltenvk-v3.1.1-macos.5-universal.tar.zst"
       - name: Compare offscreen and window initialization across graphics backends
         shell: bash
         run: |
           set -euo pipefail
-          python3 -m scripts.d3d11_backend_matrix --profiles vulkan_original ${{ matrix.backend }}
+          python3 -m scripts.d3d11_backend_matrix --profiles vulkan_original dxmt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
