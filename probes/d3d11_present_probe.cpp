@@ -9,6 +9,7 @@
 #include <wrl/client.h>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 using Microsoft::WRL::ComPtr;
 static void report(const char *driver,const char *stage,HRESULT hr) {
     printf("SWCOMPAT_D3D_%s_%s=%08lX\n",driver,stage,static_cast<unsigned long>(static_cast<DWORD>(hr)));
@@ -27,6 +28,7 @@ static void run(const char *name,D3D_DRIVER_TYPE driver,HWND w){
     sd.BufferDesc.Width=320; sd.BufferDesc.Height=240; sd.BufferDesc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;
     sd.SampleDesc.Count=1; sd.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;
     sd.BufferCount=2; sd.OutputWindow=w; sd.Windowed=TRUE; sd.SwapEffect=DXGI_SWAP_EFFECT_DISCARD;
+    printf("SWCOMPAT_D3D_PHASE=%s_SWAPCHAIN_BEGIN\n",name);fflush(stdout);
     HRESULT h=D3D11CreateDeviceAndSwapChain(nullptr,driver,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&sd,&swap,&dev,nullptr,&ctx);
     report(name,"CREATE",h); if(FAILED(h)||!dev||!ctx||!swap)return;
     ComPtr<ID3D11Texture2D> back,staging; ComPtr<ID3D11RenderTargetView> view;
@@ -154,7 +156,48 @@ static void run_composition(HWND w){
     fflush(stdout);
 }
 
-int main(){
+// Run independently of HWND and swapchain creation, so a driver abort
+// during presentation cannot conceal successful offscreen initialization.
+static int device_only(){
+    puts("SWCOMPAT_D3D_PHASE=OFFSCREEN_BEGIN");fflush(stdout);
+    ComPtr<ID3D11Device> dev;ComPtr<ID3D11DeviceContext> ctx;
+    const D3D_FEATURE_LEVEL levels[]={D3D_FEATURE_LEVEL_11_0,D3D_FEATURE_LEVEL_10_1,
+        D3D_FEATURE_LEVEL_10_0,D3D_FEATURE_LEVEL_9_3};
+    D3D_FEATURE_LEVEL actual=static_cast<D3D_FEATURE_LEVEL>(0);
+    HRESULT h=D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+        levels,4,D3D11_SDK_VERSION,&dev,&actual,&ctx);
+    report("OFFSCREEN","CREATE",h);
+    if(FAILED(h)||!dev||!ctx)return 0;
+    report("OFFSCREEN","DEVICE_LEVEL",static_cast<HRESULT>(actual));
+    D3D11_TEXTURE2D_DESC desc={};desc.Width=16;desc.Height=16;desc.MipLevels=1;desc.ArraySize=1;
+    desc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;desc.SampleDesc.Count=1;
+    desc.Usage=D3D11_USAGE_DEFAULT;desc.BindFlags=D3D11_BIND_RENDER_TARGET;
+    ComPtr<ID3D11Texture2D> texture,staging;ComPtr<ID3D11RenderTargetView> target;
+    h=dev->CreateTexture2D(&desc,nullptr,&texture);report("OFFSCREEN","TARGET",h);
+    if(FAILED(h)||!texture)return 0;
+    h=dev->CreateRenderTargetView(texture.Get(),nullptr,&target);report("OFFSCREEN","RENDER_TARGET",h);
+    if(FAILED(h)||!target)return 0;
+    desc.Usage=D3D11_USAGE_STAGING;desc.BindFlags=0;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    h=dev->CreateTexture2D(&desc,nullptr,&staging);report("OFFSCREEN","STAGING",h);
+    if(FAILED(h)||!staging)return 0;
+    const float c[]={19.f/255,83.f/255,147.f/255,1.f};
+    ctx->ClearRenderTargetView(target.Get(),c);ctx->CopyResource(staging.Get(),texture.Get());
+    D3D11_MAPPED_SUBRESOURCE mapped={};h=ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&mapped);
+    report("OFFSCREEN","MAP",h);
+    bool match=false;
+    if(SUCCEEDED(h)){
+        const auto p=static_cast<const BYTE*>(mapped.pData);
+        match=p&&mapped.RowPitch>=64&&channel_matches(p[0],19)&&channel_matches(p[1],83)&&channel_matches(p[2],147)&&p[3]>=253;
+        ctx->Unmap(staging.Get(),0);
+    }
+    printf("SWCOMPAT_D3D_OFFSCREEN_TEXTURE=%s\n",match?"MATCH":"NOT_VERIFIED");fflush(stdout);
+    puts("SWCOMPAT_D3D_PHASE=OFFSCREEN_COMPLETE");fflush(stdout);return 0;
+}
+
+int main(int argc,char **argv){
+    if(argc==2 && std::strcmp(argv[1],"--device-only")==0)return device_only();
+    if(argc!=1)return 2;
+    puts("SWCOMPAT_D3D_PHASE=WINDOW_BEGIN");fflush(stdout);
     WNDCLASSW wc={};wc.lpfnWndProc=wndproc;wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=L"SWCompatSyntheticD3D11";
     if(!RegisterClassW(&wc))return 2;
     HWND w=CreateWindowExW(0,wc.lpszClassName,L"Synthetic D3D11 control",WS_OVERLAPPEDWINDOW,100,100,360,300,nullptr,nullptr,wc.hInstance,nullptr);
