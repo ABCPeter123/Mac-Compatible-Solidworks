@@ -99,7 +99,7 @@ jobs:
           curl --fail --location --retry 3 --max-time 300 --output "$RUNNER_TEMP/magevk-lib.tar.gz" \
             "https://github.com/dttdrv/mage/releases/download/preview-2026-08-02/magevk-lib.tar.gz"
           python3 -m scripts.magevk_backend_trial
-          lipo -verify_arch x86_64 "$RUNNER_TEMP/magevk-pinned/libMoltenVK.dylib"
+          lipo "$RUNNER_TEMP/magevk-pinned/libMoltenVK.dylib" -verify_arch x86_64
       - name: Test WineD3D Vulkan using the authenticated matching MageVK library
         shell: bash
         run: |
