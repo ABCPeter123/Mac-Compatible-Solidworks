@@ -1,42 +1,56 @@
-"""Test checksum-pinned macOS DXVK in a fresh, private Wine graphics session."""
+"""Test a matched, checksum-pinned macOS DXVK and MoltenVK pair in private CI."""
 import hashlib
 import os
 from pathlib import Path, PurePosixPath
 import shutil
+import subprocess
 import tarfile
 from scripts.netfx481_trial import validate_prefix
+from scripts.magevk_backend_trial import wire_loader
+from scripts.installer_media_preflight import analyze_pe
 
-DIGEST = "810b1e5caf8ce975b784fae866a130ad23fa0ea233b0e5609cbc4a45f3ef6f00"
+DXVK_DIGEST = "793a0f002585f483351e45f1d4ead23115c1e8ae04a75b0c1c1b1dba6c689666"
+MVK_DIGEST = "ba66e8b8ffb94b1553cf9eff1a92c32cac4e3331ab998bcff20b08f896693309"
 NAMES = {"d3d11.dll", "dxgi.dll", "d3d10core.dll"}
 
 
-def prepare(archive: Path, destination: Path):
+def unpack(archive: Path, destination: Path, names: set[str], digest: str):
     if archive.is_symlink() or not archive.is_file() or destination.exists():
-        raise ValueError("Require fresh private DXVK staging")
+        raise ValueError("Require regular archive and fresh staging")
     with archive.open("rb") as src:
-        if hashlib.file_digest(src, "sha256").hexdigest() != DIGEST:
-            raise ValueError("DXVK archive digest mismatch")
-    with tarfile.open(archive, "r:gz") as tar:
-        selected = {}
-        for item in tar:
-            p = PurePosixPath(item.name)
-            if p.is_absolute() or ".." in p.parts:
-                raise ValueError("Unsafe archive")
-            if p.name.lower() not in NAMES or not item.isfile() or not any(x in ("x64", "x86_64") for x in p.parts):
-                continue
-            name = p.name.lower()
-            if name in selected or not 1024 <= item.size <= 32*1024*1024:
-                raise ValueError("Unexpected DXVK DLL")
-            selected[name] = item
-        if set(selected) != NAMES:
-            raise ValueError("Missing DXVK x64 files")
-        destination.mkdir(parents=True)
-        for name, item in selected.items():
-            with tar.extractfile(item) as src, (destination/name).open("xb") as out:
-                shutil.copyfileobj(src, out)
-            from scripts.installer_media_preflight import analyze_pe
-            if analyze_pe(destination/name).get("architecture") != "x64":
-                raise ValueError("DXVK DLL architecture mismatch")
+        if hashlib.file_digest(src, "sha256").hexdigest() != digest:
+            raise ValueError("Archive digest mismatch")
+    # Python 3.12 does not support zstd tarfiles directly. Use zstd only
+    # after authenticating the compressed bytes; never unpack member paths.
+    expanded = archive.with_suffix(".verified.tar")
+    if expanded.exists() or expanded.is_symlink():
+        raise ValueError("Unexpected existing temporary tar")
+    try:
+        subprocess.run(["zstd", "-d", "--quiet", "-o", str(expanded), str(archive)],
+                       check=True, timeout=60)
+        if expanded.stat().st_size > 256*1024*1024:
+            raise ValueError("Oversized release tar")
+        with tarfile.open(expanded, "r:") as tar:
+            selected = {}
+            for item in tar:
+                p = PurePosixPath(item.name)
+                if p.is_absolute() or ".." in p.parts:
+                    raise ValueError("Unsafe archive")
+                if p.name not in names or not item.isfile():
+                    continue
+                if p.name in selected or not 1024 <= item.size <= 128*1024*1024:
+                    raise ValueError("Unexpected release library")
+                selected[p.name] = item
+            if set(selected) != names:
+                raise ValueError("Missing expected release libraries")
+            destination.mkdir(parents=True)
+            for name, item in selected.items():
+                with tar.extractfile(item) as src, (destination/name).open("xb") as out:
+                    shutil.copyfileobj(src, out)
+                if (destination/name).stat().st_size != item.size:
+                    raise ValueError("Incomplete library")
+    finally:
+        expanded.unlink(missing_ok=True)
 
 
 def main():
@@ -46,7 +60,17 @@ def main():
     if prefix.is_symlink() or prefix.resolve() != prefix:
         raise ValueError("Disposable graphics prefix required")
     dst = root/"dxvk-macos-staged"
-    prepare(root/"dxvk-macos.tar.gz", dst)
+    mvk = root/"dxvk-moltenvk-staged"
+    unpack(root/"dxvk-macos.tar.zst", dst, NAMES, DXVK_DIGEST)
+    unpack(root/"dxvk-moltenvk.tar.zst", mvk, {"libMoltenVK.dylib"}, MVK_DIGEST)
+    for name in NAMES:
+        if analyze_pe(dst/name).get("architecture") != "x64":
+            raise ValueError("DXVK DLL architecture mismatch")
+    lib = mvk/"libMoltenVK.dylib"
+    subprocess.run(["lipo", str(lib), "-verify_arch", "x86_64"], check=True)
+    engine = root/"msxml3-wine-build"/"wiage"
+    if engine.is_symlink() or engine.resolve() != engine:
+        raise ValueError("Private engine required")
     system = prefix/"drive_c/windows/system32"
     if not system.is_dir() or not system.resolve().is_relative_to(prefix):
         raise ValueError("Private system32 required")
@@ -55,11 +79,12 @@ def main():
         backup = system/(name+".swcompat-original")
         if backup.exists() or backup.is_symlink() or not target.is_file():
             raise ValueError("Unexpected existing DLL state")
+    wire_loader(engine, lib)
     for name in sorted(NAMES):
         target = system/name
         target.rename(system/(name+".swcompat-original"))
         shutil.copyfile(dst/name,target)
-    print("Verified x64 DXVK files installed in disposable prefix")
+    print("Verified matched x64 DXVK 3.1.1-macos.5 and MoltenVK installed in disposable CI")
 
 
 if __name__ == "__main__":

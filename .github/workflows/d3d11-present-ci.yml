@@ -8,6 +8,7 @@ on:
       - 'scripts/magevk_backend_trial.py'
       - 'scripts/d3d11_backend_matrix.py'
       - 'scripts/dxvk_macos_trial.py'
+      - 'tests/test_dxvk_macos_trial.py'
       - 'tests/test_magevk_backend_trial.py'
 permissions:
   contents: read
@@ -88,18 +89,19 @@ jobs:
           touch "$PREFIX/.swcompat-netfx481-disposable"
           python3 -m scripts.netfx40_prefix_readiness --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" --output build/wiage-webview-prefix.json --agree-disposable-prefix
           python3 -m swcompat --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" --logs-dir "$RUNNER_TEMP/wiage-webview-logs" set-winver win11
-      - name: Fetch matching upstream MageVK library for the final isolated profile
+      - name: Fetch matching DXVK and MoltenVK x64 release
         shell: bash
         run: |
           set -euo pipefail
-          curl --fail --location --retry 3 --max-time 300 --output "$RUNNER_TEMP/magevk-lib.tar.gz" \
-            "https://github.com/dttdrv/mage/releases/download/preview-2026-08-02/magevk-lib.tar.gz"
-      - name: Compare original Vulkan feature levels and macOS DXVK
+          command -v zstd >/dev/null || brew install zstd
+          curl --fail --location --retry 3 --max-time 120 --output "$RUNNER_TEMP/dxvk-macos.tar.zst" \
+            "https://github.com/metalsharp/DXVK-MacOS/releases/download/v3.1.1-macos.5/dxvk-macos-v3.1.1-macos.5-x86_64.tar.zst"
+          curl --fail --location --retry 3 --max-time 120 --output "$RUNNER_TEMP/dxvk-moltenvk.tar.zst" \
+            "https://github.com/metalsharp/DXVK-MacOS/releases/download/v3.1.1-macos.5/moltenvk-v3.1.1-macos.5-universal.tar.zst"
+      - name: Compare original Vulkan feature levels and matched modern DXVK
         shell: bash
         run: |
           set -euo pipefail
-          curl --fail --location --retry 3 --max-time 120 --output "$RUNNER_TEMP/dxvk-macos.tar.gz" \
-            "https://github.com/Gcenx/DXVK-macOS/releases/download/v1.10.3-20230507-repack/dxvk-macOS-async-v1.10.3-20230507-repack-builtin.tar.gz"
           python3 -m scripts.d3d11_backend_matrix --profiles vulkan_original dxvk
       - uses: actions/upload-artifact@v4
         if: always()
