@@ -28,7 +28,7 @@ jobs:
           $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           if (!$vs) { throw "MSVC missing" }
           $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat"
-          $cmdText = "@echo off`r`ncall `"$vcvars`"`r`ncl /nologo /W4 /O2 /EHsc /std:c++17 /Fe:build\d3d11_present_probe.exe probes\d3d11_present_probe.cpp d3d11.lib dxgi.lib dwmapi.lib user32.lib gdi32.lib`r`nexit /b %errorlevel%`r`n"
+          $cmdText = "@echo off`r`ncall `"$vcvars`"`r`ncl /nologo /W4 /O2 /EHsc /std:c++17 /Fe:build\d3d11_present_probe.exe probes\d3d11_present_probe.cpp d3d11.lib dxgi.lib dwmapi.lib user32.lib gdi32.lib d2d1.lib`r`nexit /b %errorlevel%`r`n"
           Set-Content -LiteralPath build/compile-d3d.cmd -Value $cmdText -Encoding ascii
           & cmd.exe /d /c build\compile-d3d.cmd
           if ($LASTEXITCODE -ne 0) { throw "D3D11 compile failed" }

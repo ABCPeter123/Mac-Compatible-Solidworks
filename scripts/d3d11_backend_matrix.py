@@ -9,7 +9,7 @@ from scripts.netfx40_legacy import _terminate_private_setup_wineserver
 from scripts.netfx481_trial import wineboot_restart
 from scripts.magevk_backend_trial import main as install_magevk
 
-MARKER = re.compile(r"SWCOMPAT_D3D_(?:HARDWARE|WARP|DWM|DCOMP)_(?:CREATE|TARGET|STAGING|MAP|PRESENT|DEVICE_REMOVED|QUERY|LOAD|HARDWARE|WARP|DXGI_DEVICE|VISUAL|FACTORY|SWAPCHAIN|CONTENT|ROOT|RENDER_TARGET|COMMIT)=[0-9A-F]{8}|SWCOMPAT_D3D_(?:HARDWARE|WARP|DCOMP)_(?:TEXTURE|WINDOW)=(?:MATCH|NOT_VERIFIED|NO_MATCH|API_FAILED)|SWCOMPAT_D3D_DWM_ENABLED=(?:YES|NO|UNKNOWN)|SWCOMPAT_D3D_PROBE=COMPLETE")
+MARKER = re.compile(r"SWCOMPAT_D3D_(?:HARDWARE|WARP|DWM|DCOMP|D2D)_(?:CREATE|TARGET|STAGING|MAP|PRESENT|DEVICE_REMOVED|QUERY|LOAD|HARDWARE|WARP|DXGI_DEVICE|VISUAL|FACTORY|SWAPCHAIN|CONTENT|ROOT|RENDER_TARGET|COMMIT|SWAP_DEVICE|CONTEXT|INTEROP)=[0-9A-F]{8}|SWCOMPAT_D3D_(?:HARDWARE|WARP|DCOMP)_(?:TEXTURE|WINDOW)=(?:MATCH|NOT_VERIFIED|NO_MATCH|API_FAILED)|SWCOMPAT_D3D_DWM_ENABLED=(?:YES|NO|UNKNOWN)|SWCOMPAT_D3D_PROBE=COMPLETE")
 
 def main():
     parser = argparse.ArgumentParser()
@@ -31,7 +31,7 @@ def main():
             subprocess.run(["lipo", str(library), "-verify_arch", "x86_64"], check=True)
         if wineboot_restart(wine, prefix) != "COMPLETED":
             raise ValueError("Unable to restart isolated graphics prefix")
-        env = dict(os.environ, WINEPREFIX=str(prefix), WINEARCH="win64", WINEDEBUG="-all,err+winediag,err+wined3d,err+vulkan")
+        env = dict(os.environ, WINEPREFIX=str(prefix), WINEARCH="win64", WINEDEBUG="-all,err+winediag,err+wined3d,err+vulkan,err+dcomp,err+d2d,warn+d2d")
         env.pop("WINE_D3D_CONFIG", None)
         if profile != "default":
             env["WINE_D3D_CONFIG"] = "renderer=" + ("vulkan" if profile.startswith("vulkan") else profile)
@@ -47,6 +47,16 @@ def main():
         decoded = raw.decode("ascii", "replace") if len(raw) <= 65536 else ""
         print("Graphics profile:", profile, "exit:", rc)
         print("Wine renderer selection:", "VULKAN" if "Using the Vulkan renderer." in decoded else "OPENGL" if "Using the OpenGL renderer." in decoded else "NOT_OBSERVED")
+        categories = {
+            "D2D_DEVICE": "Failed to create a D2D device,",
+            "D2D_CONTEXT": "Failed to create a D2D device context,",
+            "D2D_INTEROP": "Failed to get a ID2D1GdiInteropRenderTarget,",
+            "D3D11_CONTEXT_STATE": "Failed to create device context state,",
+            "D2D_INPUT_LAYOUT": "Failed to create input layout",
+            "D2D_VERTEX_SHADER": "Failed to create vertex shader",
+            "D2D_SHADER_COMPILE": "Failed to compile",
+        }
+        print("Graphics failure categories:", ",".join(k for k,v in categories.items() if v in decoded) or "NONE_OBSERVED")
         print("\n".join(safe))
         Path("build/d3d11-present-" + profile + "-sanitized.txt").write_text("\n".join(safe)+"\n", encoding="ascii")
         complete = (rc == 0 and safe.count("SWCOMPAT_D3D_PROBE=COMPLETE") == 1
