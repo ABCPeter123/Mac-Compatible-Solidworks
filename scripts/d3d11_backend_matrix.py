@@ -8,19 +8,19 @@ import tempfile
 from scripts.netfx40_legacy import _terminate_private_setup_wineserver
 from scripts.netfx481_trial import wineboot_restart
 from scripts.magevk_backend_trial import main as install_magevk
-from scripts.dxvk_macos_trial import main as install_dxvk
+from scripts.dxmt_macos_trial import main as install_dxmt
 
 MARKER = re.compile(r"SWCOMPAT_D3D_(?:HARDWARE|WARP|DWM|DCOMP|D2D|FEATURE)_(?:CREATE|TARGET|STAGING|MAP|PRESENT|DEVICE_REMOVED|QUERY|LOAD|HARDWARE|WARP|DXGI_DEVICE|VISUAL|FACTORY|SWAPCHAIN|CONTENT|ROOT|RENDER_TARGET|COMMIT|SWAP_DEVICE|CONTEXT|INTEROP|DEVICE_LEVEL|DEVICE1|FL91|FL92|FL93|FL100|FL101|FL110)=[0-9A-F]{8}|SWCOMPAT_D3D_(?:HARDWARE|WARP|DCOMP)_(?:TEXTURE|WINDOW)=(?:MATCH|NOT_VERIFIED|NO_MATCH|API_FAILED)|SWCOMPAT_D3D_DWM_ENABLED=(?:YES|NO|UNKNOWN)|SWCOMPAT_D3D_PROBE=COMPLETE")
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--profiles", nargs="+", choices=("default", "gl", "vulkan_original", "vulkan", "dxvk"), required=True)
+    parser.add_argument("--profiles", nargs="+", choices=("default", "gl", "vulkan_original", "vulkan", "dxmt"), required=True)
     args = parser.parse_args()
     wine = Path(os.environ["SWCOMPAT_WINE"])
     prefix = Path(os.environ["RUNNER_TEMP"]).resolve() / "netfx40-msxml3-prefix"
     all_complete = True
-    if len(set(args.profiles)) != len(args.profiles) or ("dxvk" in args.profiles and args.profiles[-1] != "dxvk"):
-        raise ValueError("DXVK must be the last, unique profile")
+    if len(set(args.profiles)) != len(args.profiles) or ("dxmt" in args.profiles and args.profiles[-1] != "dxmt"):
+        raise ValueError("DXMT must be the last, unique profile")
     # Each completed iteration proves its own shutdown. Do not issue a
     # second -k against an already quiesced Wine server.
     if not _terminate_private_setup_wineserver(wine, prefix):
@@ -30,16 +30,14 @@ def main():
             install_magevk()
             library = Path(os.environ["RUNNER_TEMP"]).resolve() / "magevk-pinned/libMoltenVK.dylib"
             subprocess.run(["lipo", str(library), "-verify_arch", "x86_64"], check=True)
-        if profile == "dxvk":
-            install_dxvk()
+        if profile == "dxmt":
+            install_dxmt()
         if wineboot_restart(wine, prefix) != "COMPLETED":
             raise ValueError("Unable to restart isolated graphics prefix")
         env = dict(os.environ, WINEPREFIX=str(prefix), WINEARCH="win64", WINEDEBUG="-all,err+winediag,err+wined3d,err+vulkan,err+dcomp,err+d2d,warn+d2d")
         env.pop("WINE_D3D_CONFIG", None)
-        if profile == "dxvk":
-            env["WINEDLLOVERRIDES"] = "d3d11,dxgi,d3d10core=n"
-            env["DXVK_LOG_LEVEL"] = "info"
-            env["DXVK_LOG_PATH"] = "none"
+        if profile == "dxmt":
+            env["WINEDLLOVERRIDES"] = "d3d11,dxgi,d3d10core,winemetal=b"
         elif profile != "default":
             env["WINE_D3D_CONFIG"] = "renderer=" + ("vulkan" if profile.startswith("vulkan") else profile)
         with tempfile.TemporaryFile() as log:
@@ -53,6 +51,7 @@ def main():
         safe = [line for line in raw.decode("ascii", "replace").splitlines() if MARKER.fullmatch(line)] if len(raw) <= 65536 else []
         decoded = raw.decode("ascii", "replace") if len(raw) <= 65536 else ""
         print("Graphics profile:", profile, "exit:", rc)
+        print("Metal bridge diagnostic:", "UNIX_LOAD_FAILED" if "failed to load" in decoded.lower() and "winemetal" in decoded.lower() else "NOT_CLASSIFIED")
         print("Wine renderer selection:", "VULKAN" if "Using the Vulkan renderer." in decoded else "OPENGL" if "Using the OpenGL renderer." in decoded else "NOT_OBSERVED")
         categories = {
             "D2D_DEVICE": "Failed to create a D2D device,",
