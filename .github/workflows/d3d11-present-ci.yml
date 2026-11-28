@@ -87,24 +87,17 @@ jobs:
           touch "$PREFIX/.swcompat-netfx481-disposable"
           python3 -m scripts.netfx40_prefix_readiness --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" --output build/wiage-webview-prefix.json --agree-disposable-prefix
           python3 -m swcompat --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" --logs-dir "$RUNNER_TEMP/wiage-webview-logs" set-winver win11
-      - name: Measure default and explicit OpenGL before changing graphics backend
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 -m scripts.d3d11_backend_matrix --profiles default gl
-      - name: Authenticate matching upstream MageVK library and configure Wine Vulkan loader
+      - name: Fetch matching upstream MageVK library for the final isolated profile
         shell: bash
         run: |
           set -euo pipefail
           curl --fail --location --retry 3 --max-time 300 --output "$RUNNER_TEMP/magevk-lib.tar.gz" \
             "https://github.com/dttdrv/mage/releases/download/preview-2026-08-02/magevk-lib.tar.gz"
-          python3 -m scripts.magevk_backend_trial
-          lipo "$RUNNER_TEMP/magevk-pinned/libMoltenVK.dylib" -verify_arch x86_64
-      - name: Test WineD3D Vulkan using the authenticated matching MageVK library
+      - name: Compare default GL original Vulkan and authenticated replacement Vulkan
         shell: bash
         run: |
           set -euo pipefail
-          python3 -m scripts.d3d11_backend_matrix --profiles vulkan
+          python3 -m scripts.d3d11_backend_matrix --profiles default gl vulkan_original vulkan
       - uses: actions/upload-artifact@v4
         if: always()
         with:

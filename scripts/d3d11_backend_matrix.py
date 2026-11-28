@@ -7,25 +7,34 @@ import subprocess
 import tempfile
 from scripts.netfx40_legacy import _terminate_private_setup_wineserver
 from scripts.netfx481_trial import wineboot_restart
+from scripts.magevk_backend_trial import main as install_magevk
 
 MARKER = re.compile(r"SWCOMPAT_D3D_(?:HARDWARE|WARP|DWM|DCOMP)_(?:CREATE|TARGET|STAGING|MAP|PRESENT|DEVICE_REMOVED|QUERY|LOAD|HARDWARE|WARP|DXGI_DEVICE|VISUAL|FACTORY|SWAPCHAIN|CONTENT|ROOT|RENDER_TARGET|COMMIT)=[0-9A-F]{8}|SWCOMPAT_D3D_(?:HARDWARE|WARP|DCOMP)_(?:TEXTURE|WINDOW)=(?:MATCH|NOT_VERIFIED|NO_MATCH|API_FAILED)|SWCOMPAT_D3D_DWM_ENABLED=(?:YES|NO|UNKNOWN)|SWCOMPAT_D3D_PROBE=COMPLETE")
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--profiles", nargs="+", choices=("default", "gl", "vulkan"), required=True)
+    parser.add_argument("--profiles", nargs="+", choices=("default", "gl", "vulkan_original", "vulkan"), required=True)
     args = parser.parse_args()
     wine = Path(os.environ["SWCOMPAT_WINE"])
     prefix = Path(os.environ["RUNNER_TEMP"]).resolve() / "netfx40-msxml3-prefix"
     all_complete = True
+    if len(set(args.profiles)) != len(args.profiles) or ("vulkan" in args.profiles and args.profiles[-1] != "vulkan"):
+        raise ValueError("Replacement Vulkan must be the last, unique profile")
+    # Each completed iteration proves its own shutdown. Do not issue a
+    # second -k against an already quiesced Wine server.
+    if not _terminate_private_setup_wineserver(wine, prefix):
+        raise ValueError("Unable to quiesce initial isolated graphics prefix")
     for profile in args.profiles:
-        if not _terminate_private_setup_wineserver(wine, prefix):
-            raise ValueError("Unable to quiesce isolated graphics prefix")
+        if profile == "vulkan":
+            install_magevk()
+            library = Path(os.environ["RUNNER_TEMP"]).resolve() / "magevk-pinned/libMoltenVK.dylib"
+            subprocess.run(["lipo", str(library), "-verify_arch", "x86_64"], check=True)
         if wineboot_restart(wine, prefix) != "COMPLETED":
             raise ValueError("Unable to restart isolated graphics prefix")
         env = dict(os.environ, WINEPREFIX=str(prefix), WINEARCH="win64", WINEDEBUG="-all,err+winediag,err+wined3d,err+vulkan")
         env.pop("WINE_D3D_CONFIG", None)
         if profile != "default":
-            env["WINE_D3D_CONFIG"] = "renderer=" + profile
+            env["WINE_D3D_CONFIG"] = "renderer=" + ("vulkan" if profile.startswith("vulkan") else profile)
         with tempfile.TemporaryFile() as log:
             try:
                 p = subprocess.run([str(wine), str(Path("build/d3d11_present_probe.exe").resolve())], env=env, stdout=log, stderr=subprocess.STDOUT, timeout=90, check=False)
@@ -44,8 +53,8 @@ def main():
                     and all(any(x.startswith("SWCOMPAT_D3D_"+driver+"_CREATE=") for x in safe) for driver in ("HARDWARE", "WARP"))
                     and any(x.startswith("SWCOMPAT_D3D_DCOMP_LOAD=") for x in safe))
         all_complete = all_complete and complete
-    if not _terminate_private_setup_wineserver(wine, prefix):
-        raise ValueError("Final session cleanup failed")
+        if not _terminate_private_setup_wineserver(wine, prefix):
+            raise ValueError("Profile session cleanup failed")
     return 0 if all_complete else 1
 
 if __name__ == "__main__":
