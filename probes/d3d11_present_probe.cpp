@@ -52,7 +52,14 @@ static void run(const char *name,D3D_DRIVER_TYPE driver,HWND w){
     }
     report(name,"MAP",h);printf("SWCOMPAT_D3D_%s_TEXTURE=%s\n",name,match?"MATCH":"NOT_VERIFIED");fflush(stdout);
     ctx->ClearRenderTargetView(view.Get(),colors[1]);h=swap->Present(1,0);report(name,"PRESENT",h);
-    for(int i=0;i<20;++i){pump();Sleep(25);}
+    // Give the native capture process time to observe this known synthetic
+    // window only. Never enable this hold in the private installer trial.
+    wchar_t capture[4]={};
+    bool native_hold=GetEnvironmentVariableW(L"SWCOMPAT_NATIVE_CAPTURE",capture,4)==1&&capture[0]==L'1';
+    if(native_hold&&std::strcmp(name,"HARDWARE")==0&&SUCCEEDED(h)){
+        puts("SWCOMPAT_D3D_PHASE=NATIVE_CAPTURE_READY");fflush(stdout);
+        for(int i=0;i<480;++i){pump();Sleep(25);}
+    }else for(int i=0;i<20;++i){pump();Sleep(25);}
     HDC dc=GetDC(w);COLORREF p=dc?GetPixel(dc,160,120):CLR_INVALID;if(dc)ReleaseDC(w,dc);
     printf("SWCOMPAT_D3D_%s_WINDOW=%s\n",name,p==CLR_INVALID?"API_FAILED":
         (channel_matches(GetRValue(p),29)&&channel_matches(GetGValue(p),205)&&channel_matches(GetBValue(p),91))?"MATCH":"NO_MATCH");
@@ -260,7 +267,62 @@ static int d2d_only(){
     puts("SWCOMPAT_D3D_PHASE=D2D_COMPLETE");fflush(stdout);return 0;
 }
 
+// Native D2D bitmap ownership can avoid querying IDXGISurface on DXMT.
+static int d2d_bitmap_only(){
+    puts("SWCOMPAT_D3D_PHASE=D2DBITMAP_BEGIN");fflush(stdout);
+    ComPtr<ID3D11Device> dev;ComPtr<ID3D11DeviceContext> ctx;
+    HRESULT h=D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+        nullptr,0,D3D11_SDK_VERSION,&dev,nullptr,&ctx);
+    if(FAILED(h)){h=D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+        nullptr,0,D3D11_SDK_VERSION,&dev,nullptr,&ctx);}
+    report("D2DBITMAP","CREATE",h);if(FAILED(h)||!dev)return 0;
+    ComPtr<IDXGIDevice> dxgi;
+    h=dev.As(&dxgi);report("D2DBITMAP","DXGI_DEVICE",h);if(FAILED(h))return 0;
+    ComPtr<ID2D1Device> d2d;
+    h=D2D1CreateDevice(dxgi.Get(),nullptr,&d2d);report("D2DBITMAP","D2D_DEVICE",h);
+    if(FAILED(h)||!d2d)return 0;
+    ComPtr<ID2D1DeviceContext> dc;
+    h=d2d->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,&dc);
+    report("D2DBITMAP","CONTEXT",h);if(FAILED(h)||!dc)return 0;
+    D2D1_BITMAP_PROPERTIES1 props={};
+    props.pixelFormat.format=DXGI_FORMAT_B8G8R8A8_UNORM;
+    props.pixelFormat.alphaMode=D2D1_ALPHA_MODE_PREMULTIPLIED;
+    props.dpiX=96;props.dpiY=96;
+    props.bitmapOptions=D2D1_BITMAP_OPTIONS_TARGET;
+    D2D1_SIZE_U size={64,64};
+    ComPtr<ID2D1Bitmap1> target,readback;
+    h=dc->CreateBitmap(size,nullptr,0,&props,&target);
+    report("D2DBITMAP","BITMAP",h);if(FAILED(h)||!target)return 0;
+    ComPtr<ID2D1SolidColorBrush> brush;
+    D2D1_COLOR_F fg={29.f/255,205.f/255,91.f/255,1.f};
+    h=dc->CreateSolidColorBrush(fg,&brush);report("D2DBITMAP","BRUSH",h);
+    if(FAILED(h)||!brush)return 0;
+    D2D1_COLOR_F bg={19.f/255,83.f/255,147.f/255,1.f};
+    D2D1_RECT_F rect={16,16,48,48};
+    dc->SetTarget(target.Get());dc->BeginDraw();dc->Clear(bg);
+    dc->FillRectangle(rect,brush.Get());h=dc->EndDraw();
+    report("D2DBITMAP","DRAW",h);dc->SetTarget(nullptr);if(FAILED(h))return 0;
+    props.bitmapOptions=D2D1_BITMAP_OPTIONS_CPU_READ|D2D1_BITMAP_OPTIONS_CANNOT_DRAW;
+    h=dc->CreateBitmap(size,nullptr,0,&props,&readback);
+    report("D2DBITMAP","STAGING",h);if(FAILED(h)||!readback)return 0;
+    h=readback->CopyFromBitmap(nullptr,target.Get(),nullptr);
+    report("D2DBITMAP","COPY",h);if(FAILED(h))return 0;
+    D2D1_MAPPED_RECT map={};h=readback->Map(D2D1_MAP_OPTIONS_READ,&map);
+    report("D2DBITMAP","MAP",h);bool match=false;
+    if(SUCCEEDED(h)){
+        if(map.bits&&map.pitch>=256){
+            auto a=map.bits+4*map.pitch+16,b=map.bits+32*map.pitch+128;
+            match=channel_matches(a[2],19)&&channel_matches(a[1],83)&&channel_matches(a[0],147)&&a[3]>=253
+                &&channel_matches(b[2],29)&&channel_matches(b[1],205)&&channel_matches(b[0],91)&&b[3]>=253;
+        }
+        readback->Unmap();
+    }
+    printf("SWCOMPAT_D3D_D2DBITMAP_TEXTURE=%s\n",match?"MATCH":"NOT_VERIFIED");
+    puts("SWCOMPAT_D3D_PHASE=D2DBITMAP_COMPLETE");fflush(stdout);return 0;
+}
+
 int main(int argc,char **argv){
+    if(argc==2 && std::strcmp(argv[1],"--d2d-bitmap-only")==0)return d2d_bitmap_only();
     if(argc==2 && std::strcmp(argv[1],"--d2d-only")==0)return d2d_only();
     if(argc==2 && std::strcmp(argv[1],"--device-only")==0)return device_only();
     if(argc!=1)return 2;

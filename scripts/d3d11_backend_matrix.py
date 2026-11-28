@@ -11,7 +11,7 @@ from scripts.magevk_backend_trial import main as install_magevk
 from scripts.dxmt_macos_trial import main as install_dxmt
 from scripts.dxvk_macos_trial import main as install_dxvk
 
-MARKER = re.compile(r"SWCOMPAT_D3D_(?:HARDWARE|WARP|DWM|DCOMP|D2D|FEATURE|OFFSCREEN|D2DOFF)_(?:CREATE|TARGET|STAGING|MAP|PRESENT|DEVICE_REMOVED|QUERY|LOAD|HARDWARE|WARP|DXGI_DEVICE|VISUAL|FACTORY|SWAPCHAIN|CONTENT|ROOT|RENDER_TARGET|COMMIT|SWAP_DEVICE|CONTEXT|INTEROP|DEVICE_LEVEL|DEVICE1|FL91|FL92|FL93|FL100|FL101|FL110|D2D_DEVICE|SURFACE|BITMAP|BRUSH|DRAW)=[0-9A-F]{8}|SWCOMPAT_D3D_(?:HARDWARE|WARP|DCOMP|OFFSCREEN|D2DOFF)_(?:TEXTURE|WINDOW)=(?:MATCH|NOT_VERIFIED|NO_MATCH|API_FAILED)|SWCOMPAT_D3D_DWM_ENABLED=(?:YES|NO|UNKNOWN)|SWCOMPAT_D3D_PROBE=COMPLETE|SWCOMPAT_D3D_PHASE=(?:OFFSCREEN_BEGIN|OFFSCREEN_COMPLETE|WINDOW_BEGIN|HARDWARE_SWAPCHAIN_BEGIN|WARP_SWAPCHAIN_BEGIN|D2D_BEGIN|D2D_COMPLETE)")
+MARKER = re.compile(r"SWCOMPAT_D3D_(?:HARDWARE|WARP|DWM|DCOMP|D2D|FEATURE|OFFSCREEN|D2DOFF|D2DBITMAP)_(?:CREATE|TARGET|STAGING|MAP|PRESENT|DEVICE_REMOVED|QUERY|LOAD|HARDWARE|WARP|DXGI_DEVICE|VISUAL|FACTORY|SWAPCHAIN|CONTENT|ROOT|RENDER_TARGET|COMMIT|SWAP_DEVICE|CONTEXT|INTEROP|DEVICE_LEVEL|DEVICE1|FL91|FL92|FL93|FL100|FL101|FL110|D2D_DEVICE|SURFACE|BITMAP|BRUSH|DRAW|COPY)=[0-9A-F]{8}|SWCOMPAT_D3D_(?:HARDWARE|WARP|DCOMP|OFFSCREEN|D2DOFF)_(?:TEXTURE|WINDOW)=(?:MATCH|NOT_VERIFIED|NO_MATCH|API_FAILED)|SWCOMPAT_D3D_DWM_ENABLED=(?:YES|NO|UNKNOWN)|SWCOMPAT_D3D_PROBE=COMPLETE|SWCOMPAT_D3D_PHASE=(?:OFFSCREEN_BEGIN|OFFSCREEN_COMPLETE|WINDOW_BEGIN|HARDWARE_SWAPCHAIN_BEGIN|WARP_SWAPCHAIN_BEGIN|D2D_BEGIN|D2D_COMPLETE|D2DBITMAP_BEGIN|D2DBITMAP_COMPLETE|NATIVE_CAPTURE_READY)")
 
 def main():
     parser = argparse.ArgumentParser()
@@ -50,8 +50,13 @@ def main():
             env["DXVK_LOG_PATH"] = "none"
         elif profile != "default":
             env["WINE_D3D_CONFIG"] = "renderer=" + ("vulkan" if profile.startswith("vulkan") else profile)
-        for phase, arguments in (("offscreen", ["--device-only"]), ("d2d", ["--d2d-only"]), ("window", [])):
+        for phase, arguments in (("offscreen", ["--device-only"]), ("d2d", ["--d2d-only"]), ("d2d_bitmap", ["--d2d-bitmap-only"]), ("window", [])):
             details = 0
+            observer = None
+            env.pop("SWCOMPAT_NATIVE_CAPTURE", None)
+            if phase == "window":
+                env["SWCOMPAT_NATIVE_CAPTURE"] = "1"
+                observer = subprocess.Popen(["build/metal_window_capture"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             with tempfile.TemporaryFile() as log:
                 try:
                     p = subprocess.run([str(wine), str(Path("build/d3d11_present_probe.exe").resolve()), *arguments], env=env, stdout=log, stderr=subprocess.STDOUT, timeout=90, check=False)
@@ -60,6 +65,15 @@ def main():
                     rc = 124
                 log.seek(0)
                 raw = log.read(262145)
+            if observer is not None:
+                try:
+                    captured, _ = observer.communicate(timeout=40)
+                except subprocess.TimeoutExpired:
+                    observer.kill()
+                    captured, _ = observer.communicate()
+                for line in captured.decode("ascii","replace").splitlines():
+                    if re.fullmatch(r"SWCOMPAT_NATIVE_WINDOW=(?:MATCH|NO_MATCH|NOT_FOUND|CAPTURE_FAILED|PERMISSION_UNAVAILABLE)",line):
+                        print("Native macOS",profile,line)
             safe = [line for line in raw.decode("ascii", "replace").splitlines() if MARKER.fullmatch(line)] if len(raw) <= 262144 else []
             decoded = raw.decode("ascii", "replace") if len(raw) <= 262144 else ""
             print("Graphics profile:", profile, phase, "exit:", rc)
@@ -86,7 +100,7 @@ def main():
             print("Graphics failure categories:", ",".join(k for k,v in categories.items() if v in decoded) or "NONE_OBSERVED")
             print("\n".join(safe))
             Path("build/d3d11-present-" + profile + "-" + phase + "-sanitized.txt").write_text("\n".join(safe)+"\n", encoding="ascii")
-            complete = (rc == 0 and "SWCOMPAT_D3D_PHASE=OFFSCREEN_COMPLETE" in safe and "SWCOMPAT_D3D_OFFSCREEN_TEXTURE=MATCH" in safe) if phase == "offscreen" else (rc == 0 and "SWCOMPAT_D3D_PHASE=D2D_COMPLETE" in safe and "SWCOMPAT_D3D_D2DOFF_TEXTURE=MATCH" in safe) if phase == "d2d" else (rc == 0 and safe.count("SWCOMPAT_D3D_PROBE=COMPLETE") == 1
+            complete = (rc == 0 and "SWCOMPAT_D3D_PHASE=OFFSCREEN_COMPLETE" in safe and "SWCOMPAT_D3D_OFFSCREEN_TEXTURE=MATCH" in safe) if phase == "offscreen" else (rc == 0 and "SWCOMPAT_D3D_PHASE=D2D_COMPLETE" in safe and "SWCOMPAT_D3D_D2DOFF_TEXTURE=MATCH" in safe) if phase == "d2d" else (rc == 0 and "SWCOMPAT_D3D_PHASE=D2DBITMAP_COMPLETE" in safe and "SWCOMPAT_D3D_D2DBITMAP_TEXTURE=MATCH" in safe) if phase == "d2d_bitmap" else (rc == 0 and safe.count("SWCOMPAT_D3D_PROBE=COMPLETE") == 1
                         and all(any(x.startswith("SWCOMPAT_D3D_"+driver+"_CREATE=") for x in safe) for driver in ("HARDWARE", "WARP"))
                         and any(x.startswith("SWCOMPAT_D3D_DCOMP_LOAD=") for x in safe))
             all_complete = all_complete and complete

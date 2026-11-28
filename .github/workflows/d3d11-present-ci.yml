@@ -10,6 +10,7 @@ on:
       - 'scripts/dxmt_macos_trial.py'
       - 'scripts/dxvk_macos_trial.py'
       - 'probes/metal_feature_probe.swift'
+      - 'probes/metal_window_capture.swift'
       - 'scripts/dxmt_window_abi_audit.py'
       - 'patches/wiage-dxmt-window-bridge.c'
       - 'scripts/build_wiage_dxmt_bridge.sh'
@@ -48,6 +49,9 @@ jobs:
           $d2d = & build\d3d11_present_probe.exe --d2d-only
           $d2d | Write-Output
           if ($LASTEXITCODE -ne 0 -or $d2d -notcontains 'SWCOMPAT_D3D_D2DOFF_TEXTURE=MATCH') { throw "Native Direct2D reference not established" }
+          $bitmap = & build\d3d11_present_probe.exe --d2d-bitmap-only
+          $bitmap | Write-Output
+          if ($LASTEXITCODE -ne 0 -or $bitmap -notcontains 'SWCOMPAT_D3D_D2DBITMAP_TEXTURE=MATCH') { throw "Native Direct2D bitmap reference not established" }
       - uses: actions/upload-artifact@v4
         with:
           name: self-authored-d3d11-present-control
@@ -114,6 +118,7 @@ jobs:
           set -euo pipefail
           xcrun swiftc probes/metal_feature_probe.swift -o build/metal_feature_probe
           build/metal_feature_probe
+          xcrun swiftc -parse-as-library probes/metal_window_capture.swift -o build/metal_window_capture
       - name: Fetch pinned DXMT Metal translation release
         if: startsWith(matrix.backend, 'dxmt')
         shell: bash
