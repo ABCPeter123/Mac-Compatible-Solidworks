@@ -40,7 +40,7 @@ def main():
             install_dxvk()
         if wineboot_restart(wine, prefix) != "COMPLETED":
             raise ValueError("Unable to restart isolated graphics prefix")
-        env = dict(os.environ, WINEPREFIX=str(prefix), WINEARCH="win64", WINEDEBUG="-all,err+winediag,err+wined3d,err+vulkan,err+dcomp,err+d2d,warn+d2d")
+        env = dict(os.environ, WINEPREFIX=str(prefix), WINEARCH="win64", WINEDEBUG="-all,err+winediag,err+wined3d,err+vulkan,err+dcomp,warn+dcomp,err+d2d,warn+d2d")
         env.pop("WINE_D3D_CONFIG", None)
         if profile == "dxmt":
             env["WINEDLLOVERRIDES"] = "d3d11,dxgi,d3d10core,winemetal=b"
@@ -94,6 +94,7 @@ def main():
                 "DXMT_CONTEXT_SWAP": "SwapDeviceContextState: \"SwapDeviceContextState\"",
                 "DXMT_WINDOW_ABI": "no exported symbols needed by DXMT",
                 "DXVK_VULKAN_UNIX_EXCEPTION": "vkGetDeviceImageMemoryRequirements Exception 0xc0000005",
+                "DCOMP_READBACK_FAILED": "SWCOMPAT composition CPU readback FAIL.",
                 "D2D_DEVICE": "Failed to create a D2D device,",
                 "D2D_CONTEXT": "Failed to create a D2D device context,",
                 "D2D_INTEROP": "Failed to get a ID2D1GdiInteropRenderTarget,",
@@ -102,6 +103,7 @@ def main():
                 "D2D_VERTEX_SHADER": "Failed to create vertex shader",
                 "D2D_SHADER_COMPILE": "Failed to compile",
             }
+            print("Composition CPU readback:", "PASS" if "SWCOMPAT composition CPU readback PASS." in decoded else "FAIL" if "SWCOMPAT composition CPU readback FAIL." in decoded else "NOT_OBSERVED")
             print("Graphics failure categories:", ",".join(k for k,v in categories.items() if v in decoded) or "NONE_OBSERVED")
             print("\n".join(safe))
             Path("build/d3d11-present-" + profile + "-" + phase + "-sanitized.txt").write_text("\n".join(safe)+"\n", encoding="ascii")

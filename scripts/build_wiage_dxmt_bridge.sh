@@ -64,5 +64,35 @@ if [ "${SWCOMPAT_BUILD_DCOMP_SURFACE:-0}" = 1 ]; then
   test -f "$dll" && test -f "$original" && test ! -e "$original.swcompat-original"
   mv "$original" "$original.swcompat-original"
   cp "$dll" "$original"
+  # Browser differential modifies an already initialized disposable prefix.
+  # Replace its actual x64 built-in copy as well, without following a symlink.
+  python3 - "$original" <<'PY'
+import os, sys, shutil, hashlib
+from pathlib import Path
+from scripts.netfx481_trial import validate_prefix
+root = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
+prefix = root/"netfx40-msxml3-prefix"
+if prefix.exists():
+    validate_prefix(prefix)
+    source = Path(sys.argv[1])
+    dest = prefix/"drive_c/windows/system32/dcomp.dll"
+    backup = dest.with_name(dest.name+".swcompat-original")
+    if not dest.parent.resolve().is_relative_to(prefix) or backup.exists() or backup.is_symlink():
+        raise ValueError("Unsafe private DirectComposition destination")
+    if dest.exists() or dest.is_symlink():
+        dest.rename(backup)
+    try:
+        with source.open("rb") as i, dest.open("xb") as o:
+            shutil.copyfileobj(i,o)
+        with source.open("rb") as i, dest.open("rb") as o:
+            if hashlib.file_digest(i,"sha256").digest() != hashlib.file_digest(o,"sha256").digest():
+                raise ValueError("DirectComposition prefix digest mismatch")
+    except BaseException:
+        dest.unlink(missing_ok=True)
+        if backup.exists() or backup.is_symlink():
+            backup.rename(dest)
+        raise
+    print("Patched x64 DirectComposition prefix copy verified")
+PY
   echo "Version-matched experimental DirectComposition surface implementation installed"
 fi

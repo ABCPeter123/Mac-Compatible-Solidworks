@@ -206,6 +206,7 @@ jobs:
               raise SystemExit("DXMT restart failed")
           PY
       - name: Revalidate actual browser controller and synthetic rendering on DXMT
+        id: dxmt_render
         shell: bash
         run: |
           set -euo pipefail
@@ -216,7 +217,7 @@ jobs:
             --probe build/webview2_render_probe.exe --runtime build/wiage-webview-runtime.json \
             --restart build/wiage-webview-dxmt-restart.json --output build/wiage-webview-dxmt-render.json --synthetic-dxmt
       - name: Independent software browser control on DXMT
-        if: always()
+        if: ${{ !cancelled() && steps.dxmt_render.outcome != 'skipped' }}
         shell: bash
         run: |
           set -euo pipefail
