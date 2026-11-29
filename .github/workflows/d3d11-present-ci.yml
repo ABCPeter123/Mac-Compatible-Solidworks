@@ -1,4 +1,4 @@
-name: Synthetic D3D11 DXGI presentation differential
+name: Synthetic D3D11 DXGI direct Metal differential
 on:
   workflow_dispatch:
   pull_request:
@@ -7,11 +7,18 @@ on:
       - '.github/workflows/d3d11-present-ci.yml'
       - 'scripts/magevk_backend_trial.py'
       - 'scripts/d3d11_backend_matrix.py'
+      - 'scripts/dxmt_macos_trial.py'
       - 'scripts/dxvk_macos_trial.py'
+      - 'probes/metal_feature_probe.swift'
+      - 'probes/metal_window_capture.swift'
+      - 'scripts/dxmt_window_abi_audit.py'
+      - 'patches/wiage-dxmt-window-bridge.c'
+      - 'scripts/build_wiage_dxmt_bridge.sh'
       - 'tests/test_dxvk_macos_trial.py'
       - 'tests/test_magevk_backend_trial.py'
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: d3d11-present-${{ github.ref }}
   cancel-in-progress: true
@@ -40,6 +47,12 @@ jobs:
           $lines = & build\d3d11_present_probe.exe
           $lines | Write-Output
           if ($LASTEXITCODE -ne 0 -or $lines -notcontains 'SWCOMPAT_D3D_PROBE=COMPLETE' -or $lines -notcontains 'SWCOMPAT_D3D_WARP_TEXTURE=MATCH') { throw "Native reference not established" }
+          $d2d = & build\d3d11_present_probe.exe --d2d-only
+          $d2d | Write-Output
+          if ($LASTEXITCODE -ne 0 -or $d2d -notcontains 'SWCOMPAT_D3D_D2DOFF_TEXTURE=MATCH') { throw "Native Direct2D reference not established" }
+          $bitmap = & build\d3d11_present_probe.exe --d2d-bitmap-only
+          $bitmap | Write-Output
+          if ($LASTEXITCODE -ne 0 -or $bitmap -notcontains 'SWCOMPAT_D3D_D2DBITMAP_TEXTURE=MATCH') { throw "Native Direct2D bitmap reference not established" }
       - uses: actions/upload-artifact@v4
         with:
           name: self-authored-d3d11-present-control
@@ -47,9 +60,13 @@ jobs:
           if-no-files-found: error
           retention-days: 1
   wiage-control:
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [dxmt_bridge, dxmt_development]
     needs: windows-control
     runs-on: macos-26
-    timeout-minutes: 22
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -77,6 +94,13 @@ jobs:
           echo "SWCOMPAT_WINE=$WINE_BIN" >> "$GITHUB_ENV"
           echo "WINEMSYNC=1" >> "$GITHUB_ENV"
           echo "MAGE_BACKGROUND_EXE=rundll32.exe:services.exe:explorer.exe:conhost.exe" >> "$GITHUB_ENV"
+      - name: Inspect native Wine window exports before attempting DXMT
+        shell: bash
+        run: python3 -m scripts.dxmt_window_abi_audit
+      - name: Rebuild exact Wiage native driver for experimental DXMT bridge
+        if: startsWith(matrix.backend, 'dxmt_')
+        shell: bash
+        run: bash scripts/build_wiage_dxmt_bridge.sh
       - name: Initialize fresh disposable prefix with same engine and Win11 profile
         shell: bash
         run: |
@@ -89,24 +113,41 @@ jobs:
           touch "$PREFIX/.swcompat-netfx481-disposable"
           python3 -m scripts.netfx40_prefix_readiness --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" --output build/wiage-webview-prefix.json --agree-disposable-prefix
           python3 -m swcompat --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" --logs-dir "$RUNNER_TEMP/wiage-webview-logs" set-winver win11
-      - name: Fetch matching DXVK and MoltenVK x64 release
+      - name: Measure native Metal capabilities on the exact graphics runner
         shell: bash
         run: |
           set -euo pipefail
-          command -v zstd >/dev/null || brew install zstd
-          curl --fail --location --retry 3 --max-time 120 --output "$RUNNER_TEMP/dxvk-macos.tar.zst" \
-            "https://github.com/metalsharp/DXVK-MacOS/releases/download/v3.1.1-macos.5/dxvk-macos-v3.1.1-macos.5-x86_64.tar.zst"
-          curl --fail --location --retry 3 --max-time 120 --output "$RUNNER_TEMP/dxvk-moltenvk.tar.zst" \
-            "https://github.com/metalsharp/DXVK-MacOS/releases/download/v3.1.1-macos.5/moltenvk-v3.1.1-macos.5-universal.tar.zst"
-      - name: Compare original Vulkan feature levels and matched modern DXVK
+          xcrun swiftc probes/metal_feature_probe.swift -o build/metal_feature_probe
+          build/metal_feature_probe
+          xcrun swiftc -parse-as-library probes/metal_window_capture.swift -o build/metal_window_capture
+      - name: Fetch pinned DXMT Metal translation release
+        if: matrix.backend == 'dxmt_bridge'
         shell: bash
         run: |
           set -euo pipefail
-          python3 -m scripts.d3d11_backend_matrix --profiles vulkan_original dxvk
+          curl --fail --location --retry 3 --max-time 120 --output "$RUNNER_TEMP/dxmt.tar.gz" \
+            "https://github.com/3Shain/dxmt/releases/download/v0.80/dxmt-v0.80-builtin.tar.gz"
+      - name: Fetch exact upstream development build with context-state switching
+        if: matrix.backend == 'dxmt_development'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Pin source, workflow run, artifact ID and compressed SHA-256.
+          # Do not use an unauthenticated third-party artifact mirror.
+          gh api repos/3Shain/dxmt/actions/artifacts/14899531741/zip > "$RUNNER_TEMP/dxmt-dev.zip"
+          printf '%s  %s\n' a2414712c02a77b990e1a2fc998d6520e4b35c0015fd8e717c24eeef279bfa1a "$RUNNER_TEMP/dxmt-dev.zip" | shasum -a 256 -c -
+          echo "SWCOMPAT_DXMT_DEVELOPMENT=1" >> "$GITHUB_ENV"
+      - name: Compare offscreen and window initialization across graphics backends
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m scripts.d3d11_backend_matrix --profiles vulkan_original dxmt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: d3d11-present-sanitized
+          name: d3d11-present-${{ matrix.backend }}-sanitized
           path: build/d3d11-present-*-sanitized.txt
           if-no-files-found: warn
           retention-days: 3

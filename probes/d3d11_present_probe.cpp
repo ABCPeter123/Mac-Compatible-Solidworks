@@ -9,6 +9,7 @@
 #include <wrl/client.h>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 using Microsoft::WRL::ComPtr;
 static void report(const char *driver,const char *stage,HRESULT hr) {
     printf("SWCOMPAT_D3D_%s_%s=%08lX\n",driver,stage,static_cast<unsigned long>(static_cast<DWORD>(hr)));
@@ -27,6 +28,7 @@ static void run(const char *name,D3D_DRIVER_TYPE driver,HWND w){
     sd.BufferDesc.Width=320; sd.BufferDesc.Height=240; sd.BufferDesc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;
     sd.SampleDesc.Count=1; sd.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;
     sd.BufferCount=2; sd.OutputWindow=w; sd.Windowed=TRUE; sd.SwapEffect=DXGI_SWAP_EFFECT_DISCARD;
+    printf("SWCOMPAT_D3D_PHASE=%s_SWAPCHAIN_BEGIN\n",name);fflush(stdout);
     HRESULT h=D3D11CreateDeviceAndSwapChain(nullptr,driver,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&sd,&swap,&dev,nullptr,&ctx);
     report(name,"CREATE",h); if(FAILED(h)||!dev||!ctx||!swap)return;
     ComPtr<ID3D11Texture2D> back,staging; ComPtr<ID3D11RenderTargetView> view;
@@ -50,7 +52,14 @@ static void run(const char *name,D3D_DRIVER_TYPE driver,HWND w){
     }
     report(name,"MAP",h);printf("SWCOMPAT_D3D_%s_TEXTURE=%s\n",name,match?"MATCH":"NOT_VERIFIED");fflush(stdout);
     ctx->ClearRenderTargetView(view.Get(),colors[1]);h=swap->Present(1,0);report(name,"PRESENT",h);
-    for(int i=0;i<20;++i){pump();Sleep(25);}
+    // Give the native capture process time to observe this known synthetic
+    // window only. Never enable this hold in the private installer trial.
+    wchar_t capture[4]={};
+    bool native_hold=GetEnvironmentVariableW(L"SWCOMPAT_NATIVE_CAPTURE",capture,4)==1&&capture[0]==L'1';
+    if(native_hold&&std::strcmp(name,"HARDWARE")==0&&SUCCEEDED(h)){
+        puts("SWCOMPAT_D3D_PHASE=NATIVE_CAPTURE_READY");fflush(stdout);
+        for(int i=0;i<480;++i){pump();Sleep(25);}
+    }else for(int i=0;i<20;++i){pump();Sleep(25);}
     HDC dc=GetDC(w);COLORREF p=dc?GetPixel(dc,160,120):CLR_INVALID;if(dc)ReleaseDC(w,dc);
     printf("SWCOMPAT_D3D_%s_WINDOW=%s\n",name,p==CLR_INVALID?"API_FAILED":
         (channel_matches(GetRValue(p),29)&&channel_matches(GetGValue(p),205)&&channel_matches(GetBValue(p),91))?"MATCH":"NO_MATCH");
@@ -154,7 +163,170 @@ static void run_composition(HWND w){
     fflush(stdout);
 }
 
-int main(){
+// Run independently of HWND and swapchain creation, so a driver abort
+// during presentation cannot conceal successful offscreen initialization.
+static int device_only(){
+    puts("SWCOMPAT_D3D_PHASE=OFFSCREEN_BEGIN");fflush(stdout);
+    ComPtr<ID3D11Device> dev;ComPtr<ID3D11DeviceContext> ctx;
+    const D3D_FEATURE_LEVEL levels[]={D3D_FEATURE_LEVEL_11_0,D3D_FEATURE_LEVEL_10_1,
+        D3D_FEATURE_LEVEL_10_0,D3D_FEATURE_LEVEL_9_3};
+    D3D_FEATURE_LEVEL actual=static_cast<D3D_FEATURE_LEVEL>(0);
+    HRESULT h=D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+        levels,4,D3D11_SDK_VERSION,&dev,&actual,&ctx);
+    report("OFFSCREEN","CREATE",h);
+    if(FAILED(h)||!dev||!ctx)return 0;
+    report("OFFSCREEN","DEVICE_LEVEL",static_cast<HRESULT>(actual));
+    D3D11_TEXTURE2D_DESC desc={};desc.Width=16;desc.Height=16;desc.MipLevels=1;desc.ArraySize=1;
+    desc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;desc.SampleDesc.Count=1;
+    desc.Usage=D3D11_USAGE_DEFAULT;desc.BindFlags=D3D11_BIND_RENDER_TARGET;
+    ComPtr<ID3D11Texture2D> texture,staging;ComPtr<ID3D11RenderTargetView> target;
+    h=dev->CreateTexture2D(&desc,nullptr,&texture);report("OFFSCREEN","TARGET",h);
+    if(FAILED(h)||!texture)return 0;
+    h=dev->CreateRenderTargetView(texture.Get(),nullptr,&target);report("OFFSCREEN","RENDER_TARGET",h);
+    if(FAILED(h)||!target)return 0;
+    desc.Usage=D3D11_USAGE_STAGING;desc.BindFlags=0;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    h=dev->CreateTexture2D(&desc,nullptr,&staging);report("OFFSCREEN","STAGING",h);
+    if(FAILED(h)||!staging)return 0;
+    const float c[]={19.f/255,83.f/255,147.f/255,1.f};
+    ctx->ClearRenderTargetView(target.Get(),c);ctx->CopyResource(staging.Get(),texture.Get());
+    D3D11_MAPPED_SUBRESOURCE mapped={};h=ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&mapped);
+    report("OFFSCREEN","MAP",h);
+    bool match=false;
+    if(SUCCEEDED(h)){
+        const auto p=static_cast<const BYTE*>(mapped.pData);
+        match=p&&mapped.RowPitch>=64&&channel_matches(p[0],19)&&channel_matches(p[1],83)&&channel_matches(p[2],147)&&p[3]>=253;
+        ctx->Unmap(staging.Get(),0);
+    }
+    printf("SWCOMPAT_D3D_OFFSCREEN_TEXTURE=%s\n",match?"MATCH":"NOT_VERIFIED");fflush(stdout);
+    puts("SWCOMPAT_D3D_PHASE=OFFSCREEN_COMPLETE");fflush(stdout);return 0;
+}
+
+// Test actual Direct2D drawing without creating any HWND or swapchain.
+// A context creation success alone is insufficient: DXMT currently does
+// not validate every CreateDeviceContextState parameter.
+static int d2d_only(){
+    puts("SWCOMPAT_D3D_PHASE=D2D_BEGIN");fflush(stdout);
+    ComPtr<ID3D11Device> dev;ComPtr<ID3D11DeviceContext> ctx;
+    const D3D_FEATURE_LEVEL levels[]={D3D_FEATURE_LEVEL_11_0,D3D_FEATURE_LEVEL_10_0,D3D_FEATURE_LEVEL_9_3};
+    D3D_FEATURE_LEVEL actual=static_cast<D3D_FEATURE_LEVEL>(0);
+    HRESULT h=D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+        levels,3,D3D11_SDK_VERSION,&dev,&actual,&ctx);
+    report("D2DOFF","CREATE",h);if(FAILED(h)||!dev||!ctx)return 0;
+    report("D2DOFF","DEVICE_LEVEL",static_cast<HRESULT>(actual));
+    ComPtr<IDXGIDevice> dxgi;
+    h=dev.As(&dxgi);report("D2DOFF","DXGI_DEVICE",h);if(FAILED(h))return 0;
+    ComPtr<ID2D1Device> d2d;
+    h=D2D1CreateDevice(dxgi.Get(),nullptr,&d2d);report("D2DOFF","D2D_DEVICE",h);
+    if(FAILED(h)||!d2d)return 0;
+    ComPtr<ID2D1DeviceContext> dc;
+    h=d2d->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,&dc);
+    report("D2DOFF","CONTEXT",h);if(FAILED(h)||!dc)return 0;
+    ComPtr<ID2D1GdiInteropRenderTarget> interop;
+    h=dc.As(&interop);report("D2DOFF","INTEROP",h);
+    D3D11_TEXTURE2D_DESC desc={};desc.Width=64;desc.Height=64;desc.MipLevels=1;desc.ArraySize=1;
+    desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;desc.SampleDesc.Count=1;
+    desc.Usage=D3D11_USAGE_DEFAULT;desc.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;
+    ComPtr<ID3D11Texture2D> tex,staging;
+    h=dev->CreateTexture2D(&desc,nullptr,&tex);report("D2DOFF","TARGET",h);
+    if(FAILED(h)||!tex)return 0;
+    ComPtr<IDXGISurface> surface;
+    h=tex.As(&surface);report("D2DOFF","SURFACE",h);if(FAILED(h))return 0;
+    D2D1_BITMAP_PROPERTIES1 props={};
+    props.pixelFormat.format=DXGI_FORMAT_B8G8R8A8_UNORM;
+    props.pixelFormat.alphaMode=D2D1_ALPHA_MODE_PREMULTIPLIED;
+    props.dpiX=96;props.dpiY=96;
+    props.bitmapOptions=D2D1_BITMAP_OPTIONS_TARGET|D2D1_BITMAP_OPTIONS_CANNOT_DRAW;
+    ComPtr<ID2D1Bitmap1> bitmap;
+    h=dc->CreateBitmapFromDxgiSurface(surface.Get(),&props,&bitmap);
+    report("D2DOFF","BITMAP",h);if(FAILED(h)||!bitmap)return 0;
+    ComPtr<ID2D1SolidColorBrush> brush;
+    D2D1_COLOR_F fg={29.f/255,205.f/255,91.f/255,1.f};
+    h=dc->CreateSolidColorBrush(fg,&brush);report("D2DOFF","BRUSH",h);
+    if(FAILED(h)||!brush)return 0;
+    D2D1_COLOR_F bg={19.f/255,83.f/255,147.f/255,1.f};
+    D2D1_RECT_F rect={16,16,48,48};
+    dc->SetTarget(bitmap.Get());dc->BeginDraw();dc->Clear(bg);
+    dc->FillRectangle(rect,brush.Get());h=dc->EndDraw();
+    report("D2DOFF","DRAW",h);dc->SetTarget(nullptr);if(FAILED(h))return 0;
+    desc.Usage=D3D11_USAGE_STAGING;desc.BindFlags=0;desc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    h=dev->CreateTexture2D(&desc,nullptr,&staging);report("D2DOFF","STAGING",h);
+    if(FAILED(h)||!staging)return 0;
+    ctx->CopyResource(staging.Get(),tex.Get());
+    D3D11_MAPPED_SUBRESOURCE map={};h=ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&map);
+    report("D2DOFF","MAP",h);bool match=false;
+    if(SUCCEEDED(h)){
+        if(map.pData&&map.RowPitch>=256){
+            auto base=static_cast<const BYTE*>(map.pData);
+            auto a=base+4*map.RowPitch+16, b=base+32*map.RowPitch+128;
+            match=channel_matches(a[2],19)&&channel_matches(a[1],83)&&channel_matches(a[0],147)&&a[3]>=253
+                &&channel_matches(b[2],29)&&channel_matches(b[1],205)&&channel_matches(b[0],91)&&b[3]>=253;
+        }
+        ctx->Unmap(staging.Get(),0);
+    }
+    printf("SWCOMPAT_D3D_D2DOFF_TEXTURE=%s\n",match?"MATCH":"NOT_VERIFIED");
+    puts("SWCOMPAT_D3D_PHASE=D2D_COMPLETE");fflush(stdout);return 0;
+}
+
+// Native D2D bitmap ownership can avoid querying IDXGISurface on DXMT.
+static int d2d_bitmap_only(){
+    puts("SWCOMPAT_D3D_PHASE=D2DBITMAP_BEGIN");fflush(stdout);
+    ComPtr<ID3D11Device> dev;ComPtr<ID3D11DeviceContext> ctx;
+    HRESULT h=D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+        nullptr,0,D3D11_SDK_VERSION,&dev,nullptr,&ctx);
+    if(FAILED(h)){h=D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+        nullptr,0,D3D11_SDK_VERSION,&dev,nullptr,&ctx);}
+    report("D2DBITMAP","CREATE",h);if(FAILED(h)||!dev)return 0;
+    ComPtr<IDXGIDevice> dxgi;
+    h=dev.As(&dxgi);report("D2DBITMAP","DXGI_DEVICE",h);if(FAILED(h))return 0;
+    ComPtr<ID2D1Device> d2d;
+    h=D2D1CreateDevice(dxgi.Get(),nullptr,&d2d);report("D2DBITMAP","D2D_DEVICE",h);
+    if(FAILED(h)||!d2d)return 0;
+    ComPtr<ID2D1DeviceContext> dc;
+    h=d2d->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,&dc);
+    report("D2DBITMAP","CONTEXT",h);if(FAILED(h)||!dc)return 0;
+    D2D1_BITMAP_PROPERTIES1 props={};
+    props.pixelFormat.format=DXGI_FORMAT_B8G8R8A8_UNORM;
+    props.pixelFormat.alphaMode=D2D1_ALPHA_MODE_PREMULTIPLIED;
+    props.dpiX=96;props.dpiY=96;
+    props.bitmapOptions=D2D1_BITMAP_OPTIONS_TARGET;
+    D2D1_SIZE_U size={64,64};
+    ComPtr<ID2D1Bitmap1> target,readback;
+    h=dc->CreateBitmap(size,nullptr,0,&props,&target);
+    report("D2DBITMAP","BITMAP",h);if(FAILED(h)||!target)return 0;
+    ComPtr<ID2D1SolidColorBrush> brush;
+    D2D1_COLOR_F fg={29.f/255,205.f/255,91.f/255,1.f};
+    h=dc->CreateSolidColorBrush(fg,&brush);report("D2DBITMAP","BRUSH",h);
+    if(FAILED(h)||!brush)return 0;
+    D2D1_COLOR_F bg={19.f/255,83.f/255,147.f/255,1.f};
+    D2D1_RECT_F rect={16,16,48,48};
+    dc->SetTarget(target.Get());dc->BeginDraw();dc->Clear(bg);
+    dc->FillRectangle(rect,brush.Get());h=dc->EndDraw();
+    report("D2DBITMAP","DRAW",h);dc->SetTarget(nullptr);if(FAILED(h))return 0;
+    props.bitmapOptions=D2D1_BITMAP_OPTIONS_CPU_READ|D2D1_BITMAP_OPTIONS_CANNOT_DRAW;
+    h=dc->CreateBitmap(size,nullptr,0,&props,&readback);
+    report("D2DBITMAP","STAGING",h);if(FAILED(h)||!readback)return 0;
+    h=readback->CopyFromBitmap(nullptr,target.Get(),nullptr);
+    report("D2DBITMAP","COPY",h);if(FAILED(h))return 0;
+    D2D1_MAPPED_RECT map={};h=readback->Map(D2D1_MAP_OPTIONS_READ,&map);
+    report("D2DBITMAP","MAP",h);bool match=false;
+    if(SUCCEEDED(h)){
+        if(map.bits&&map.pitch>=256){
+            auto a=map.bits+4*map.pitch+16,b=map.bits+32*map.pitch+128;
+            match=channel_matches(a[2],19)&&channel_matches(a[1],83)&&channel_matches(a[0],147)&&a[3]>=253
+                &&channel_matches(b[2],29)&&channel_matches(b[1],205)&&channel_matches(b[0],91)&&b[3]>=253;
+        }
+        readback->Unmap();
+    }
+    printf("SWCOMPAT_D3D_D2DBITMAP_TEXTURE=%s\n",match?"MATCH":"NOT_VERIFIED");
+    puts("SWCOMPAT_D3D_PHASE=D2DBITMAP_COMPLETE");fflush(stdout);return 0;
+}
+
+int main(int argc,char **argv){
+    if(argc==2 && std::strcmp(argv[1],"--d2d-bitmap-only")==0)return d2d_bitmap_only();
+    if(argc==2 && std::strcmp(argv[1],"--d2d-only")==0)return d2d_only();
+    if(argc==2 && std::strcmp(argv[1],"--device-only")==0)return device_only();
+    if(argc!=1)return 2;
+    puts("SWCOMPAT_D3D_PHASE=WINDOW_BEGIN");fflush(stdout);
     WNDCLASSW wc={};wc.lpfnWndProc=wndproc;wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=L"SWCompatSyntheticD3D11";
     if(!RegisterClassW(&wc))return 2;
     HWND w=CreateWindowExW(0,wc.lpszClassName,L"Synthetic D3D11 control",WS_OVERLAPPEDWINDOW,100,100,360,300,nullptr,nullptr,wc.hInstance,nullptr);
