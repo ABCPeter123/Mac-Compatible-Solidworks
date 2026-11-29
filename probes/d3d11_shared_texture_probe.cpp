@@ -130,7 +130,42 @@ static int parent(D3D_DRIVER_TYPE type){
     if(report("RETURN_RELEASE",mutex->ReleaseSync(4))!=S_OK||!roundtrip)return 19;
     puts("SWCOMPAT_SHARED_RESULT=COMPLETE");fflush(stdout);return 0;
 }
+// Separate each allocation mode in its own process so an abort cannot
+// hide the remaining diagnostics. Ordinary textures are the control.
+static int allocation(const wchar_t *mode,D3D_DRIVER_TYPE type){
+    UINT flags=0;
+    bool keyed=false,nt=false;
+    if(!wcscmp(mode,L"legacy"))flags=D3D11_RESOURCE_MISC_SHARED;
+    else if(!wcscmp(mode,L"keyed")){flags=D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX;keyed=true;}
+    else if(!wcscmp(mode,L"nt_keyed")){flags=D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX|D3D11_RESOURCE_MISC_SHARED_NTHANDLE;keyed=true;nt=true;}
+    else if(wcscmp(mode,L"ordinary"))return 20;
+    Device d;if(FAILED(report("ALLOC_DEVICE",d.create(type))))return 1;
+    D3D11_TEXTURE2D_DESC desc={};desc.Width=32;desc.Height=32;desc.MipLevels=1;desc.ArraySize=1;
+    desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;desc.SampleDesc.Count=1;desc.Usage=D3D11_USAGE_DEFAULT;
+    desc.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;desc.MiscFlags=flags;
+    ComPtr<ID3D11Texture2D> t;
+    if(FAILED(report("ALLOC_TEXTURE",d.dev->CreateTexture2D(&desc,nullptr,&t))))return 2;
+    ComPtr<IDXGIResource1> resource;
+    if(FAILED(report("ALLOC_RESOURCE",t.As(&resource))))return 3;
+    ComPtr<IDXGIKeyedMutex> mutex;
+    if(keyed){
+        if(FAILED(report("ALLOC_MUTEX",t.As(&mutex))))return 4;
+        if(report("ALLOC_ACQUIRE",mutex->AcquireSync(0,5000))!=S_OK)return 5;
+    }
+    bool match=paint(d,t.Get(),first)&&readback(d,t.Get(),29,205,91);
+    marker("ALLOC_PIXELS",match);
+    if(keyed&&report("ALLOC_RELEASE",mutex->ReleaseSync(1))!=S_OK)return 6;
+    if(!match)return 7;
+    if(!flags)return 0;
+    HANDLE legacy=nullptr;Handle owned;
+    HRESULT h=nt?resource->CreateSharedHandle(nullptr,DXGI_SHARED_RESOURCE_READ|DXGI_SHARED_RESOURCE_WRITE,nullptr,&owned.value):
+        resource->GetSharedHandle(&legacy);
+    if(FAILED(report("ALLOC_HANDLE",h))||!(nt?owned.value:legacy))return 8;
+    return 0;
+}
 int wmain(int argc,wchar_t **argv){
+    if(argc==4&&wcscmp(argv[1],L"--allocation")==0&&(wcscmp(argv[3],L"hardware")==0||wcscmp(argv[3],L"warp")==0))
+        return allocation(argv[2],wcscmp(argv[3],L"warp")==0?D3D_DRIVER_TYPE_WARP:D3D_DRIVER_TYPE_HARDWARE);
     if(argc==2&&(wcscmp(argv[1],L"hardware")==0||wcscmp(argv[1],L"warp")==0))
         return parent(wcscmp(argv[1],L"warp")==0?D3D_DRIVER_TYPE_WARP:D3D_DRIVER_TYPE_HARDWARE);
     if(argc==4&&wcscmp(argv[1],L"--child")==0&&wcsncmp(argv[2],L"Local\\SWCompatShared{",20)==0

@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'probes/d3d11_shared_texture_probe.cpp'
+      - 'probes/metal_shared_texture_probe.swift'
       - 'scripts/d3d11_shared_texture_trial.py'
       - '.github/workflows/d3d11-shared-texture-ci.yml'
       - 'scripts/dxmt_macos_trial.py'
@@ -80,6 +81,23 @@ jobs:
           echo "SWCOMPAT_WINE=$WINE_BIN" >> "$GITHUB_ENV"
           echo "WINEMSYNC=1" >> "$GITHUB_ENV"
           echo "MAGE_BACKGROUND_EXE=rundll32.exe:services.exe:explorer.exe:conhost.exe" >> "$GITHUB_ENV"
+      - name: Native Metal shared texture capability on exact runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcrun swiftc probes/metal_shared_texture_probe.swift -o build/metal_shared_texture_probe
+          python3 - <<'PY'
+          import re, subprocess
+          for mode in ("ordinary","shared"):
+              try:
+                  r = subprocess.run(["build/metal_shared_texture_probe",mode],capture_output=True,timeout=30)
+                  print("Native Metal",mode,"exit",r.returncode)
+                  for line in r.stdout.decode("ascii","replace").splitlines():
+                      if re.fullmatch(r"SWCOMPAT_METAL_SHARED_(ALLOCATE|HANDLE|IMPORT|COMMAND|RENDER|BLIT|PIXELS)=(PASS|FAIL)",line):
+                          print(line)
+              except subprocess.TimeoutExpired:
+                  print("Native Metal",mode,"TIMEOUT")
+          PY
       - name: Initialize fresh disposable prefix with same engine and Win11 profile
         shell: bash
         run: |
