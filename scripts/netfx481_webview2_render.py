@@ -26,6 +26,8 @@ from scripts.webview2_render_gate import classify, load_report
 # switches; no flags are inherited by the private installer.
 PROFILES = {
     "default": (),
+    "focus": (),
+    "dxmt": (),
     "foreground": ("--disable-background-timer-throttling", "--disable-renderer-backgrounding",
                    "--disable-backgrounding-occluded-windows"),
     "software_foreground": ("--disable-gpu", "--disable-gpu-compositing",
@@ -60,11 +62,19 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
     env = os.environ.copy()
     env.pop("WINEDLLOVERRIDES", None)
     env.pop("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", None)
+    env.pop("SWCOMPAT_SYNTHETIC_FOCUS", None)
+    if profile == "focus":
+        env["SWCOMPAT_SYNTHETIC_FOCUS"] = "1"
     if profile not in PROFILES:
         raise ValueError("Unknown bounded synthetic render profile")
     if PROFILES[profile]:
         env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = " ".join(PROFILES[profile])
     env.update(WINEPREFIX=str(prefix.resolve()), WINEARCH="win64", WINEDEBUG="-all")
+    if profile == "dxmt":
+        # Diagnostic only, with the authenticated built-in DXMT files in this prefix.
+        env["WINEDLLOVERRIDES"] = "d3d11,dxgi,d3d10core,winemetal=b"
+        env["WINEDEBUG"] = "-all,err+dcomp,err+d2d,err+module"
+        env["DXMT_LOG_LEVEL"] = "info"
     with tempfile.TemporaryDirectory(prefix="swcompat-ipd-webview-") as directory:
         scratch = Path(directory)
         with tempfile.TemporaryFile() as output:
@@ -86,7 +96,25 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
         if not png.is_symlink() and png.is_file():
             with png.open("rb") as stream:
                 screenshot = stream.read(render.MAX_PNG_BYTES + 1)
-        result = measure(raw.decode("utf-8-sig", errors="replace"), code, screenshot, runtime, restart=restart)
+        log = raw.decode("utf-8-sig", errors="replace")
+        result = measure(log, code, screenshot, runtime, restart=restart)
+        # Fixed markers only; no browser output, content, paths or screenshots.
+        allowed = {"POSITION": {"PASS","FAIL"}, "FOCUS": {"PASS","FAIL"},
+                   "HWND": {"VISIBLE","HIDDEN"}, "FOREGROUND": {"YES","NO"},
+                   "CONTROLLER": {"VISIBLE","HIDDEN","UNKNOWN"},
+                   "PAGE": {"VISIBLE","NOT_VERIFIED"}}
+        for line in log.splitlines():
+            if line.startswith("SWCOMPAT_WV2_HOST_") and "=" in line:
+                key, value = line.removeprefix("SWCOMPAT_WV2_HOST_").split("=",1)
+                if key in allowed and value in allowed[key]:
+                    print("Synthetic host", profile, key, value)
+        if profile == "dxmt":
+            signatures = {"DXMT": ("DXMT:", "dxmt:"), "CROSS_PROCESS_WINDOW": ("cross-process swapchain not supported yet",),
+                          "COMPOSITION_UNIMPLEMENTED": ("Not implemented",), "METAL_VIEW_FAILURE": ("Failed to create metal view",)}
+            for key, patterns in signatures.items():
+                print("Synthetic DXMT evidence", key, "OBSERVED" if any(p in log for p in patterns) else "NOT_OBSERVED")
+        _, stage, _, _ = render.parse_markers(log, code)
+        print("Synthetic browser stage", profile, stage, "exit", code)
         # Do not let a timed-out process accidentally meet the known capture
         # blocker exception using partial markers. No onward licensed launch.
         if code == 124:
@@ -98,6 +126,8 @@ def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
     for key in ("wine", "prefix", "probe", "runtime", "restart", "output"):
         p.add_argument("--" + key, required=True, type=Path)
+    p.add_argument("--synthetic-dxmt", action="store_true", help="Only authenticated disposable DXMT synthetic control")
+    p.add_argument("--synthetic-focus", action="store_true", help="Activate only the synthetic probe window")
     p.add_argument("--compare-compositor-profiles", action="store_true", help="Synthetic diagnostic only; restart Wine between profiles")
     a = p.parse_args()
     if (a.output.exists() or a.output.is_symlink()
@@ -133,7 +163,7 @@ def main() -> int:
         return 0 if (cleaned and len(profiles) == 2
                      and all(v["session"] == "COMPLETED" and v["result"] is not None
                              for v in profiles.values())) else 1
-    result = run(a.wine, a.prefix, a.probe, runtime, restart)
+    result = run(a.wine, a.prefix, a.probe, runtime, restart, profile="dxmt" if a.synthetic_dxmt else "focus" if a.synthetic_focus else "default")
     a.output.parent.mkdir(parents=True, exist_ok=True)
     a.output.write_text(json.dumps(result, sort_keys=True) + "\n", encoding="ascii")
     print("Same-prefix WebView2 rendering " + json.dumps(result, sort_keys=True))
