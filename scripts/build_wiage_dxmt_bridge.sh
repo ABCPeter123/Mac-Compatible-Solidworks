@@ -27,6 +27,9 @@ anchor="surface = client_surface_create(sizeof(*surface), &macdrv_client_surface
 assert s.count(anchor)==1
 p.write_text(s.replace(anchor,anchor+"\n    if (!surface) return NULL;"))
 PY
+if [ "${SWCOMPAT_BUILD_DCOMP_SURFACE:-0}" = 1 ]; then
+  python3 scripts/patch_wiage_dcomp_surface.py "$src"
+fi
 brew install bison flex mingw-w64
 export PATH="$(brew --prefix bison)/bin:$(brew --prefix flex)/bin:$PATH"
 export MACOSX_DEPLOYMENT_TARGET=26.0
@@ -40,7 +43,9 @@ mkdir "$build"
   --without-ffmpeg --without-krb5 --without-netapi --without-pcap --without-usb \
   --without-inotify --without-capi --without-v4l2 \
   ac_cv_func_pipe2=no >configure.log 2>&1 || { tail -80 configure.log; exit 1; }
- make -j"$(sysctl -n hw.ncpu)" dlls/winemac.drv/winemac.so >make.log 2>&1 || { tail -120 make.log; exit 1; }
+ targets=(dlls/winemac.drv/winemac.so)
+ if [ "${SWCOMPAT_BUILD_DCOMP_SURFACE:-0}" = 1 ]; then targets+=(dlls/dcomp/x86_64-windows/dcomp.dll); fi
+ make -j"$(sysctl -n hw.ncpu)" "${targets[@]}" >make.log 2>&1 || { tail -120 make.log; exit 1; }
 )
 driver="$build/dlls/winemac.drv/winemac.so"
 test -f "$driver"
@@ -52,3 +57,12 @@ test -f "$original" && test ! -e "$original.swcompat-original"
 mv "$original" "$original.swcompat-original"
 cp "$driver" "$original"
 echo "Version-matched experimental Wine Metal bridge installed"
+
+if [ "${SWCOMPAT_BUILD_DCOMP_SURFACE:-0}" = 1 ]; then
+  dll="$build/dlls/dcomp/x86_64-windows/dcomp.dll"
+  original="$engine/lib/wine/x86_64-windows/dcomp.dll"
+  test -f "$dll" && test -f "$original" && test ! -e "$original.swcompat-original"
+  mv "$original" "$original.swcompat-original"
+  cp "$dll" "$original"
+  echo "Version-matched experimental DirectComposition surface implementation installed"
+fi

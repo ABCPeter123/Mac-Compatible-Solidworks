@@ -113,6 +113,9 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
                           "COMPOSITION_UNIMPLEMENTED": ("Not implemented",), "METAL_VIEW_FAILURE": ("Failed to create metal view",)}
             for key, patterns in signatures.items():
                 print("Synthetic DXMT evidence", key, "OBSERVED" if any(p in log for p in patterns) else "NOT_OBSERVED")
+        for line in log.splitlines():
+            if line.startswith("SWCOMPAT_WV2_RENDER_HRESULT=") and render.HRESULT.fullmatch(line.split("=",1)[1]):
+                print("Synthetic browser HRESULT", profile, line.split("=",1)[1])
         _, stage, _, _ = render.parse_markers(log, code)
         print("Synthetic browser stage", profile, stage, "exit", code)
         # Do not let a timed-out process accidentally meet the known capture

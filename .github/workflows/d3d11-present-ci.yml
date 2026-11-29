@@ -14,6 +14,7 @@ on:
       - 'scripts/dxmt_window_abi_audit.py'
       - 'patches/wiage-dxmt-window-bridge.c'
       - 'scripts/build_wiage_dxmt_bridge.sh'
+      - 'scripts/patch_wiage_dcomp_surface.py'
       - 'tests/test_dxvk_macos_trial.py'
       - 'tests/test_magevk_backend_trial.py'
 permissions:
@@ -53,6 +54,9 @@ jobs:
           $bitmap = & build\d3d11_present_probe.exe --d2d-bitmap-only
           $bitmap | Write-Output
           if ($LASTEXITCODE -ne 0 -or $bitmap -notcontains 'SWCOMPAT_D3D_D2DBITMAP_TEXTURE=MATCH') { throw "Native Direct2D bitmap reference not established" }
+          $comp = & build\d3d11_present_probe.exe --dcomp-surface-only
+          $comp | Write-Output
+          if ($LASTEXITCODE -ne 0 -or $comp -notcontains 'SWCOMPAT_D3D_DCOMPSURFACE_TEXTURE=MATCH' -or $comp -notcontains 'SWCOMPAT_D3D_PHASE=DCOMPSURFACE_COMPLETE') { throw "Native composition surface reference not established" }
       - uses: actions/upload-artifact@v4
         with:
           name: self-authored-d3d11-present-control
@@ -63,7 +67,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        backend: [dxmt_bridge, dxmt_development]
+        backend: [dxmt_development, dxmt_development_surface]
     needs: windows-control
     runs-on: macos-26
     timeout-minutes: 45
@@ -100,6 +104,8 @@ jobs:
       - name: Rebuild exact Wiage native driver for experimental DXMT bridge
         if: startsWith(matrix.backend, 'dxmt_')
         shell: bash
+        env:
+          SWCOMPAT_BUILD_DCOMP_SURFACE: ${{ matrix.backend == 'dxmt_development_surface' && '1' || '0' }}
         run: bash scripts/build_wiage_dxmt_bridge.sh
       - name: Initialize fresh disposable prefix with same engine and Win11 profile
         shell: bash
@@ -128,7 +134,7 @@ jobs:
           curl --fail --location --retry 3 --max-time 120 --output "$RUNNER_TEMP/dxmt.tar.gz" \
             "https://github.com/3Shain/dxmt/releases/download/v0.80/dxmt-v0.80-builtin.tar.gz"
       - name: Fetch exact upstream development build with context-state switching
-        if: matrix.backend == 'dxmt_development'
+        if: startsWith(matrix.backend, 'dxmt_development')
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}

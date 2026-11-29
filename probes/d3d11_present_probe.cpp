@@ -321,7 +321,80 @@ static int d2d_bitmap_only(){
     puts("SWCOMPAT_D3D_PHASE=D2DBITMAP_COMPLETE");fflush(stdout);return 0;
 }
 
+static int dcomp_surface_only(){
+    puts("SWCOMPAT_D3D_PHASE=DCOMPSURFACE_BEGIN");fflush(stdout);
+    WNDCLASSW wc={};wc.lpfnWndProc=wndproc;wc.hInstance=GetModuleHandleW(nullptr);
+    wc.lpszClassName=L"SWCompatDCompSurface";
+    if(!RegisterClassW(&wc))return 2;
+    HWND window=CreateWindowExW(0,wc.lpszClassName,L"Synthetic DComp surface",WS_OVERLAPPEDWINDOW,
+        100,100,360,300,nullptr,nullptr,wc.hInstance,nullptr);
+    if(!window)return 2;
+    ShowWindow(window,SW_SHOWNORMAL);UpdateWindow(window);pump();
+    ComPtr<ID3D11Device> dev;ComPtr<ID3D11DeviceContext> ctx;
+    HRESULT h=D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+        nullptr,0,D3D11_SDK_VERSION,&dev,nullptr,&ctx);
+    if(FAILED(h))h=D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+        nullptr,0,D3D11_SDK_VERSION,&dev,nullptr,&ctx);
+    report("DCOMPSURFACE","CREATE",h);if(FAILED(h)||!dev)return 0;
+    ComPtr<IDXGIDevice> dxgi;h=dev.As(&dxgi);report("DCOMPSURFACE","DXGI_DEVICE",h);
+    if(FAILED(h))return 0;
+    HMODULE lib=LoadLibraryW(L"dcomp.dll");
+    using Creator=HRESULT(WINAPI*)(IDXGIDevice*,REFIID,void**);
+    auto create=lib?reinterpret_cast<Creator>(GetProcAddress(lib,"DCompositionCreateDevice")):nullptr;
+    if(!create){report("DCOMPSURFACE","LOAD",E_FAIL);return 0;}
+    ComPtr<IDCompositionDevice> comp;h=create(dxgi.Get(),IID_PPV_ARGS(&comp));
+    report("DCOMPSURFACE","COMPOSITION",h);if(FAILED(h)||!comp)return 0;
+    ComPtr<IDCompositionSurface> surface;
+    h=comp->CreateSurface(320,240,DXGI_FORMAT_B8G8R8A8_UNORM,DXGI_ALPHA_MODE_PREMULTIPLIED,&surface);
+    report("DCOMPSURFACE","SURFACE",h);if(FAILED(h)||!surface)return 0;
+    POINT offset={};ComPtr<IDXGISurface> buffer;
+    h=surface->BeginDraw(nullptr,IID_PPV_ARGS(&buffer),&offset);
+    report("DCOMPSURFACE","BEGIN_DRAW",h);if(FAILED(h)||!buffer)return 0;
+    ComPtr<ID3D11Texture2D> texture;h=buffer.As(&texture);
+    report("DCOMPSURFACE","TEXTURE_INTERFACE",h);if(FAILED(h)||!texture)return 0;
+    ComPtr<ID3D11RenderTargetView> view;
+    h=dev->CreateRenderTargetView(texture.Get(),nullptr,&view);
+    report("DCOMPSURFACE","RENDER_TARGET",h);if(FAILED(h)||!view)return 0;
+    const float green[]={29.f/255,205.f/255,91.f/255,1.f};
+    ctx->ClearRenderTargetView(view.Get(),green);ctx->Flush();
+    D3D11_TEXTURE2D_DESC d={};texture->GetDesc(&d);
+    d.Usage=D3D11_USAGE_STAGING;d.BindFlags=0;d.CPUAccessFlags=D3D11_CPU_ACCESS_READ;d.MiscFlags=0;
+    ComPtr<ID3D11Texture2D> staging;h=dev->CreateTexture2D(&d,nullptr,&staging);
+    report("DCOMPSURFACE","STAGING",h);
+    bool match=false;
+    if(SUCCEEDED(h)&&staging){
+        ctx->CopyResource(staging.Get(),texture.Get());
+        D3D11_MAPPED_SUBRESOURCE map={};h=ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&map);
+        report("DCOMPSURFACE","MAP",h);
+        if(SUCCEEDED(h)){
+            if(map.pData&&map.RowPitch>=d.Width*4){
+                const auto p=static_cast<const BYTE*>(map.pData)+(d.Height/2)*map.RowPitch+(d.Width/2)*4;
+                match=channel_matches(p[2],29)&&channel_matches(p[1],205)&&channel_matches(p[0],91)&&p[3]>=253;
+            }
+            ctx->Unmap(staging.Get(),0);
+        }
+    }
+    printf("SWCOMPAT_D3D_DCOMPSURFACE_TEXTURE=%s\n",match?"MATCH":"NOT_VERIFIED");fflush(stdout);
+    view.Reset();texture.Reset();buffer.Reset();
+    h=surface->EndDraw();report("DCOMPSURFACE","END_DRAW",h);if(FAILED(h))return 0;
+    ComPtr<IDCompositionTarget> target;h=comp->CreateTargetForHwnd(window,TRUE,&target);
+    report("DCOMPSURFACE","TARGET",h);if(FAILED(h))return 0;
+    ComPtr<IDCompositionVisual> visual;h=comp->CreateVisual(&visual);
+    report("DCOMPSURFACE","VISUAL",h);if(FAILED(h))return 0;
+    h=visual->SetContent(surface.Get());report("DCOMPSURFACE","CONTENT",h);if(FAILED(h))return 0;
+    h=target->SetRoot(visual.Get());report("DCOMPSURFACE","ROOT",h);if(FAILED(h))return 0;
+    h=comp->Commit();report("DCOMPSURFACE","COMMIT",h);if(FAILED(h))return 0;
+    for(int i=0;i<80;++i){pump();Sleep(25);}
+    HDC dc=GetDC(window);COLORREF p=dc?GetPixel(dc,160,120):CLR_INVALID;
+    if(dc)ReleaseDC(window,dc);
+    printf("SWCOMPAT_D3D_DCOMPSURFACE_WINDOW=%s\n",p==CLR_INVALID?"API_FAILED":
+        channel_matches(GetRValue(p),29)&&channel_matches(GetGValue(p),205)&&channel_matches(GetBValue(p),91)?"MATCH":"NO_MATCH");
+    puts("SWCOMPAT_D3D_PHASE=DCOMPSURFACE_COMPLETE");fflush(stdout);
+    DestroyWindow(window);return 0;
+}
+
 int main(int argc,char **argv){
+    if(argc==2 && std::strcmp(argv[1],"--dcomp-surface-only")==0)return dcomp_surface_only();
     if(argc==2 && std::strcmp(argv[1],"--d2d-bitmap-only")==0)return d2d_bitmap_only();
     if(argc==2 && std::strcmp(argv[1],"--d2d-only")==0)return d2d_only();
     if(argc==2 && std::strcmp(argv[1],"--device-only")==0)return device_only();
