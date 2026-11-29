@@ -91,6 +91,7 @@ def main():
             print("Metal bridge diagnostic:", "UNIX_LOAD_FAILED" if "failed to load" in decoded.lower() and "winemetal" in decoded.lower() else "NOT_CLASSIFIED")
             print("Wine renderer selection:", "VULKAN" if "Using the Vulkan renderer." in decoded else "OPENGL" if "Using the OpenGL renderer." in decoded else "NOT_OBSERVED")
             categories = {
+                "DXMT_CREATE_SURFACE": "d3d11_device.cpp:CreateSurface:",
                 "DXMT_CONTEXT_SWAP": "SwapDeviceContextState: \"SwapDeviceContextState\"",
                 "DXMT_WINDOW_ABI": "no exported symbols needed by DXMT",
                 "DXVK_VULKAN_UNIX_EXCEPTION": "vkGetDeviceImageMemoryRequirements Exception 0xc0000005",

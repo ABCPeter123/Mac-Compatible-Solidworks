@@ -494,7 +494,11 @@ int main() {
         return fail("SCRIPT_DOM", FAILED(result->script_hr) ? result->script_hr : E_FAIL);
 
     // These checks deliberately precede *all* screenshot or GDI readbacks.
-    hr = verify_canvas_2d(result->webview.Get());
+    // Explicit separate CPU Canvas profile; the default test remains strict.
+    wchar_t cpu_flag[4]={};
+    bool cpu_profile=GetEnvironmentVariableW(L"SWCOMPAT_SYNTHETIC_CPU_CANVAS",cpu_flag,4)==1&&cpu_flag[0]==L'1';
+    printf("SWCOMPAT_WV2_HOST_CANVAS_MODE=%s\n",cpu_profile?"CPU_REQUESTED":"DEFAULT");fflush(stdout);
+    hr = verify_canvas_2d(result->webview.Get(),cpu_profile);
     if (FAILED(hr)) {
         HRESULT cpu=verify_canvas_2d(result->webview.Get(),true);
         printf("SWCOMPAT_WV2_HOST_CPU_CANVAS=%s\n",SUCCEEDED(cpu)?"PASS":"FAIL");fflush(stdout);

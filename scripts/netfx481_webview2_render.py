@@ -64,6 +64,9 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
     env.pop("WINEDLLOVERRIDES", None)
     env.pop("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", None)
     env.pop("SWCOMPAT_SYNTHETIC_FOCUS", None)
+    env.pop("SWCOMPAT_SYNTHETIC_CPU_CANVAS", None)
+    if profile == "dxmt_software":
+        env["SWCOMPAT_SYNTHETIC_CPU_CANVAS"] = "1"
     if profile == "focus":
         env["SWCOMPAT_SYNTHETIC_FOCUS"] = "1"
     if profile not in PROFILES:
@@ -103,7 +106,7 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
         allowed = {"POSITION": {"PASS","FAIL"}, "FOCUS": {"PASS","FAIL"},
                    "HWND": {"VISIBLE","HIDDEN"}, "FOREGROUND": {"YES","NO"},
                    "CONTROLLER": {"VISIBLE","HIDDEN","UNKNOWN"},
-                   "PAGE": {"VISIBLE","NOT_VERIFIED"}, "CPU_CANVAS": {"PASS","FAIL"}}
+                   "PAGE": {"VISIBLE","NOT_VERIFIED"}, "CPU_CANVAS": {"PASS","FAIL"}, "CANVAS_MODE": {"CPU_REQUESTED","DEFAULT"}}
         for line in log.splitlines():
             if line.startswith("SWCOMPAT_WV2_HOST_") and "=" in line:
                 key, value = line.removeprefix("SWCOMPAT_WV2_HOST_").split("=",1)
