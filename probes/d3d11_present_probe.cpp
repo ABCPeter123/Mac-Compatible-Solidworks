@@ -367,9 +367,15 @@ static int dcomp_surface_only(){
         D3D11_MAPPED_SUBRESOURCE map={};h=ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&map);
         report("DCOMPSURFACE","MAP",h);
         if(SUCCEEDED(h)){
-            if(map.pData&&map.RowPitch>=d.Width*4){
-                const auto p=static_cast<const BYTE*>(map.pData)+(d.Height/2)*map.RowPitch+(d.Width/2)*4;
-                match=channel_matches(p[2],29)&&channel_matches(p[1],205)&&channel_matches(p[0],91)&&p[3]>=253;
+            // BeginDraw can return an atlas with an offset, not a texture
+            // whose center corresponds to the requested surface rectangle.
+            const long sx=offset.x+160,sy=offset.y+120;
+            const bool bgra=d.Format==DXGI_FORMAT_B8G8R8A8_UNORM||d.Format==DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+            const bool rgba=d.Format==DXGI_FORMAT_R8G8B8A8_UNORM||d.Format==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+            if(map.pData&&map.RowPitch>=d.Width*4&&sx>=0&&sy>=0&&
+                static_cast<UINT>(sx)<d.Width&&static_cast<UINT>(sy)<d.Height&&(bgra||rgba)){
+                const auto p=static_cast<const BYTE*>(map.pData)+sy*map.RowPitch+sx*4;
+                match=channel_matches(p[bgra?2:0],29)&&channel_matches(p[1],205)&&channel_matches(p[bgra?0:2],91)&&p[3]>=253;
             }
             ctx->Unmap(staging.Get(),0);
         }

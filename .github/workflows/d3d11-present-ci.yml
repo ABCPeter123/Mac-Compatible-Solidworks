@@ -56,7 +56,7 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $bitmap -notcontains 'SWCOMPAT_D3D_D2DBITMAP_TEXTURE=MATCH') { throw "Native Direct2D bitmap reference not established" }
           $comp = & build\d3d11_present_probe.exe --dcomp-surface-only
           $comp | Write-Output
-          if ($LASTEXITCODE -ne 0 -or $comp -notcontains 'SWCOMPAT_D3D_DCOMPSURFACE_TEXTURE=MATCH' -or $comp -notcontains 'SWCOMPAT_D3D_PHASE=DCOMPSURFACE_COMPLETE') { throw "Native composition surface reference not established" }
+          if ($LASTEXITCODE -ne 0 -or $comp -notcontains 'SWCOMPAT_D3D_DCOMPSURFACE_WINDOW=MATCH' -or $comp -notcontains 'SWCOMPAT_D3D_PHASE=DCOMPSURFACE_COMPLETE') { throw "Native composition surface reference not established" }
       - uses: actions/upload-artifact@v4
         with:
           name: self-authored-d3d11-present-control
@@ -126,13 +126,6 @@ jobs:
           xcrun swiftc probes/metal_feature_probe.swift -o build/metal_feature_probe
           build/metal_feature_probe
           xcrun swiftc -parse-as-library probes/metal_window_capture.swift -o build/metal_window_capture
-      - name: Fetch pinned DXMT Metal translation release
-        if: matrix.backend == 'dxmt_bridge'
-        shell: bash
-        run: |
-          set -euo pipefail
-          curl --fail --location --retry 3 --max-time 120 --output "$RUNNER_TEMP/dxmt.tar.gz" \
-            "https://github.com/3Shain/dxmt/releases/download/v0.80/dxmt-v0.80-builtin.tar.gz"
       - name: Fetch exact upstream development build with context-state switching
         if: startsWith(matrix.backend, 'dxmt_development')
         shell: bash

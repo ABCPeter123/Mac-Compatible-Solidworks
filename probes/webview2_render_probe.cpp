@@ -264,8 +264,8 @@ static HRESULT verify_script_result(ICoreWebView2 *webview, LPCWSTR script,
     return state->matched ? S_OK : E_FAIL;
 }
 
-static HRESULT verify_canvas_2d(ICoreWebView2 *webview) {
-    const wchar_t *script =
+static HRESULT verify_canvas_2d(ICoreWebView2 *webview, bool cpu_readback=false) {
+    std::wstring script =
         L"(() => {"
         L"const c = document.createElement('canvas');"
         L"c.width=64; c.height=48;"
@@ -281,7 +281,13 @@ static HRESULT verify_canvas_2d(ICoreWebView2 *webview) {
         L"return eq(b,19,83,147) && eq(f,29,205,91)"
         L" ? 'SWCOMPAT_CANVAS_PIXELS_OK' : 'SWCOMPAT_CANVAS_PIXELS_BAD';"
         L"})()";
-    return verify_script_result(webview, script, L"\"SWCOMPAT_CANVAS_PIXELS_OK\"");
+    if(cpu_readback){
+        const std::wstring needle=L"getContext('2d')";
+        auto pos=script.find(needle);
+        if(pos==std::wstring::npos)return E_UNEXPECTED;
+        script.replace(pos,needle.size(),L"getContext('2d',{willReadFrequently:true})");
+    }
+    return verify_script_result(webview, script.c_str(), L"\"SWCOMPAT_CANVAS_PIXELS_OK\"");
 }
 
 static HRESULT verify_canvas_png_encoding(ICoreWebView2 *webview) {
@@ -489,7 +495,12 @@ int main() {
 
     // These checks deliberately precede *all* screenshot or GDI readbacks.
     hr = verify_canvas_2d(result->webview.Get());
-    if (FAILED(hr)) return fail("CANVAS_2D", hr);
+    if (FAILED(hr)) {
+        HRESULT cpu=verify_canvas_2d(result->webview.Get(),true);
+        printf("SWCOMPAT_WV2_HOST_CPU_CANVAS=%s\n",SUCCEEDED(cpu)?"PASS":"FAIL");fflush(stdout);
+        // Preserve the original failure; this is an independent diagnostic.
+        return fail("CANVAS_2D", hr);
+    }
     puts("SWCOMPAT_WV2_CANVAS_2D=PASS");
     std::fflush(stdout);
     hr = verify_canvas_png_encoding(result->webview.Get());

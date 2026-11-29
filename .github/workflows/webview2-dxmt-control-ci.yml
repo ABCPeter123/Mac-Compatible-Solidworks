@@ -181,8 +181,10 @@ jobs:
           if not _terminate_private_setup_wineserver(wine, prefix):
               raise SystemExit("Unable to quiesce isolated session")
           PY
-      - name: Build validated Wine Metal window bridge without active Wine processes
+      - name: Build experimental DirectComposition surface and validated window bridge
         shell: bash
+        env:
+          SWCOMPAT_BUILD_DCOMP_SURFACE: "1"
         run: bash scripts/build_wiage_dxmt_bridge.sh
       - name: Install authenticated DXMT development graphics libraries
         shell: bash
@@ -213,6 +215,18 @@ jobs:
           python3 -m scripts.netfx481_webview2_render --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" \
             --probe build/webview2_render_probe.exe --runtime build/wiage-webview-runtime.json \
             --restart build/wiage-webview-dxmt-restart.json --output build/wiage-webview-dxmt-render.json --synthetic-dxmt
+      - name: Independent software browser control on DXMT
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f build/wiage-webview-dxmt-restart.json
+          PREFIX="$RUNNER_TEMP/netfx40-msxml3-prefix"
+          python3 -m scripts.netfx481_webview2_restart_gate --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" \
+            --probe build/webview2_controller_probe.exe --initial build/wiage-webview-runtime.json --output build/wiage-webview-dxmt-software-restart.json
+          python3 -m scripts.netfx481_webview2_render --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" \
+            --probe build/webview2_render_probe.exe --runtime build/wiage-webview-runtime.json \
+            --restart build/wiage-webview-dxmt-software-restart.json --output build/wiage-webview-dxmt-software-render.json --synthetic-dxmt-software
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -224,6 +238,8 @@ jobs:
             build/wiage-webview-default-render.json
             build/wiage-webview-dxmt-restart.json
             build/wiage-webview-dxmt-render.json
+            build/wiage-webview-dxmt-software-restart.json
+            build/wiage-webview-dxmt-software-render.json
           if-no-files-found: warn
           retention-days: 3
       - name: Remove original media
