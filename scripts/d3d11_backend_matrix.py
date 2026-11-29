@@ -71,9 +71,13 @@ def main():
                 except subprocess.TimeoutExpired:
                     observer.kill()
                     captured, _ = observer.communicate()
+                matched_observer = False
                 for line in captured.decode("ascii","replace").splitlines():
                     if re.fullmatch(r"SWCOMPAT_NATIVE_WINDOW=(?:MATCH|NO_MATCH|NOT_FOUND|CAPTURE_FAILED|PERMISSION_UNAVAILABLE)",line):
+                        matched_observer = True
                         print("Native macOS",profile,line)
+                if not matched_observer:
+                    print("Native macOS", profile, "CAPTURE_PROCESS_NO_RESULT", observer.returncode)
             safe = [line for line in raw.decode("ascii", "replace").splitlines() if MARKER.fullmatch(line)] if len(raw) <= 262144 else []
             decoded = raw.decode("ascii", "replace") if len(raw) <= 262144 else ""
             print("Graphics profile:", profile, phase, "exit:", rc)
@@ -87,6 +91,7 @@ def main():
             print("Metal bridge diagnostic:", "UNIX_LOAD_FAILED" if "failed to load" in decoded.lower() and "winemetal" in decoded.lower() else "NOT_CLASSIFIED")
             print("Wine renderer selection:", "VULKAN" if "Using the Vulkan renderer." in decoded else "OPENGL" if "Using the OpenGL renderer." in decoded else "NOT_OBSERVED")
             categories = {
+                "DXMT_CONTEXT_SWAP": "SwapDeviceContextState: \"SwapDeviceContextState\"",
                 "DXMT_WINDOW_ABI": "no exported symbols needed by DXMT",
                 "DXVK_VULKAN_UNIX_EXCEPTION": "vkGetDeviceImageMemoryRequirements Exception 0xc0000005",
                 "D2D_DEVICE": "Failed to create a D2D device,",

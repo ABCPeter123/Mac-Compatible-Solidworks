@@ -5,9 +5,12 @@ from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
 import tarfile
+import zipfile
+import stat
 from scripts.installer_media_preflight import analyze_pe
 from scripts.netfx481_trial import validate_prefix
 
+DEV_DIGEST = "a2414712c02a77b990e1a2fc998d6520e4b35c0015fd8e717c24eeef279bfa1a"
 DIGEST = "8f260e36b5739e68f3bad613381441385c4dc7b85b78ba8de653d5a6a264529d"
 EXPECTED = {("x86_64-windows", name) for name in
             ("d3d11.dll", "dxgi.dll", "d3d10core.dll", "winemetal.dll")}
@@ -21,36 +24,39 @@ def main():
     engine = root/"msxml3-wine-build"/"wiage"
     if prefix.is_symlink() or engine.is_symlink() or engine.resolve() != engine:
         raise ValueError("Require isolated engine and prefix")
-    archive = root/"dxmt.tar.gz"
+    development = os.environ.get("SWCOMPAT_DXMT_DEVELOPMENT") == "1"
+    archive = root/("dxmt-dev.zip" if development else "dxmt.tar.gz")
     if archive.is_symlink() or not archive.is_file():
-        raise ValueError("Require regular pinned DXMT release")
+        raise ValueError("Require regular pinned DXMT package")
     with archive.open("rb") as src:
-        if hashlib.file_digest(src, "sha256").hexdigest() != DIGEST:
+        if hashlib.file_digest(src, "sha256").hexdigest() != (DEV_DIGEST if development else DIGEST):
             raise ValueError("DXMT digest mismatch")
     staged = root/"dxmt-staged"
     if staged.exists() or staged.is_symlink():
         raise ValueError("Fresh DXMT staging required")
-    with tarfile.open(archive, "r:gz") as tar:
+    with (zipfile.ZipFile(archive) if development else tarfile.open(archive, "r:gz")) as package:
         selected = {}
-        for item in tar:
-            p = PurePosixPath(item.name)
-            if p.is_absolute() or ".." in p.parts:
+        for item in (package.infolist() if development else package):
+            p = PurePosixPath(item.filename if development else item.name)
+            if p.is_absolute() or ".." in p.parts or "\\" in str(p):
                 raise ValueError("Unsafe archive path")
             key = tuple(p.parts[-2:])
             if key not in EXPECTED:
                 continue
-            if not item.isfile() or key in selected or not 1024 <= item.size <= 128*1024*1024:
+            size = item.file_size if development else item.size
+            regular = (not item.is_dir() and not stat.S_ISLNK(item.external_attr >> 16)) if development else item.isfile()
+            if not regular or key in selected or not 1024 <= size <= 128*1024*1024:
                 raise ValueError("Unexpected DXMT library")
             selected[key] = item
         if set(selected) != EXPECTED:
             print("Expected DXMT files located:", len(selected), "of", len(EXPECTED))
-            raise ValueError("Incomplete DXMT release layout")
+            raise ValueError("Incomplete DXMT package layout")
         for (arch, name), item in selected.items():
             target = staged/arch/name
             target.parent.mkdir(parents=True, exist_ok=True)
-            with tar.extractfile(item) as src, target.open("xb") as dst:
+            with (package.open(item) if development else package.extractfile(item)) as src, target.open("xb") as dst:
                 shutil.copyfileobj(src, dst)
-            if target.stat().st_size != item.size:
+            if target.stat().st_size != (item.file_size if development else item.size):
                 raise ValueError("Incomplete DXMT file")
             if arch.endswith("windows") and analyze_pe(target).get("architecture") != "x64":
                 raise ValueError("DXMT PE architecture mismatch")
@@ -75,7 +81,7 @@ def main():
         if dest.exists() or dest.is_symlink():
             dest.rename(dest.with_name(dest.name+".swcompat-original"))
         shutil.copyfile(src,dest)
-    print("Authenticated DXMT built-in PE and Unix Metal bridge staged")
+    print("Authenticated DXMT", "development faa73e4" if development else "v0.80", "built-in PE and Unix Metal bridge staged")
 
 
 if __name__ == "__main__":

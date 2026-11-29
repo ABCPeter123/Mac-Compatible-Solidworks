@@ -18,6 +18,7 @@ on:
       - 'tests/test_magevk_backend_trial.py'
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: d3d11-present-${{ github.ref }}
   cancel-in-progress: true
@@ -62,7 +63,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        backend: [dxmt, dxmt_bridge]
+        backend: [dxmt_bridge, dxmt_development]
     needs: windows-control
     runs-on: macos-26
     timeout-minutes: 45
@@ -97,7 +98,7 @@ jobs:
         shell: bash
         run: python3 -m scripts.dxmt_window_abi_audit
       - name: Rebuild exact Wiage native driver for experimental DXMT bridge
-        if: matrix.backend == 'dxmt_bridge'
+        if: startsWith(matrix.backend, 'dxmt_')
         shell: bash
         run: bash scripts/build_wiage_dxmt_bridge.sh
       - name: Initialize fresh disposable prefix with same engine and Win11 profile
@@ -120,12 +121,24 @@ jobs:
           build/metal_feature_probe
           xcrun swiftc -parse-as-library probes/metal_window_capture.swift -o build/metal_window_capture
       - name: Fetch pinned DXMT Metal translation release
-        if: startsWith(matrix.backend, 'dxmt')
+        if: matrix.backend == 'dxmt_bridge'
         shell: bash
         run: |
           set -euo pipefail
           curl --fail --location --retry 3 --max-time 120 --output "$RUNNER_TEMP/dxmt.tar.gz" \
             "https://github.com/3Shain/dxmt/releases/download/v0.80/dxmt-v0.80-builtin.tar.gz"
+      - name: Fetch exact upstream development build with context-state switching
+        if: matrix.backend == 'dxmt_development'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Pin source, workflow run, artifact ID and compressed SHA-256.
+          # Do not use an unauthenticated third-party artifact mirror.
+          gh api repos/3Shain/dxmt/actions/artifacts/14899531741/zip > "$RUNNER_TEMP/dxmt-dev.zip"
+          printf '%s  %s\n' a2414712c02a77b990e1a2fc998d6520e4b35c0015fd8e717c24eeef279bfa1a "$RUNNER_TEMP/dxmt-dev.zip" | shasum -a 256 -c -
+          echo "SWCOMPAT_DXMT_DEVELOPMENT=1" >> "$GITHUB_ENV"
       - name: Compare offscreen and window initialization across graphics backends
         shell: bash
         run: |
