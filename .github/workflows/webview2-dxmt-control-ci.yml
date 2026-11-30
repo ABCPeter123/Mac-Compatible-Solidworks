@@ -95,7 +95,7 @@ jobs:
     name: WebView2 original vs source-built DXGI factory on same fresh Wine prefix
     needs: signed-source
     runs-on: macos-26
-    timeout-minutes: 55
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -243,6 +243,24 @@ jobs:
           python3 -m scripts.netfx481_webview2_render --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" \
             --probe build/webview2_render_probe.exe --runtime build/wiage-webview-runtime.json \
             --restart build/wiage-webview-dxmt-software-restart.json --output build/wiage-webview-dxmt-software-render.json --synthetic-dxmt-software
+      - name: Isolate Canvas acceleration and DirectComposition with GPU compositor retained
+        if: ${{ !cancelled() && steps.dxmt_render.outcome != 'skipped' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          PREFIX="$RUNNER_TEMP/netfx40-msxml3-prefix"
+          result=0
+          for profile in dxmt_cpu_canvas dxmt_cpu_canvas_no_dcomp; do
+            if python3 -m scripts.netfx481_webview2_restart_gate --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" \
+              --probe build/webview2_controller_probe.exe --initial build/wiage-webview-runtime.json --output "build/wiage-webview-$profile-restart.json"; then
+              python3 -m scripts.netfx481_webview2_render --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" \
+                --probe build/webview2_render_probe.exe --runtime build/wiage-webview-runtime.json \
+                --restart "build/wiage-webview-$profile-restart.json" --output "build/wiage-webview-$profile-render.json" --synthetic-dxmt-profile "$profile" || result=1
+            else
+              result=1
+            fi
+          done
+          exit "$result"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -256,6 +274,8 @@ jobs:
             build/wiage-webview-dxmt-render.json
             build/wiage-webview-dxmt-software-restart.json
             build/wiage-webview-dxmt-software-render.json
+            build/wiage-webview-dxmt_cpu_canvas*-restart.json
+            build/wiage-webview-dxmt_cpu_canvas*-render.json
           if-no-files-found: warn
           retention-days: 3
       - name: Remove original media
