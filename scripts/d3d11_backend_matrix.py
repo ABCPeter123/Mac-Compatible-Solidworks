@@ -36,6 +36,8 @@ def main():
             subprocess.run(["lipo", str(library), "-verify_arch", "x86_64"], check=True)
         if profile == "dxmt":
             install_dxmt()
+            if os.environ.get("SWCOMPAT_DXMT_IOSURFACE") == "1":
+                subprocess.run(["bash", "scripts/build_dxmt_iosurface_bridge.sh"], check=True)
         if profile == "dxvk":
             install_dxvk()
         if wineboot_restart(wine, prefix) != "COMPLETED":
@@ -81,6 +83,8 @@ def main():
             safe = [line for line in raw.decode("ascii", "replace").splitlines() if MARKER.fullmatch(line)] if len(raw) <= 262144 else []
             decoded = raw.decode("ascii", "replace") if len(raw) <= 262144 else ""
             print("Graphics profile:", profile, phase, "exit:", rc)
+            if profile == "dxmt" and os.environ.get("SWCOMPAT_DXMT_IOSURFACE") == "1":
+                print("IOSurface bridge loaded:", "PASS" if "SWCOMPAT_IOSURFACE_BRIDGE_LOAD=PASS" in decoded else "NOT_OBSERVED")
             # Only self-authored synthetic controls run in this workflow. Capture
             # bounded library errors, not private installer or application traces.
             for line in decoded.splitlines():
