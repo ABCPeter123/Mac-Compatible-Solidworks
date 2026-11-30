@@ -11,9 +11,10 @@ import ScreenCaptureKit
     }
     @MainActor static func main() async {
         let args = Array(CommandLine.arguments.dropFirst())
-        guard args.isEmpty || args == ["--native-control"] || args == ["--browser-control"] else { emit("SWCOMPAT_NATIVE_WINDOW=CAPTURE_FAILED"); return }
+        guard args.isEmpty || args == ["--native-control"] || args == ["--browser-control"] || args == ["--child-control"] else { emit("SWCOMPAT_NATIVE_WINDOW=CAPTURE_FAILED"); return }
         let browser = args == ["--browser-control"]
-        let title = browser ? "SWCOMPAT local browser pixel control" : (args.isEmpty ? "Synthetic D3D11 control" : "SWCOMPAT native capture control")
+        let child = args == ["--child-control"]
+        let title = child ? "SWCOMPAT cross-process composition control" : (browser ? "SWCOMPAT local browser pixel control" : (args.isEmpty ? "Synthetic D3D11 control" : "SWCOMPAT native capture control"))
         _ = NSApplication.shared
         emit("SWCOMPAT_CAPTURE_STAGE=PREFLIGHT")
         guard CGPreflightScreenCaptureAccess() else {
@@ -22,6 +23,8 @@ import ScreenCaptureKit
         emit("SWCOMPAT_CAPTURE_STAGE=ENUMERATION")
         var seen = false
         var attemptedCapture = false
+        var validReadback = false
+        var captureErrors = 0
         let deadline = ProcessInfo.processInfo.systemUptime + (browser ? 180.0 : 25.0)
         while ProcessInfo.processInfo.systemUptime < deadline {
             do {
@@ -33,8 +36,14 @@ import ScreenCaptureKit
                     if !attemptedCapture { emit("SWCOMPAT_CAPTURE_STAGE=WINDOW_FOUND"); attemptedCapture = true }
                     let filter = SCContentFilter(desktopIndependentWindow: window)
                     let config = SCStreamConfiguration()
-                    config.width = max(1, Int(window.frame.width))
-                    config.height = max(1, Int(window.frame.height))
+                    guard window.frame.width >= 1 && window.frame.height >= 1 &&
+                        window.frame.width <= 2048 && window.frame.height <= 2048 else {
+                        emit("SWCOMPAT_CAPTURE_STAGE=INVALID_GEOMETRY")
+                        try? await Task.sleep(nanoseconds: 500_000_000)
+                        continue
+                    }
+                    config.width = Int(window.frame.width)
+                    config.height = Int(window.frame.height)
                     config.showsCursor = false
                     emit("SWCOMPAT_CAPTURE_STAGE=CAPTURE_REQUEST")
                     let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
@@ -47,6 +56,7 @@ import ScreenCaptureKit
                                 bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
                                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
                             ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+                            validReadback = true
                             let p = data.bindMemory(to: UInt8.self)
                             func pixel(_ x: Int, _ y: Int, _ r: Int, _ g: Int, _ b: Int) -> Bool {
                                 let at = (y*width+x)*4
@@ -56,7 +66,7 @@ import ScreenCaptureKit
                             // Browser client area is sized exactly to the synthetic page.
                             // Sample two background regions as well as the marker, so a
                             // solid green window cannot pass the browser control.
-                            if browser {
+                            if browser || child {
                                 return width>=200 && height>=150 && center &&
                                     pixel(width/10,height/2,19,83,147) &&
                                     pixel(width*9/10,height/2,19,83,147)
@@ -67,10 +77,13 @@ import ScreenCaptureKit
                     }
                 }
             } catch {
-                if seen { emit("SWCOMPAT_NATIVE_WINDOW=CAPTURE_FAILED"); return }
+                if seen {
+                    captureErrors += 1
+                    if captureErrors == 1 { emit("SWCOMPAT_CAPTURE_STAGE=CAPTURE_ERROR") }
+                }
             }
             try? await Task.sleep(nanoseconds: 500_000_000)
         }
-        emit(seen ? "SWCOMPAT_NATIVE_WINDOW=NO_MATCH" : "SWCOMPAT_NATIVE_WINDOW=NOT_FOUND")
+        emit(validReadback ? "SWCOMPAT_NATIVE_WINDOW=NO_MATCH" : seen ? "SWCOMPAT_NATIVE_WINDOW=CAPTURE_FAILED" : "SWCOMPAT_NATIVE_WINDOW=NOT_FOUND")
     }
 }

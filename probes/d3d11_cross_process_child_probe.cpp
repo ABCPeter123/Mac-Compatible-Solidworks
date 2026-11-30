@@ -1,0 +1,162 @@
+// Independent browser-shaped cross-process HWND composition control.
+// Parent owns a blue host; a separate child process owns a green DComp visual.
+// No vendor code, cross-process target access bypass, or private data.
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <d3d11.h>
+#include <dxgi1_2.h>
+#include <dcomp.h>
+#include <wrl/client.h>
+#include <cstdio>
+#include <cwchar>
+#include <cstdlib>
+#include <cstdint>
+using Microsoft::WRL::ComPtr;
+static const wchar_t *host_class=L"SWCompatCrossProcessHost";
+static const wchar_t *child_class=L"SWCompatCrossProcessChild";
+static void pump(){
+    MSG m={};
+    for(unsigned i=0;i<1000&&PeekMessageW(&m,nullptr,0,0,PM_REMOVE);++i){
+        TranslateMessage(&m);DispatchMessageW(&m);
+    }
+}
+static int fail(const char *stage,HRESULT hr){
+    printf("SWCOMPAT_CHILD_FAILURE=%s\nSWCOMPAT_CHILD_HRESULT=%08lX\n",stage,
+           static_cast<unsigned long>(static_cast<DWORD>(hr)));fflush(stdout);return 1;
+}
+static LRESULT CALLBACK proc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
+    return DefWindowProcW(w,msg,wp,lp);
+}
+static bool register_window(const wchar_t *name,HBRUSH brush){
+    WNDCLASSW wc={};wc.lpfnWndProc=proc;wc.hInstance=GetModuleHandleW(nullptr);
+    wc.lpszClassName=name;wc.hbrBackground=brush;
+    return RegisterClassW(&wc)!=0;
+}
+static int child(HWND parent,DWORD expected_pid){
+    DWORD owner=0;
+    if(!IsWindow(parent)||!GetWindowThreadProcessId(parent,&owner)||owner!=expected_pid||
+        owner==GetCurrentProcessId())return fail("PARENT_OWNER",E_INVALIDARG);
+    if(!register_window(child_class,nullptr))return fail("CHILD_CLASS",HRESULT_FROM_WIN32(GetLastError()));
+    HWND w=CreateWindowExW(0,child_class,L"",WS_CHILD|WS_VISIBLE,120,80,240,160,
+                           parent,nullptr,GetModuleHandleW(nullptr),nullptr);
+    if(!w)return fail("CHILD_CREATE",HRESULT_FROM_WIN32(GetLastError()));
+    DWORD child_owner=0;GetWindowThreadProcessId(w,&child_owner);
+    if(GetParent(w)!=parent||child_owner!=GetCurrentProcessId())
+        return fail("CHILD_OWNER",E_FAIL);
+    puts("SWCOMPAT_CHILD_OWNER=SEPARATE_PROCESS");fflush(stdout);
+    ShowWindow(w,SW_SHOW);UpdateWindow(w);pump();
+    ComPtr<ID3D11Device> dev;ComPtr<ID3D11DeviceContext> ctx;
+    HRESULT h=D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+        nullptr,0,D3D11_SDK_VERSION,&dev,nullptr,&ctx);
+    if(FAILED(h))h=D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+        nullptr,0,D3D11_SDK_VERSION,&dev,nullptr,&ctx);
+    if(FAILED(h)||!dev||!ctx)return fail("DEVICE",h);
+    ComPtr<IDXGIDevice> dxgi;ComPtr<IDXGIAdapter> adapter;ComPtr<IDXGIFactory2> factory;
+    if(FAILED(h=dev.As(&dxgi))||FAILED(h=dxgi->GetAdapter(&adapter))||
+        FAILED(h=adapter->GetParent(IID_PPV_ARGS(&factory))))return fail("FACTORY",h);
+    HMODULE lib=LoadLibraryW(L"dcomp.dll");
+    using Creator=HRESULT(WINAPI*)(IDXGIDevice*,REFIID,void**);
+    auto create=lib?reinterpret_cast<Creator>(GetProcAddress(lib,"DCompositionCreateDevice")):nullptr;
+    if(!create)return fail("DCOMP_LOAD",E_NOINTERFACE);
+    ComPtr<IDCompositionDevice> comp;ComPtr<IDCompositionTarget> target;ComPtr<IDCompositionVisual> visual;
+    if(FAILED(h=create(dxgi.Get(),IID_PPV_ARGS(&comp))))return fail("DCOMP_DEVICE",h);
+    // This intentionally tests only the child's own HWND, as on Windows.
+    if(FAILED(h=comp->CreateTargetForHwnd(w,TRUE,&target)))return fail("DCOMP_TARGET",h);
+    DXGI_SWAP_CHAIN_DESC1 desc={};desc.Width=240;desc.Height=160;desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.SampleDesc.Count=1;desc.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;desc.BufferCount=2;
+    desc.Scaling=DXGI_SCALING_STRETCH;desc.SwapEffect=DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+    desc.AlphaMode=DXGI_ALPHA_MODE_PREMULTIPLIED;
+    ComPtr<IDXGISwapChain1> swap;ComPtr<ID3D11Texture2D> back;ComPtr<ID3D11RenderTargetView> view;
+    if(FAILED(h=factory->CreateSwapChainForComposition(dev.Get(),&desc,nullptr,&swap)))return fail("SWAPCHAIN",h);
+    if(FAILED(h=comp->CreateVisual(&visual))||FAILED(h=visual->SetContent(swap.Get()))||
+        FAILED(h=target->SetRoot(visual.Get())))return fail("VISUAL",h);
+    if(FAILED(h=swap->GetBuffer(0,IID_PPV_ARGS(&back)))||
+        FAILED(h=dev->CreateRenderTargetView(back.Get(),nullptr,&view)))return fail("BUFFER",h);
+    const float green[]={29.f/255,205.f/255,91.f/255,1};
+    ctx->ClearRenderTargetView(view.Get(),green);
+    if(FAILED(h=swap->Present(1,0)))return fail("PRESENT",h);
+    if(FAILED(h=comp->Commit()))return fail("COMMIT",h);
+    puts("SWCOMPAT_CHILD_PRESENT=PASS");fflush(stdout);
+    ULONGLONG start=GetTickCount64();
+    while(GetTickCount64()-start<12000){
+        if(!IsWindow(parent)||GetParent(w)!=parent)return fail("PARENT_LOST",E_FAIL);
+        pump();Sleep(15);
+    }
+    if(FAILED(h=dev->GetDeviceRemovedReason()))return fail("DEVICE_REMOVED",h);
+    puts("SWCOMPAT_CHILD_RESULT=COMPLETE");fflush(stdout);
+    visual->SetContent(nullptr);target->SetRoot(nullptr);comp->Commit();
+    target.Reset();visual.Reset();comp.Reset();DestroyWindow(w);return 0;
+}
+static int host(){
+    HBRUSH brush=CreateSolidBrush(RGB(19,83,147));
+    if(!brush||!register_window(host_class,brush))return fail("HOST_CLASS",E_FAIL);
+    RECT size={0,0,480,320};
+    if(!AdjustWindowRectEx(&size,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,FALSE,0))return fail("HOST_SIZE",E_FAIL);
+    HWND w=CreateWindowExW(0,host_class,L"SWCOMPAT cross-process composition control",
+        WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,100,100,size.right-size.left,size.bottom-size.top,
+        nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+    if(!w)return fail("HOST_WINDOW",HRESULT_FROM_WIN32(GetLastError()));
+    ShowWindow(w,SW_SHOWNORMAL);UpdateWindow(w);pump();
+    wchar_t exe[4096]={},command[8192]={};
+    DWORD n=GetModuleFileNameW(nullptr,exe,4096);
+    if(!n||n>=4096||swprintf_s(command,8192,L"\"%ls\" --child %llu %lu",exe,
+        static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(w)),
+        static_cast<unsigned long>(GetCurrentProcessId()))<0)return fail("SELF_PATH",E_FAIL);
+    // Explicitly inherit stdout/stderr into the renderer, including when
+    // the host is redirected to a runner-local log rather than a console.
+    STARTUPINFOW si={};si.cb=sizeof(si);PROCESS_INFORMATION pi={};
+    HANDLE out=nullptr,err=nullptr;
+    if(!DuplicateHandle(GetCurrentProcess(),GetStdHandle(STD_OUTPUT_HANDLE),GetCurrentProcess(),
+        &out,0,TRUE,DUPLICATE_SAME_ACCESS))return fail("STDOUT",HRESULT_FROM_WIN32(GetLastError()));
+    if(!DuplicateHandle(GetCurrentProcess(),out,GetCurrentProcess(),&err,0,TRUE,DUPLICATE_SAME_ACCESS)){
+        CloseHandle(out);return fail("STDERR",E_FAIL);
+    }
+    SECURITY_ATTRIBUTES sa={sizeof(sa),nullptr,TRUE};
+    HANDLE in=CreateFileW(L"NUL",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,&sa,OPEN_EXISTING,0,nullptr);
+    if(in==INVALID_HANDLE_VALUE){CloseHandle(out);CloseHandle(err);return fail("STDIN",E_FAIL);}
+    si.dwFlags=STARTF_USESTDHANDLES;si.hStdInput=in;si.hStdOutput=out;si.hStdError=err;
+    BOOL started=CreateProcessW(exe,command,nullptr,nullptr,TRUE,0,nullptr,nullptr,&si,&pi);
+    DWORD start_error=started?0:GetLastError();
+    CloseHandle(in);CloseHandle(out);CloseHandle(err);
+    if(!started)return fail("CHILD_START",HRESULT_FROM_WIN32(start_error));
+    CloseHandle(pi.hThread);
+    bool seen=false,desktop_match=false;DWORD code=1;ULONGLONG start=GetTickCount64();
+    DWORD wait=WAIT_TIMEOUT;
+    while(GetTickCount64()-start<35000){
+        pump();
+        HWND cw=FindWindowExW(w,nullptr,child_class,nullptr);DWORD pid=0;
+        if(cw&&GetWindowThreadProcessId(cw,&pid)&&pid==pi.dwProcessId&&GetParent(cw)==w&&IsWindowVisible(cw)){
+            seen=true;
+            if(!desktop_match){
+                POINT origin={0,0};HDC dc=GetDC(nullptr);
+                if(dc&&ClientToScreen(w,&origin)){
+                    auto match=[&](int x,int y,int r,int g,int b){
+                        COLORREF p=GetPixel(dc,origin.x+x,origin.y+y);
+                        return p!=CLR_INVALID&&std::abs(int(GetRValue(p))-r)<=20&&
+                            std::abs(int(GetGValue(p))-g)<=20&&std::abs(int(GetBValue(p))-b)<=20;
+                    };
+                    desktop_match=match(240,160,29,205,91)&&match(48,160,19,83,147)&&match(432,160,19,83,147);
+                }
+                if(dc)ReleaseDC(nullptr,dc);
+            }
+        }
+        wait=WaitForSingleObject(pi.hProcess,20);
+        if(wait!=WAIT_TIMEOUT)break;
+    }
+    bool exited=wait==WAIT_OBJECT_0&&GetExitCodeProcess(pi.hProcess,&code);
+    if(!exited){TerminateProcess(pi.hProcess,1);WaitForSingleObject(pi.hProcess,5000);}
+    CloseHandle(pi.hProcess);
+    printf("SWCOMPAT_CHILD_HOST_OWNERSHIP=%s\n",seen?"PASS":"FAIL");
+    printf("SWCOMPAT_CHILD_DESKTOP=%s\n",desktop_match?"MATCH":"NOT_VERIFIED");fflush(stdout);
+    DestroyWindow(w);UnregisterClassW(host_class,GetModuleHandleW(nullptr));DeleteObject(brush);
+    if(!exited||code||!seen)return fail("CHILD_LIFECYCLE",E_FAIL);
+    puts("SWCOMPAT_CHILD_HOST_RESULT=COMPLETE");fflush(stdout);return 0;
+}
+int wmain(int argc,wchar_t **argv){
+    if(argc==1)return host();
+    if(argc!=4||wcscmp(argv[1],L"--child"))return 2;
+    wchar_t *end1=nullptr,*end2=nullptr;
+    auto raw=wcstoull(argv[2],&end1,10);auto pid=wcstoul(argv[3],&end2,10);
+    if(!raw||!pid||!end1||*end1||!end2||*end2)return 2;
+    return child(reinterpret_cast<HWND>(static_cast<uintptr_t>(raw)),static_cast<DWORD>(pid));
+}
