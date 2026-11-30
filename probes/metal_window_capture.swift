@@ -25,7 +25,7 @@ import ScreenCaptureKit
         var attemptedCapture = false
         var validReadback = false
         var captureErrors = 0
-        let deadline = ProcessInfo.processInfo.systemUptime + (browser ? 180.0 : 25.0)
+        let deadline = ProcessInfo.processInfo.systemUptime + (browser ? 12.0 : 25.0)
         while ProcessInfo.processInfo.systemUptime < deadline {
             do {
                 let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)

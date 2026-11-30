@@ -143,6 +143,12 @@ class TrialTests(unittest.TestCase):
                 self.assertEqual(trial.run_installer_win32(root / "wine", prefix, root / "setup.exe",
                                                           launcher, {}, 240), ("PROCESS_ERROR", None))
                 self.assertEqual(run.call_args.kwargs["timeout"], 300)
+                self.assertEqual(trial.run_installer_win32(root / "wine", prefix, root / "setup.exe",
+                                                          launcher, {}, 360), ("PROCESS_ERROR", None))
+                self.assertEqual(run.call_args.kwargs["timeout"], 420)
+                self.assertEqual(run.call_args.args[0][-1], "--extended-wait-360")
+                with self.assertRaises(ValueError):
+                    trial.run_installer_win32(root / "wine", prefix, root / "setup.exe", launcher, {}, 359)
 
     def test_probe_incomplete_on_unexpected_process_error(self):
         with mock.patch.object(trial.subprocess, "run", side_effect=OSError("Private")):

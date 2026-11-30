@@ -113,14 +113,15 @@ def run_installer_win32(wine: Path, prefix: Path, installer: Path, launcher: Pat
     if (os.name == "nt" or prefix != root / "netfx40-msxml3-prefix"
             or not (prefix / ".swcompat-netfx481-disposable").is_file()
             or launcher.is_symlink() or not launcher.is_file()
-            or launcher.name != "webview2_win32_launch.exe" or timeout != 240):
+            or launcher.name != "webview2_win32_launch.exe" or timeout not in (240, 360)):
         raise ValueError("Unexpected bounded WebView2 launcher inputs")
     media = windows_media_path(wine, prefix, installer)
     with tempfile.TemporaryFile() as out:
         try:
-            p = subprocess.run([str(wine), str(launcher.resolve()), media],
+            p = subprocess.run([str(wine), str(launcher.resolve()), media] +
+                               (["--extended-wait-360"] if timeout == 360 else []),
                                cwd=installer.parent, env=env, stdin=subprocess.DEVNULL,
-                               stdout=out, stderr=subprocess.DEVNULL, timeout=300, check=False)
+                               stdout=out, stderr=subprocess.DEVNULL, timeout=timeout + 60, check=False)
         except subprocess.TimeoutExpired:
             print("WebView2 Win32 launcher status: HOST_DEADLINE_EXCEEDED")
             # A host timeout cannot establish that the Windows launcher

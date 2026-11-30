@@ -1,10 +1,19 @@
 from pathlib import Path
 import unittest
 
-from scripts.netfx481_webview2_render import measure, PROFILES, native_result
+from scripts.netfx481_webview2_render import measure, PROFILES, native_result, native_ready, native_stages
 
 
 class SamePrefixRenderTests(unittest.TestCase):
+    def test_native_readiness_and_observer_stages_are_exact(self):
+        marker = b'SWCOMPAT_WV2_HOST_NATIVE_READY=YES\n'
+        self.assertTrue(native_ready(marker))
+        self.assertFalse(native_ready(marker + marker))
+        self.assertFalse(native_ready(b'prefix:' + marker))
+        self.assertFalse(native_ready(b'SWCOMPAT_WV2_HOST_NATIVE_READY=NO\n'))
+        raw = b'SWCOMPAT_CAPTURE_STAGE=PREFLIGHT\nSWCOMPAT_CAPTURE_STAGE=CAPTURE_REQUEST\nSWCOMPAT_CAPTURE_STAGE=CAPTURE_REQUEST\nSWCOMPAT_CAPTURE_STAGE=private path\n'
+        self.assertEqual(native_stages(raw), ['PREFLIGHT', 'CAPTURE_REQUEST'])
+
     def test_native_capture_requires_single_successful_fixed_marker(self):
         valid = b'SWCOMPAT_CAPTURE_STAGE=PIXEL_READBACK\nSWCOMPAT_NATIVE_WINDOW=MATCH\n'
         self.assertEqual(native_result(valid, 0), 'MATCH')

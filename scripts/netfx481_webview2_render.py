@@ -13,6 +13,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 
 from scripts.netfx481_trial import validate_prefix, wineboot_restart
 from scripts.netfx40_legacy import _terminate_private_setup_wineserver
@@ -56,6 +57,22 @@ def native_result(raw: bytes, code: int) -> str:
               raw.decode("ascii", errors="replace").splitlines()
               if s.startswith("SWCOMPAT_NATIVE_WINDOW=")]
     return values[0] if len(values)==1 and values[0] in NATIVE_RESULTS else "OBSERVER_FAILED"
+
+NATIVE_READY = b"SWCOMPAT_WV2_HOST_NATIVE_READY=YES"
+NATIVE_STAGES = {"PREFLIGHT", "ENUMERATION", "WINDOW_FOUND", "CAPTURE_REQUEST",
+                 "PIXEL_READBACK", "CAPTURE_ERROR", "INVALID_GEOMETRY"}
+
+def native_ready(raw: bytes) -> bool:
+    return len(raw) <= render.MAX_LOG_BYTES and raw.splitlines().count(NATIVE_READY) == 1
+
+def native_stages(raw: bytes) -> list[str]:
+    if len(raw) > 65536:
+        return []
+    # Unique allowlisted stages in first-observed order; never output raw logs.
+    return list(dict.fromkeys(s.removeprefix("SWCOMPAT_CAPTURE_STAGE=")
+        for s in raw.decode("ascii", errors="replace").splitlines()
+        if s.startswith("SWCOMPAT_CAPTURE_STAGE=")
+        and s.removeprefix("SWCOMPAT_CAPTURE_STAGE=") in NATIVE_STAGES))
 
 def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, profile: str = "default", native_capture: Path | None = None) -> dict:
     validate_prefix(prefix)
@@ -104,32 +121,57 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
         scratch = Path(directory)
         observer = None
         native_status = "NOT_REQUESTED"
-        with tempfile.TemporaryFile() as capture_log, tempfile.TemporaryFile() as output:
-            if native_capture is not None:
-                try:
-                    observer = subprocess.Popen([str(native_capture.resolve()), "--browser-control"],
-                                                stdin=subprocess.DEVNULL, stdout=capture_log, stderr=subprocess.DEVNULL)
-                except OSError:
-                    native_status = "OBSERVER_FAILED"
+        stages = []
+        # Use a runner-local temporary file with independent read handles for
+        # readiness polling, so reads cannot move the writer's file offset.
+        with tempfile.TemporaryFile() as capture_log, (scratch / "probe-private.log").open("w+b") as output:
             try:
-                result = subprocess.run([str(wine.resolve()), str(probe.resolve())],
-                                        cwd=scratch, env=env, stdin=subprocess.DEVNULL,
-                                        stdout=output, stderr=subprocess.STDOUT,
-                                        timeout=240, check=False)
-                code = result.returncode
+                command = [str(wine.resolve()), str(probe.resolve())]
+                if native_capture is None:
+                    result = subprocess.run(command, cwd=scratch, env=env,
+                                            stdin=subprocess.DEVNULL, stdout=output,
+                                            stderr=subprocess.STDOUT, timeout=240, check=False)
+                    code = result.returncode
+                else:
+                    native_status = "READY_NOT_OBSERVED"
+                    start = time.monotonic()
+                    with subprocess.Popen(command, cwd=scratch, env=env, stdin=subprocess.DEVNULL,
+                                          stdout=output, stderr=subprocess.STDOUT) as process:
+                        try:
+                            while process.poll() is None and time.monotonic() - start < 150:
+                                with (scratch / "probe-private.log").open("rb") as reader:
+                                    partial = reader.read(render.MAX_LOG_BYTES + 1)
+                                if native_ready(partial):
+                                    try:
+                                        observer = subprocess.Popen([str(native_capture.resolve()), "--browser-control"],
+                                            stdin=subprocess.DEVNULL, stdout=capture_log, stderr=subprocess.DEVNULL)
+                                    except OSError:
+                                        native_status = "OBSERVER_FAILED"
+                                    break
+                                if len(partial) > render.MAX_LOG_BYTES:
+                                    break
+                                time.sleep(0.25)
+                            code = process.wait(timeout=max(0.1, 270 - (time.monotonic()-start)))
+                        except subprocess.TimeoutExpired:
+                            process.kill()
+                            process.wait()
+                            code = 124
             except (OSError, subprocess.TimeoutExpired):
-                # Incomplete output can never establish a completed browser test.
                 code = 124
             finally:
                 if observer is not None:
                     try:
                         native_code = observer.wait(timeout=5)
                         capture_log.seek(0)
-                        native_status = native_result(capture_log.read(65537), native_code)
+                        capture_raw = capture_log.read(65537)
+                        native_status = native_result(capture_raw, native_code)
                     except subprocess.TimeoutExpired:
                         observer.kill()
                         observer.wait()
+                        capture_log.seek(0)
+                        capture_raw = capture_log.read(65537)
                         native_status = "OBSERVER_TIMEOUT"
+                    stages = native_stages(capture_raw)
             output.seek(0)
             raw = output.read(render.MAX_LOG_BYTES + 1)
         if len(raw) > render.MAX_LOG_BYTES:
@@ -182,6 +224,8 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
             ready = log.splitlines().count("SWCOMPAT_WV2_HOST_NATIVE_READY=YES")==1 and code!=124
             result["native_window_pixels"] = "VERIFIED" if ready and native_status=="MATCH" else "NOT_VERIFIED"
             result["native_capture_status"] = native_status
+            result["native_capture_stages"] = stages
+            print("Synthetic native observer stages", profile, ",".join(stages) or "NONE")
             result["stage9_native_compositor"] = ("PASS" if result["native_window_pixels"]=="VERIFIED"
                 and result["controller_and_dom"]=="PASS" and result["css_layout_hit_testing"]=="PASS"
                 and result["request_animation_frame"]=="TICKED" else "NOT_VERIFIED")

@@ -16,6 +16,7 @@
 
 #if defined(SWCOMPAT_WEBVIEW2)
 #define WAIT_LIMIT_MS 240000u
+#define WEBVIEW2_EXTENDED_WAIT_MS 360000u
 #elif defined(SWCOMPAT_NETFX48)
 /* The original 4.8 prerequisite receives a dedicated bounded wait. */
 #define WAIT_LIMIT_MS 420000u
@@ -170,7 +171,11 @@ int wmain(int argc, wchar_t **argv) {
     int observed = 0, census_valid = 0;
     int selftest = (argc == 2 && wcscmp(argv[1], L"--selftest-3010") == 0);
     DWORD wait_limit = WAIT_LIMIT_MS;
-#if defined(SWCOMPAT_NETFX40)
+#if defined(SWCOMPAT_WEBVIEW2)
+    int extended_wait = (argc == 3 &&
+        wcscmp(argv[2], L"--extended-wait-360") == 0);
+    if (extended_wait) wait_limit = WEBVIEW2_EXTENDED_WAIT_MS;
+#elif defined(SWCOMPAT_NETFX40)
     int extended_wait = (argc == 3 &&
         wcscmp(argv[2], L"--extended-wait-330") == 0);
     if (extended_wait)

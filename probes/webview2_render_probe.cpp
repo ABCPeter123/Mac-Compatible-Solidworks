@@ -507,7 +507,10 @@ int main() {
         if(!SetWindowTextW(window,L"SWCOMPAT local browser pixel control"))
             return fail("WINDOW_CREATE",HRESULT_FROM_WIN32(GetLastError()));
         puts("SWCOMPAT_WV2_HOST_NATIVE_READY=YES");fflush(stdout);
-        pump_for(2500);
+        // The observer starts only after this flushed readiness marker.
+        // Keep the HWND and its real page alive while pumping STA messages
+        // throughout the independent bounded native capture interval.
+        pump_for(20000);
     }
 
     // These checks deliberately precede *all* screenshot or GDI readbacks.
