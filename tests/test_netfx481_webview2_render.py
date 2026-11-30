@@ -50,3 +50,12 @@ class SamePrefixRenderTests(unittest.TestCase):
         self.assertIn("github.event_name == 'pull_request'", body[start:launch])
         self.assertIn("--compare-compositor-profiles", body[start:launch])
         self.assertIn("ipd-webview2-compositor-differential.json", body[launch:])
+
+    def test_dxmt_canvas_isolation_keeps_gpu_compositing_enabled(self):
+        self.assertEqual(PROFILES["dxmt"], ())
+        self.assertEqual(PROFILES["dxmt_cpu_canvas"], ("--disable-accelerated-2d-canvas",))
+        self.assertEqual(PROFILES["dxmt_cpu_canvas_no_dcomp"],
+                         PROFILES["dxmt_cpu_canvas"] + ("--disable-direct-composition",))
+        for name in ("dxmt_cpu_canvas", "dxmt_cpu_canvas_no_dcomp"):
+            self.assertNotIn("--disable-gpu", PROFILES[name])
+            self.assertNotIn("--disable-gpu-compositing", PROFILES[name])

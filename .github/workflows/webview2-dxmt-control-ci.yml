@@ -1,4 +1,4 @@
-name: Genuine WebView2 DXMT IOSurface and DirectComposition differential
+name: Genuine WebView2 DXMT public factory and DirectComposition differential
 on:
   workflow_dispatch:
   pull_request:
@@ -6,6 +6,10 @@ on:
       - '.github/workflows/webview2-dxmt-control-ci.yml'
       - 'scripts/dxmt_macos_trial.py'
       - 'scripts/build_dxmt_iosurface_bridge.sh'
+      - 'scripts/build_dxmt_composition_factory.sh'
+      - 'scripts/patch_dxmt_composition_factory.py'
+      - 'compat/dxmt/composition_swapchain.hpp'
+      - 'compat/dxmt/composition_frame_queue.hpp'
       - 'patches/dxmt-iosurface-unix-bridge.m'
       - 'scripts/patch_wiage_dcomp_surface.py'
       - 'scripts/build_wiage_dxmt_bridge.sh'
@@ -88,10 +92,10 @@ jobs:
         shell: pwsh
         run: Remove-Item -LiteralPath build/MicrosoftEdgeWebView2RuntimeInstallerX64.exe,build/sdk.zip,build/WebView2Loader.dll -ErrorAction SilentlyContinue
   fresh-wiage:
-    name: WebView2 original vs DXMT development on same fresh Wine prefix
+    name: WebView2 original vs source-built DXGI factory on same fresh Wine prefix
     needs: signed-source
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -195,7 +199,7 @@ jobs:
         env:
           SWCOMPAT_BUILD_DCOMP_SURFACE: "1"
         run: bash scripts/build_wiage_dxmt_bridge.sh
-      - name: Install authenticated DXMT development graphics libraries
+      - name: Install authenticated DXMT and source-built public composition factory
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -206,6 +210,7 @@ jobs:
           printf '%s  %s\n' a2414712c02a77b990e1a2fc998d6520e4b35c0015fd8e717c24eeef279bfa1a "$RUNNER_TEMP/dxmt-dev.zip" | shasum -a 256 -c -
           python3 -m scripts.dxmt_macos_trial
           bash scripts/build_dxmt_iosurface_bridge.sh
+          bash scripts/build_dxmt_composition_factory.sh
           python3 - <<'PY'
           import os
           from pathlib import Path
@@ -213,7 +218,7 @@ jobs:
           wine = Path(os.environ["SWCOMPAT_WINE"])
           prefix = Path(os.environ["RUNNER_TEMP"]).resolve()/"netfx40-msxml3-prefix"
           if wineboot_restart(wine, prefix) != "COMPLETED":
-              raise SystemExit("DXMT restart failed")
+              raise SystemExit("Source-built DXGI factory restart failed")
           PY
       - name: Revalidate actual browser controller and synthetic rendering on DXMT
         id: dxmt_render
@@ -238,10 +243,28 @@ jobs:
           python3 -m scripts.netfx481_webview2_render --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" \
             --probe build/webview2_render_probe.exe --runtime build/wiage-webview-runtime.json \
             --restart build/wiage-webview-dxmt-software-restart.json --output build/wiage-webview-dxmt-software-render.json --synthetic-dxmt-software
+      - name: Isolate Canvas acceleration and DirectComposition with GPU compositor retained
+        if: ${{ !cancelled() && steps.dxmt_render.outcome != 'skipped' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          PREFIX="$RUNNER_TEMP/netfx40-msxml3-prefix"
+          result=0
+          for profile in dxmt_cpu_canvas dxmt_cpu_canvas_no_dcomp; do
+            if python3 -m scripts.netfx481_webview2_restart_gate --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" \
+              --probe build/webview2_controller_probe.exe --initial build/wiage-webview-runtime.json --output "build/wiage-webview-$profile-restart.json"; then
+              python3 -m scripts.netfx481_webview2_render --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" \
+                --probe build/webview2_render_probe.exe --runtime build/wiage-webview-runtime.json \
+                --restart "build/wiage-webview-$profile-restart.json" --output "build/wiage-webview-$profile-render.json" --synthetic-dxmt-profile "$profile" || result=1
+            else
+              result=1
+            fi
+          done
+          exit "$result"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: wiage-webview-dxmt-sanitized
+          name: wiage-webview-dxmt-public-factory-sanitized
           path: |
             build/wiage-webview-prefix.json
             build/wiage-webview-runtime.json
@@ -251,6 +274,8 @@ jobs:
             build/wiage-webview-dxmt-render.json
             build/wiage-webview-dxmt-software-restart.json
             build/wiage-webview-dxmt-software-render.json
+            build/wiage-webview-dxmt_cpu_canvas*-restart.json
+            build/wiage-webview-dxmt_cpu_canvas*-render.json
           if-no-files-found: warn
           retention-days: 3
       - name: Remove original media

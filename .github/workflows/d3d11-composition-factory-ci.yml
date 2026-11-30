@@ -1,0 +1,121 @@
+name: Public DXGI composition factory source build and window pixels
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'scripts/patch_dxmt_composition_factory.py'
+      - 'scripts/build_dxmt_composition_factory.sh'
+      - 'scripts/dxmt_composition_factory_trial.py'
+      - 'probes/d3d11_composition_factory_probe.cpp'
+      - '.github/workflows/d3d11-composition-factory-ci.yml'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: d3d11-composition-factory-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows-control:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build original x64 D3D11 control
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force build | Out-Null
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw "MSVC missing" }
+          $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat"
+          $cmdText = "@echo off`r`ncall `"$vcvars`"`r`ncl /nologo /W4 /O2 /EHsc /std:c++17 /Fe:build\d3d11_composition_factory_probe.exe probes\d3d11_composition_factory_probe.cpp d3d11.lib dxgi.lib dwmapi.lib user32.lib gdi32.lib d2d1.lib`r`nexit /b %errorlevel%`r`n"
+          Set-Content -LiteralPath build/compile-d3d.cmd -Value $cmdText -Encoding ascii
+          & cmd.exe /d /c build\compile-d3d.cmd
+          if ($LASTEXITCODE -ne 0) { throw "D3D11 compile failed" }
+      - name: Native Windows public composition swapchain reference
+        shell: pwsh
+        run: |
+          $lines = & build\d3d11_composition_factory_probe.exe --api-only
+          $lines | Write-Output
+          if ($LASTEXITCODE -ne 0 -or $lines -notcontains 'SWCOMPAT_PUBLIC_FACTORY_API=PASS') { throw "Native factory reference not established" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: self-authored-d3d11-composition-factory-control
+          path: build/d3d11_composition_factory_probe.exe
+          if-no-files-found: error
+          retention-days: 1
+  wiage-control:
+    needs: windows-control
+    runs-on: macos-26
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: self-authored-d3d11-composition-factory-control
+          path: build
+      - name: Authenticate same pinned Wiage as IPD
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          ARCHIVE="$RUNNER_TEMP/wiage-11.13-runtime.tar.gz"
+          curl --fail --location --retry 3 --max-time 600 --output "$ARCHIVE" \
+            "https://github.com/dttdrv/mage/releases/download/preview-2026-08-02/wiage-runtime.tar.gz"
+          printf '%s  %s\n' d0cea7ff492dd3801dfa26a2a7d5ed1331e60f65929318d17301a3ce9cbba56c "$ARCHIVE" | shasum -a 256 -c -
+          python3 -m scripts.wine_engine_archive --archive "$ARCHIVE"
+          mkdir -p "$RUNNER_TEMP/msxml3-wine-build"
+          COPYFILE_DISABLE=1 tar --exclude='._*' --exclude='*/._*' -xzf "$ARCHIVE" -C "$RUNNER_TEMP/msxml3-wine-build"
+          WINE_BIN="$RUNNER_TEMP/msxml3-wine-build/wiage/bin/wine"
+          test -x "$WINE_BIN"
+          test -x "$RUNNER_TEMP/msxml3-wine-build/wiage/bin/wineserver"
+          echo "SWCOMPAT_WINE=$WINE_BIN" >> "$GITHUB_ENV"
+          echo "WINEMSYNC=1" >> "$GITHUB_ENV"
+          echo "MAGE_BACKGROUND_EXE=rundll32.exe:services.exe:explorer.exe:conhost.exe" >> "$GITHUB_ENV"
+      - name: Inspect native Wine window exports before attempting DXMT
+        shell: bash
+        run: python3 -m scripts.dxmt_window_abi_audit
+      - name: Rebuild exact Wiage native driver for experimental DXMT bridge
+        shell: bash
+        env:
+          SWCOMPAT_BUILD_DCOMP_SURFACE: '1'
+        run: bash scripts/build_wiage_dxmt_bridge.sh
+      - name: Initialize fresh disposable prefix with same engine and Win11 profile
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Same reserved runner-local name as the existing strict launcher.
+          # No Microsoft installer media is required.
+          PREFIX="$RUNNER_TEMP/netfx40-msxml3-prefix"
+          test ! -e "$PREFIX"
+          python3 -m swcompat --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" --logs-dir "$RUNNER_TEMP/wiage-webview-logs" init --timeout 120 --skip-bootstrap-mono-gecko
+          touch "$PREFIX/.swcompat-netfx481-disposable"
+          python3 -m scripts.netfx40_prefix_readiness --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" --output build/wiage-webview-prefix.json --agree-disposable-prefix
+          python3 -m swcompat --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" --logs-dir "$RUNNER_TEMP/wiage-webview-logs" set-winver win11
+      - name: Fetch exact upstream development build with context-state switching
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Pin source, workflow run, artifact ID and compressed SHA-256.
+          # Do not use an unauthenticated third-party artifact mirror.
+          gh api repos/3Shain/dxmt/actions/artifacts/14899531741/zip > "$RUNNER_TEMP/dxmt-dev.zip"
+          printf '%s  %s\n' a2414712c02a77b990e1a2fc998d6520e4b35c0015fd8e717c24eeef279bfa1a "$RUNNER_TEMP/dxmt-dev.zip" | shasum -a 256 -c -
+          echo "SWCOMPAT_DXMT_DEVELOPMENT=1" >> "$GITHUB_ENV"
+      - name: Build source-level public factory and verify two presented window frames
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m scripts.dxmt_composition_factory_trial
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: d3d11-composition-factory-sanitized
+          path: build/composition-factory-sanitized.txt
+          if-no-files-found: warn
+          retention-days: 3

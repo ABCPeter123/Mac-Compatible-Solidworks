@@ -28,6 +28,9 @@ PROFILES = {
     "default": (),
     "focus": (),
     "dxmt": (),
+    # Keep GPU composition enabled; isolate accelerated Canvas and DComp separately.
+    "dxmt_cpu_canvas": ("--disable-accelerated-2d-canvas",),
+    "dxmt_cpu_canvas_no_dcomp": ("--disable-accelerated-2d-canvas", "--disable-direct-composition"),
     "dxmt_software": ("--disable-gpu", "--disable-gpu-compositing", "--disable-accelerated-2d-canvas"),
     "foreground": ("--disable-background-timer-throttling", "--disable-renderer-backgrounding",
                    "--disable-backgrounding-occluded-windows"),
@@ -65,7 +68,7 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
     env.pop("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", None)
     env.pop("SWCOMPAT_SYNTHETIC_FOCUS", None)
     env.pop("SWCOMPAT_SYNTHETIC_CPU_CANVAS", None)
-    if profile == "dxmt_software":
+    if profile in ("dxmt_software", "dxmt_cpu_canvas", "dxmt_cpu_canvas_no_dcomp"):
         env["SWCOMPAT_SYNTHETIC_CPU_CANVAS"] = "1"
     if profile == "focus":
         env["SWCOMPAT_SYNTHETIC_FOCUS"] = "1"
@@ -74,7 +77,7 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
     if PROFILES[profile]:
         env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = " ".join(PROFILES[profile])
     env.update(WINEPREFIX=str(prefix.resolve()), WINEARCH="win64", WINEDEBUG="-all")
-    if profile in ("dxmt", "dxmt_software"):
+    if profile.startswith("dxmt"):
         # Diagnostic only, with the authenticated built-in DXMT files in this prefix.
         env["WINEDLLOVERRIDES"] = "d3d11,dxgi,d3d10core,winemetal=b"
         env["WINEDEBUG"] = "-all,err+dcomp,warn+dcomp,err+d2d,err+module"
@@ -112,7 +115,7 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
                 key, value = line.removeprefix("SWCOMPAT_WV2_HOST_").split("=",1)
                 if key in allowed and value in allowed[key]:
                     print("Synthetic host", profile, key, value)
-        if profile in ("dxmt", "dxmt_software"):
+        if profile.startswith("dxmt"):
             signatures = {"DXMT": ("DXMT:", "dxmt:"), "CROSS_PROCESS_WINDOW": ("cross-process swapchain not supported yet",),
                           "COMPOSITION_UNIMPLEMENTED": ("Not implemented",), "METAL_VIEW_FAILURE": ("Failed to create metal view",)}
             signatures.update({
@@ -144,10 +147,13 @@ def main() -> int:
     for key in ("wine", "prefix", "probe", "runtime", "restart", "output"):
         p.add_argument("--" + key, required=True, type=Path)
     p.add_argument("--synthetic-dxmt-software", action="store_true", help="Diagnostic synthetic browser software rendering on DXMT prefix")
+    p.add_argument("--synthetic-dxmt-profile", choices=("dxmt_cpu_canvas", "dxmt_cpu_canvas_no_dcomp"), help="Synthetic GPU compositor isolation; not a deployment setting")
     p.add_argument("--synthetic-dxmt", action="store_true", help="Only authenticated disposable DXMT synthetic control")
     p.add_argument("--synthetic-focus", action="store_true", help="Activate only the synthetic probe window")
     p.add_argument("--compare-compositor-profiles", action="store_true", help="Synthetic diagnostic only; restart Wine between profiles")
     a = p.parse_args()
+    if sum(bool(v) for v in (a.synthetic_dxmt_profile, a.synthetic_dxmt, a.synthetic_dxmt_software, a.synthetic_focus, a.compare_compositor_profiles)) > 1:
+        p.error("Select one synthetic profile")
     if (a.output.exists() or a.output.is_symlink()
             or a.output.resolve().is_relative_to(a.prefix.resolve())):
         raise ValueError("Fresh external report required")
@@ -181,7 +187,7 @@ def main() -> int:
         return 0 if (cleaned and len(profiles) == 2
                      and all(v["session"] == "COMPLETED" and v["result"] is not None
                              for v in profiles.values())) else 1
-    result = run(a.wine, a.prefix, a.probe, runtime, restart, profile="dxmt_software" if a.synthetic_dxmt_software else "dxmt" if a.synthetic_dxmt else "focus" if a.synthetic_focus else "default")
+    result = run(a.wine, a.prefix, a.probe, runtime, restart, profile=a.synthetic_dxmt_profile or ("dxmt_software" if a.synthetic_dxmt_software else "dxmt" if a.synthetic_dxmt else "focus" if a.synthetic_focus else "default"))
     a.output.parent.mkdir(parents=True, exist_ok=True)
     a.output.write_text(json.dumps(result, sort_keys=True) + "\n", encoding="ascii")
     print("Same-prefix WebView2 rendering " + json.dumps(result, sort_keys=True))
