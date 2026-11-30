@@ -120,8 +120,14 @@ def run_installer_win32(wine: Path, prefix: Path, installer: Path, launcher: Pat
         try:
             p = subprocess.run([str(wine), str(launcher.resolve()), media],
                                cwd=installer.parent, env=env, stdin=subprocess.DEVNULL,
-                               stdout=out, stderr=subprocess.DEVNULL, timeout=275, check=False)
-        except (OSError, subprocess.TimeoutExpired):
+                               stdout=out, stderr=subprocess.DEVNULL, timeout=300, check=False)
+        except subprocess.TimeoutExpired:
+            print("WebView2 Win32 launcher status: HOST_DEADLINE_EXCEEDED")
+            # A host timeout cannot establish that the Windows launcher
+            # observed and reaped the original setup. Keep the strict gate.
+            return "PROCESS_ERROR", None
+        except OSError:
+            print("WebView2 Win32 launcher status: HOST_LAUNCH_FAILED")
             return "PROCESS_ERROR", None
         out.seek(0)
         report = parse(out.read(4097), p.returncode)

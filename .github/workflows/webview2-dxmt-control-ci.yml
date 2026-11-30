@@ -16,6 +16,8 @@ on:
       - 'patches/wiage-dxmt-window-bridge.c'
       - 'probes/webview2_render_probe.cpp'
       - 'scripts/netfx481_webview2_render.py'
+      - 'scripts/webview2_runtime_trial.py'
+      - 'probes/netfx481_win32_launch.c'
 permissions:
   contents: read
   actions: read
