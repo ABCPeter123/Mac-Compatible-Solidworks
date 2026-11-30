@@ -22,6 +22,8 @@ def main():
     for profile in ("vulkan_original","dxmt"):
         if profile == "dxmt":
             install_dxmt()
+            if os.environ.get("SWCOMPAT_DXMT_IOSURFACE") == "1":
+                subprocess.run(["bash","scripts/build_dxmt_iosurface_bridge.sh"],check=True)
         if wineboot_restart(wine,prefix) != "COMPLETED":
             raise ValueError("Cannot restart isolated graphics session")
         try:
@@ -47,7 +49,7 @@ def main():
                 lines=raw.decode("ascii","replace").splitlines() if len(raw)<=262144 else []
                 print("Shared allocation",profile,mode,"exit",code)
                 for line in lines:
-                    if MARKER.fullmatch(line):
+                    if MARKER.fullmatch(line) or re.fullmatch(r"SWCOMPAT_IOSURFACE_[A-Z_]+=(PASS|FAIL)",line):
                         print(line)
                 for signature in ("DeviceTexture: Invalid device handle","DeviceTexture: Failed to get mach port for shared texture","DeviceTexture: Failed to register mach port for shared texture","DeviceTexture: Failed to create D3DKMT for shared texture","Failed to open D3DKMT adapter","Failed to create D3DKMT device","Failed to find Vulkan physical device","CreateSharedHandle","OpenSharedResource","AcquireSync","ReleaseSync","Not implemented","Using the Vulkan renderer"):
                     if any(signature in line for line in lines if not MARKER.fullmatch(line)):
@@ -62,7 +64,7 @@ def main():
                     log.seek(0)
                     raw=log.read(262145)
                 lines=raw.decode("ascii","replace").splitlines() if len(raw)<=262144 else []
-                safe=[line for line in lines if MARKER.fullmatch(line)]
+                safe=[line for line in lines if MARKER.fullmatch(line) or re.fullmatch(r"SWCOMPAT_IOSURFACE_[A-Z_]+=(PASS|FAIL)",line)]
                 complete=code==0 and all(safe.count(x)==1 for x in (
                     "SWCOMPAT_SHARED_SECOND_READ=MATCH","SWCOMPAT_SHARED_CHILD_EXIT=00000000",
                     "SWCOMPAT_SHARED_RETURN_READ=MATCH","SWCOMPAT_SHARED_RESULT=COMPLETE"))

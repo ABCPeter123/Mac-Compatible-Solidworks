@@ -6,6 +6,8 @@ on:
       - 'probes/d3d11_shared_texture_probe.cpp'
       - 'probes/metal_shared_texture_probe.swift'
       - 'probes/metal_mach_port_probe.m'
+      - 'patches/dxmt-iosurface-unix-bridge.m'
+      - 'scripts/build_dxmt_iosurface_bridge.sh'
       - 'scripts/d3d11_shared_texture_trial.py'
       - '.github/workflows/d3d11-shared-texture-ci.yml'
       - 'scripts/dxmt_macos_trial.py'
@@ -145,6 +147,8 @@ jobs:
           echo "SWCOMPAT_DXMT_DEVELOPMENT=1" >> "$GITHUB_ENV"
       - name: Test actual shared texture synchronization and pixel roundtrip
         shell: bash
+        env:
+          SWCOMPAT_DXMT_IOSURFACE: '1'
         run: |
           set -euo pipefail
           python3 -m scripts.d3d11_shared_texture_trial
