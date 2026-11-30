@@ -68,6 +68,10 @@ def main():
             details = 0
             observer = None
             env.pop("SWCOMPAT_NATIVE_CAPTURE", None)
+            env.pop("SWCOMPAT_SYNTHETIC_DCOMP_EVIDENCE", None)
+            if profile == "dxmt" and phase == "window" and os.environ.get("SWCOMPAT_DXMT_PUBLIC_FACTORY") == "1":
+                env["SWCOMPAT_SYNTHETIC_DCOMP_EVIDENCE"] = "1"
+                env["DXMT_LOG_LEVEL"] = "info"
             if phase == "window":
                 env["SWCOMPAT_NATIVE_CAPTURE"] = "1"
                 observer = subprocess.Popen(["build/metal_window_capture"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -144,7 +148,11 @@ def main():
                     "SWAPCHAIN=00000000", "CONTENT=00000000", "ROOT=00000000",
                     "RENDER_TARGET=00000000", "PRESENT=00000000", "COMMIT=00000000", "WINDOW=MATCH"))
                 print("Public DirectComposition window gate:", "PASS" if public_complete else "FAIL")
-                complete = complete and public_complete
+                # Positive control of the exact trace consumed by the browser report.
+                trace = all("SWCOMPAT_DXGI_API="+event+"." in decoded for event in
+                            ("FACTORY_ENTRY", "COMPOSITION_CREATE", "COMPOSITION_CREATE_OK", "HWND_CREATE", "HWND_CREATE_OK"))
+                print("DXGI initialization trace positive control:", "PASS" if trace else "FAIL")
+                complete = complete and public_complete and trace
             if phase == "pacing_public":
                 complete = rc == 0 and all(safe.count("SWCOMPAT_D3D_PACING_"+x)==1 for x in (
                     "DEADLINE=PASS", "NON_SUBMISSION=PASS", "ORDERED_PIXELS=PASS", "RESULT=COMPLETE"))

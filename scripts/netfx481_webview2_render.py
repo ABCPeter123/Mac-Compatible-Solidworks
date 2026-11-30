@@ -66,7 +66,7 @@ DCOMP_EVENTS = ("DEVICE1", "DEVICE2", "DEVICE3", "TARGET", "COMMIT", "COMPOSITE"
                 "DEVICE3_FACTORY_DESKTOP", "DEVICE3_FACTORY_V1", "DEVICE3_FACTORY_REJECTED",
                 "CREATE_VISUAL", "CREATE_SURFACE_FACTORY", "CREATE_SURFACE", "CREATE_VIRTUAL_SURFACE",
                 "ADD_VISUAL", "SET_CLIP", "SET_TRANSFORM", "SET_CLIP_OBJECT")
-DXGI_EVENTS = ("FACTORY_QI_UNSUPPORTED", "COMPOSITION_CREATE", "COMPOSITION_NONZERO_FLAGS",
+DXGI_EVENTS = ("FACTORY_ENTRY", "FACTORY_QI_UNSUPPORTED", "HWND_DEVICE_UNSUPPORTED", "COMPOSITION_CREATE", "COMPOSITION_NONZERO_FLAGS",
                "COMPOSITION_BUFFER_COUNT", "COMPOSITION_SWAP_EFFECT", "COMPOSITION_SCALING",
                "COMPOSITION_ZERO_SIZE", "COMPOSITION_ALPHA", "COMPOSITION_CREATE_OK",
                "COMPOSITION_CREATE_UNSUPPORTED", "COMPOSITION_CREATE_INVALID",
@@ -83,15 +83,17 @@ def compositor_evidence(log: str) -> dict:
                             chrome=chrome, nested_foreign=nested, empty=empty, truncated=bool(truncated))
     timers = re.findall(r"^SWCOMPAT_WV2_HOST_JS_TIMERS=(TICKED|NOT_VERIFIED)\r?$", log, re.M)
     observed = set(re.findall(r"SWCOMPAT_DCOMP_API=([A-Z0-9_]+)\.", log))
+    dxgi_observed = set(re.findall(r"SWCOMPAT_DXGI_API=([A-Z0-9_]+)\.", log))
     return {"window_topology": topology,
             "javascript_timers": timers[0] if len(timers)==1 else "UNKNOWN",
             "dcomp_calls": [key for key in DCOMP_EVENTS if key in observed],
-            "dxgi_calls": [key for key in DXGI_EVENTS if key in set(re.findall(r"SWCOMPAT_DXGI_API=([A-Z0-9_]+)\.", log))],
+            "dxgi_calls": [key for key in DXGI_EVENTS if key in dxgi_observed],
             "owner_transfer": "OBSERVED" if "SWCOMPAT foreign child transfer PASS." in log else "NOT_OBSERVED"}
 
 NATIVE_READY = b"SWCOMPAT_WV2_HOST_NATIVE_READY=YES"
 NATIVE_STAGES = {"PREFLIGHT", "ENUMERATION", "WINDOW_FOUND", "CAPTURE_REQUEST",
-                 "PIXEL_READBACK", "CAPTURE_ERROR", "INVALID_GEOMETRY"}
+                 "PIXEL_READBACK", "CAPTURE_ERROR", "INVALID_GEOMETRY",
+                 "PAGE_COLORS_PRESENT", "PAGE_COLORS_ABSENT", "PAGE_COLORS_PARTIAL"}
 
 def native_ready(raw: bytes) -> bool:
     return len(raw) <= render.MAX_LOG_BYTES and raw.splitlines().count(NATIVE_READY) == 1

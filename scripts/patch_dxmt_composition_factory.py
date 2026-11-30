@@ -107,6 +107,19 @@ namespace dxmt {
     if (SUCCEEDED(hr)) SWCOMPAT_DXGI_EVIDENCE("HWND_CREATE_OK");
     else SWCOMPAT_DXGI_EVIDENCE("HWND_CREATE_FAILURE");
     return hr;''')
+    s=once(s, '''extern "C" HRESULT __stdcall CreateDXGIFactory2(UINT Flags, REFIID riid,
+                                                void **ppFactory) {
+  try {''',
+           '''extern "C" HRESULT __stdcall CreateDXGIFactory2(UINT Flags, REFIID riid,
+                                                void **ppFactory) {
+  SWCOMPAT_DXGI_EVIDENCE("FACTORY_ENTRY");
+  try {''')
+    # This captures failure to obtain the internal device factory as well.
+    s=once(s, '''      ERR("Unsupported device type");
+      return DXGI_ERROR_UNSUPPORTED;''',
+           '''      SWCOMPAT_DXGI_EVIDENCE("HWND_DEVICE_UNSUPPORTED");
+      ERR("Unsupported device type");
+      return DXGI_ERROR_UNSUPPORTED;''')
     f.write_text(s)
     # No Darwin LLVM rebuild. The authenticated upstream binary supplies
     # winemetal and all shader compiler calls through its original PE exports.

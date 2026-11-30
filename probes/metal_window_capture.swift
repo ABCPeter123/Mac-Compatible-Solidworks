@@ -25,6 +25,7 @@ import ScreenCaptureKit
         var attemptedCapture = false
         var validReadback = false
         var captureErrors = 0
+        var observedPageColors = 0
         let deadline = ProcessInfo.processInfo.systemUptime + (browser ? 12.0 : 25.0)
         while ProcessInfo.processInfo.systemUptime < deadline {
             do {
@@ -62,6 +63,22 @@ import ScreenCaptureKit
                                 let at = (y*width+x)*4
                                 return abs(Int(p[at])-r)<=20 && abs(Int(p[at+1])-g)<=20 && abs(Int(p[at+2])-b)<=20 && p[at+3]>=230
                             }
+                            if browser {
+                                // Independent coarse grid color census, strictly diagnostic.
+                                // Fixed categories only, no screenshots, colors, or coordinates
+                                // emitted. Detect whether the expected page colors occur away
+                                // from the three strict acceptance sample locations.
+                                var green = 0, blue = 0
+                                for gy in 1...19 {
+                                    for gx in 1...19 {
+                                        let x = gx * width / 20, y = gy * height / 20
+                                        if pixel(x,y,29,205,91) { green += 1 }
+                                        if pixel(x,y,19,83,147) { blue += 1 }
+                                    }
+                                }
+                                let found = green >= 4 && blue >= 4 ? 2 : (green >= 4 || blue >= 4 ? 1 : 0)
+                                observedPageColors = max(observedPageColors, found)
+                            }
                             let center = pixel(width/2,height/2,29,205,91)
                             // Browser client area is sized exactly to the synthetic page.
                             // Sample two background regions as well as the marker, so a
@@ -83,6 +100,9 @@ import ScreenCaptureKit
                 }
             }
             try? await Task.sleep(nanoseconds: 500_000_000)
+        }
+        if browser && validReadback {
+            emit("SWCOMPAT_CAPTURE_STAGE=" + (observedPageColors == 2 ? "PAGE_COLORS_PRESENT" : observedPageColors == 1 ? "PAGE_COLORS_PARTIAL" : "PAGE_COLORS_ABSENT"))
         }
         emit(validReadback ? "SWCOMPAT_NATIVE_WINDOW=NO_MATCH" : seen ? "SWCOMPAT_NATIVE_WINDOW=CAPTURE_FAILED" : "SWCOMPAT_NATIVE_WINDOW=NOT_FOUND")
     }
