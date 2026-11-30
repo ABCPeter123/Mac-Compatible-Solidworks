@@ -128,6 +128,7 @@ class TrialTests(unittest.TestCase):
             result = trial.run_installer(Path("wine"), Path("installer.exe"), {}, 30)
         self.assertEqual(result, ("PROCESS_ERROR", None))
 
+    @unittest.skipIf(sys.platform == "win32", "Disposable Wine setup refuses native Windows")
     def test_win32_host_timeout_never_promoted_to_native_timeout(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td).resolve()

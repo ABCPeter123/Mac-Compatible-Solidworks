@@ -399,6 +399,14 @@ int main() {
                                   WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
                                   640, 480, nullptr, nullptr, klass.hInstance, nullptr);
     if (!window) return fail("WINDOW_CREATE", HRESULT_FROM_WIN32(GetLastError()));
+    WCHAR native_flag[4]={};
+    bool native_trial=GetEnvironmentVariableW(L"SWCOMPAT_SYNTHETIC_NATIVE_CAPTURE",native_flag,4)==1 && native_flag[0]==L'1';
+    if(native_trial){
+        RECT size={0,0,480,320};
+        if(!AdjustWindowRectEx(&size,WS_OVERLAPPEDWINDOW,FALSE,0) ||
+           !SetWindowPos(window,nullptr,0,0,size.right-size.left,size.bottom-size.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE))
+            return fail("WINDOW_CREATE",HRESULT_FROM_WIN32(GetLastError()));
+    }
     ShowWindow(window, SW_SHOWNORMAL);
     UpdateWindow(window);
 
@@ -492,6 +500,15 @@ int main() {
         return fail("SCRIPT_TIMEOUT", HRESULT_FROM_WIN32(ERROR_TIMEOUT));
     if (FAILED(result->script_hr) || !result->dom_ok)
         return fail("SCRIPT_DOM", FAILED(result->script_hr) ? result->script_hr : E_FAIL);
+
+    // Only the self-authored page, after genuine navigation and DOM success,
+    // is exposed to the exact-title native window observer.
+    if(native_trial){
+        if(!SetWindowTextW(window,L"SWCOMPAT local browser pixel control"))
+            return fail("WINDOW_CREATE",HRESULT_FROM_WIN32(GetLastError()));
+        puts("SWCOMPAT_WV2_HOST_NATIVE_READY=YES");fflush(stdout);
+        pump_for(2500);
+    }
 
     // These checks deliberately precede *all* screenshot or GDI readbacks.
     // Explicit separate CPU Canvas profile; the default test remains strict.

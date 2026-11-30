@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 from scripts.netfx481_trial import validate_prefix, wineboot_restart
@@ -46,7 +47,17 @@ def measure(log: str, exit_code: int, screenshot: bytes | None, runtime: dict, *
                     operational_restart=restart)
 
 
-def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, profile: str = "default") -> dict:
+NATIVE_RESULTS = {"MATCH", "NO_MATCH", "NOT_FOUND", "CAPTURE_FAILED", "PERMISSION_UNAVAILABLE"}
+
+def native_result(raw: bytes, code: int) -> str:
+    if code != 0 or len(raw) > 65536:
+        return "OBSERVER_FAILED"
+    values = [s.removeprefix("SWCOMPAT_NATIVE_WINDOW=") for s in
+              raw.decode("ascii", errors="replace").splitlines()
+              if s.startswith("SWCOMPAT_NATIVE_WINDOW=")]
+    return values[0] if len(values)==1 and values[0] in NATIVE_RESULTS else "OBSERVER_FAILED"
+
+def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, profile: str = "default", native_capture: Path | None = None) -> dict:
     validate_prefix(prefix)
     root = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
     if (os.name == "nt" or prefix.is_symlink()
@@ -68,6 +79,13 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
     env.pop("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", None)
     env.pop("SWCOMPAT_SYNTHETIC_FOCUS", None)
     env.pop("SWCOMPAT_SYNTHETIC_CPU_CANVAS", None)
+    env.pop("SWCOMPAT_SYNTHETIC_NATIVE_CAPTURE", None)
+    if native_capture is not None:
+        if (sys.platform != "darwin" or native_capture.is_symlink() or not native_capture.is_file()
+                or native_capture.name != "metal_window_capture" or not os.access(native_capture, os.X_OK)
+                or native_capture.resolve().is_relative_to(prefix.resolve())):
+            raise ValueError("Expected self-authored native capture control on macOS")
+        env["SWCOMPAT_SYNTHETIC_NATIVE_CAPTURE"] = "1"
     if profile in ("dxmt_software", "dxmt_cpu_canvas", "dxmt_cpu_canvas_no_dcomp"):
         env["SWCOMPAT_SYNTHETIC_CPU_CANVAS"] = "1"
     if profile == "focus":
@@ -84,7 +102,15 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
         env["DXMT_LOG_LEVEL"] = "info"
     with tempfile.TemporaryDirectory(prefix="swcompat-ipd-webview-") as directory:
         scratch = Path(directory)
-        with tempfile.TemporaryFile() as output:
+        observer = None
+        native_status = "NOT_REQUESTED"
+        with tempfile.TemporaryFile() as capture_log, tempfile.TemporaryFile() as output:
+            if native_capture is not None:
+                try:
+                    observer = subprocess.Popen([str(native_capture.resolve()), "--browser-control"],
+                                                stdin=subprocess.DEVNULL, stdout=capture_log, stderr=subprocess.DEVNULL)
+                except OSError:
+                    native_status = "OBSERVER_FAILED"
             try:
                 result = subprocess.run([str(wine.resolve()), str(probe.resolve())],
                                         cwd=scratch, env=env, stdin=subprocess.DEVNULL,
@@ -94,6 +120,16 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
             except (OSError, subprocess.TimeoutExpired):
                 # Incomplete output can never establish a completed browser test.
                 code = 124
+            finally:
+                if observer is not None:
+                    try:
+                        native_code = observer.wait(timeout=5)
+                        capture_log.seek(0)
+                        native_status = native_result(capture_log.read(65537), native_code)
+                    except subprocess.TimeoutExpired:
+                        observer.kill()
+                        observer.wait()
+                        native_status = "OBSERVER_TIMEOUT"
             output.seek(0)
             raw = output.read(render.MAX_LOG_BYTES + 1)
         if len(raw) > render.MAX_LOG_BYTES:
@@ -139,6 +175,18 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
         # blocker exception using partial markers. No onward licensed launch.
         if code == 124:
             result = measure("", code, None, runtime, restart=restart)
+        if native_capture is not None:
+            # A matching observer is independent of the browser screenshot API.
+            # Require the exact post-DOM marker, a valid bounded probe result,
+            # and animation progression for the new Stage 9 acceptance gate.
+            ready = log.splitlines().count("SWCOMPAT_WV2_HOST_NATIVE_READY=YES")==1 and code!=124
+            result["native_window_pixels"] = "VERIFIED" if ready and native_status=="MATCH" else "NOT_VERIFIED"
+            result["native_capture_status"] = native_status
+            result["stage9_native_compositor"] = ("PASS" if result["native_window_pixels"]=="VERIFIED"
+                and result["controller_and_dom"]=="PASS" and result["css_layout_hit_testing"]=="PASS"
+                and result["request_animation_frame"]=="TICKED" else "NOT_VERIFIED")
+            print("Synthetic native browser pixels", profile, result["native_window_pixels"], native_status)
+            print("Stage 9 native compositor", profile, result["stage9_native_compositor"])
         return result
 
 
@@ -151,7 +199,10 @@ def main() -> int:
     p.add_argument("--synthetic-dxmt", action="store_true", help="Only authenticated disposable DXMT synthetic control")
     p.add_argument("--synthetic-focus", action="store_true", help="Activate only the synthetic probe window")
     p.add_argument("--compare-compositor-profiles", action="store_true", help="Synthetic diagnostic only; restart Wine between profiles")
+    p.add_argument("--native-capture", type=Path, help="Independent exact-title synthetic browser pixel observer (macOS only)")
     a = p.parse_args()
+    if a.native_capture is not None and a.compare_compositor_profiles:
+        p.error("Select a single native capture profile")
     if sum(bool(v) for v in (a.synthetic_dxmt_profile, a.synthetic_dxmt, a.synthetic_dxmt_software, a.synthetic_focus, a.compare_compositor_profiles)) > 1:
         p.error("Select one synthetic profile")
     if (a.output.exists() or a.output.is_symlink()
@@ -187,11 +238,13 @@ def main() -> int:
         return 0 if (cleaned and len(profiles) == 2
                      and all(v["session"] == "COMPLETED" and v["result"] is not None
                              for v in profiles.values())) else 1
-    result = run(a.wine, a.prefix, a.probe, runtime, restart, profile=a.synthetic_dxmt_profile or ("dxmt_software" if a.synthetic_dxmt_software else "dxmt" if a.synthetic_dxmt else "focus" if a.synthetic_focus else "default"))
+    result = run(a.wine, a.prefix, a.probe, runtime, restart, profile=a.synthetic_dxmt_profile or ("dxmt_software" if a.synthetic_dxmt_software else "dxmt" if a.synthetic_dxmt else "focus" if a.synthetic_focus else "default"), native_capture=a.native_capture)
     a.output.parent.mkdir(parents=True, exist_ok=True)
     a.output.write_text(json.dumps(result, sort_keys=True) + "\n", encoding="ascii")
     print("Same-prefix WebView2 rendering " + json.dumps(result, sort_keys=True))
     # The existing explicitly known capture blocker is diagnostic only.
+    if a.native_capture is not None:
+        return 0 if result["stage9_native_compositor"]=="PASS" else 1
     return 0 if result["diagnostic_complete"] else 1
 
 

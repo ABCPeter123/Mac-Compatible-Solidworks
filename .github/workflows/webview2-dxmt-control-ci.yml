@@ -15,6 +15,7 @@ on:
       - 'scripts/build_wiage_dxmt_bridge.sh'
       - 'patches/wiage-dxmt-window-bridge.c'
       - 'probes/webview2_render_probe.cpp'
+      - 'probes/metal_window_capture.swift'
       - 'scripts/netfx481_webview2_render.py'
       - 'scripts/webview2_runtime_trial.py'
       - 'probes/netfx481_win32_launch.c'
@@ -170,6 +171,9 @@ jobs:
           PREFIX="$RUNNER_TEMP/netfx40-msxml3-prefix"
           python3 -m scripts.netfx481_webview2_restart_gate --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" \
             --probe build/webview2_controller_probe.exe --initial build/wiage-webview-runtime.json --output build/wiage-webview-default-restart.json
+      - name: Build independent native browser window observer
+        shell: bash
+        run: xcrun swiftc -parse-as-library probes/metal_window_capture.swift -o build/metal_window_capture
       - name: Measure original browser rendering as independent diagnostic
         continue-on-error: true
         shell: bash
@@ -178,7 +182,7 @@ jobs:
           PREFIX="$RUNNER_TEMP/netfx40-msxml3-prefix"
           python3 -m scripts.netfx481_webview2_render --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" \
             --probe build/webview2_render_probe.exe --runtime build/wiage-webview-runtime.json \
-            --restart build/wiage-webview-default-restart.json --output build/wiage-webview-default-render.json
+            --restart build/wiage-webview-default-restart.json --output build/wiage-webview-default-render.json --native-capture build/metal_window_capture
       - name: Quiesce the verified disposable browser prefix
         shell: bash
         run: |
@@ -232,37 +236,19 @@ jobs:
             --probe build/webview2_controller_probe.exe --initial build/wiage-webview-runtime.json --output build/wiage-webview-dxmt-restart.json
           python3 -m scripts.netfx481_webview2_render --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" \
             --probe build/webview2_render_probe.exe --runtime build/wiage-webview-runtime.json \
-            --restart build/wiage-webview-dxmt-restart.json --output build/wiage-webview-dxmt-render.json --synthetic-dxmt
-      - name: Independent software browser control on DXMT
+            --restart build/wiage-webview-dxmt-restart.json --output build/wiage-webview-dxmt-render.json --synthetic-dxmt --native-capture build/metal_window_capture
+      - name: Verify native pixels and frame scheduling with CPU canvas and GPU composition
         if: ${{ !cancelled() && steps.dxmt_render.outcome != 'skipped' }}
         shell: bash
         run: |
           set -euo pipefail
-          test -f build/wiage-webview-dxmt-restart.json
           PREFIX="$RUNNER_TEMP/netfx40-msxml3-prefix"
           python3 -m scripts.netfx481_webview2_restart_gate --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" \
-            --probe build/webview2_controller_probe.exe --initial build/wiage-webview-runtime.json --output build/wiage-webview-dxmt-software-restart.json
+            --probe build/webview2_controller_probe.exe --initial build/wiage-webview-runtime.json --output build/wiage-webview-dxmt_cpu_canvas-restart.json
           python3 -m scripts.netfx481_webview2_render --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" \
             --probe build/webview2_render_probe.exe --runtime build/wiage-webview-runtime.json \
-            --restart build/wiage-webview-dxmt-software-restart.json --output build/wiage-webview-dxmt-software-render.json --synthetic-dxmt-software
-      - name: Isolate Canvas acceleration and DirectComposition with GPU compositor retained
-        if: ${{ !cancelled() && steps.dxmt_render.outcome != 'skipped' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          PREFIX="$RUNNER_TEMP/netfx40-msxml3-prefix"
-          result=0
-          for profile in dxmt_cpu_canvas dxmt_cpu_canvas_no_dcomp; do
-            if python3 -m scripts.netfx481_webview2_restart_gate --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" \
-              --probe build/webview2_controller_probe.exe --initial build/wiage-webview-runtime.json --output "build/wiage-webview-$profile-restart.json"; then
-              python3 -m scripts.netfx481_webview2_render --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" \
-                --probe build/webview2_render_probe.exe --runtime build/wiage-webview-runtime.json \
-                --restart "build/wiage-webview-$profile-restart.json" --output "build/wiage-webview-$profile-render.json" --synthetic-dxmt-profile "$profile" || result=1
-            else
-              result=1
-            fi
-          done
-          exit "$result"
+            --restart build/wiage-webview-dxmt_cpu_canvas-restart.json --output build/wiage-webview-dxmt_cpu_canvas-render.json \
+            --synthetic-dxmt-profile dxmt_cpu_canvas --native-capture build/metal_window_capture
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -1,10 +1,18 @@
 from pathlib import Path
 import unittest
 
-from scripts.netfx481_webview2_render import measure, PROFILES
+from scripts.netfx481_webview2_render import measure, PROFILES, native_result
 
 
 class SamePrefixRenderTests(unittest.TestCase):
+    def test_native_capture_requires_single_successful_fixed_marker(self):
+        valid = b'SWCOMPAT_CAPTURE_STAGE=PIXEL_READBACK\nSWCOMPAT_NATIVE_WINDOW=MATCH\n'
+        self.assertEqual(native_result(valid, 0), 'MATCH')
+        self.assertEqual(native_result(valid, -6), 'OBSERVER_FAILED')
+        self.assertEqual(native_result(valid + valid, 0), 'OBSERVER_FAILED')
+        self.assertEqual(native_result(b'SWCOMPAT_NATIVE_WINDOW=private path', 0), 'OBSERVER_FAILED')
+        self.assertEqual(native_result(b'', 0), 'OBSERVER_FAILED')
+
     def test_missing_browser_output_cannot_claim_compatibility(self):
         result = measure("", 124, None, {})
         self.assertEqual(result["result"], "UNEXPECTED_FAILURE")
