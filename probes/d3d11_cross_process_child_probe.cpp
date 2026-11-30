@@ -89,10 +89,18 @@ static int child(HWND parent,DWORD expected_pid){
         using Creator3=HRESULT(WINAPI*)(IUnknown*,REFIID,void**);
         auto create3=reinterpret_cast<Creator3>(GetProcAddress(lib,"DCompositionCreateDevice3"));
         if(!create3)return fail("DEVICE3_EXPORT",E_NOINTERFACE);
-        if(FAILED(h=create3(dev.Get(),IID_PPV_ARGS(&device3)))||!device3)return fail("DEVICE3_CREATE",h);
+        // Microsoft documents the factory IID as DesktopDevice or v1.
+        // Chromium uses DesktopDevice with IDXGIDevice, then QI Device3.
+        ComPtr<IDCompositionDevice3> rejected;
+        h=create3(dxgi.Get(),IID_PPV_ARGS(&rejected));
+        if(h!=E_NOINTERFACE||rejected)return fail("DEVICE3_DIRECT_IID",E_FAIL);
+        if(FAILED(h=create3(dxgi.Get(),IID_PPV_ARGS(&desktop)))||!desktop)return fail("DEVICE3_CREATE",h);
+        if(FAILED(h=desktop.As(&device3))||!device3)return fail("DEVICE3_QUERY",h);
         ComPtr<IDCompositionDevice2> base;
+        ComPtr<IDCompositionDesktopDevice> roundtrip;
         ComPtr<IUnknown> a,b;
-        if(FAILED(h=device3.As(&base))||FAILED(h=device3.As(&desktop))||
+        if(FAILED(h=device3.As(&base))||FAILED(h=device3.As(&roundtrip))||
+            roundtrip.Get()!=desktop.Get()||
             FAILED(h=device3.As(&a))||FAILED(h=desktop.As(&b))||a.Get()!=b.Get())
             return fail("DEVICE3_IDENTITY",FAILED(h)?h:E_FAIL);
         ComPtr<IDCompositionGaussianBlurEffect> effect;

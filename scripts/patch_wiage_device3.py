@@ -65,9 +65,9 @@ def patch_device3(root, source):
     vtable = ("static const IDCompositionDevice3Vtbl device3_vtbl =\n{\n" +
               "".join("    device3_" + name + ",\n" for name in
                       list(BASE_METHODS) + [name for name, _ in effects]) + "};\n\n")
-    source = once(source, "static HRESULT create_device(int version, REFIID iid, void **out)",
+    source = once(source, "static HRESULT create_device(int version, IUnknown *rendering_device, REFIID iid, void **out)",
                   "\n".join(wrappers) + "\n" + vtable +
-                  "static HRESULT create_device(int version, REFIID iid, void **out)")
+                  "static HRESULT create_device(int version, IUnknown *rendering_device, REFIID iid, void **out)")
     source = once(source, "    device->IDCompositionDeviceUnknown_iface.lpVtbl = &desktop_device_vtbl;",
                   "    device->IDCompositionDeviceUnknown_iface.lpVtbl = &desktop_device_vtbl;\n"
                   "    device->IDCompositionDevice3_iface.lpVtbl = &device3_vtbl;")
@@ -81,19 +81,25 @@ def patch_device3(root, source):
                   "    }\n"
                   "    else if ((device->version >= 2\n")
     source = once(source, "                  || IsEqualGUID(iid, &IID_IDCompositionDevice3)\n", "")
-    # Device2 and Device3 have the same base slots; Device2 keeps the original
-    # desktop-backed view. COM identity always resolves through the v1 IUnknown.
-    for version in (2, 3):
-        anchor = ("    if (!IsEqualIID(iid, &IID_IDCompositionDevice)\n"
-                  "            && !IsEqualIID(iid, &IID_IDCompositionDesktopDevice))\n"
-                  "        return E_NOINTERFACE;\n\n"
-                  f"    return create_device({version}, iid, device);")
-        accept = ("    if (!IsEqualIID(iid, &IID_IDCompositionDevice)\n"
-                  "            && !IsEqualIID(iid, &IID_IDCompositionDevice2)\n"
-                  "            && !IsEqualIID(iid, &IID_IDCompositionDesktopDevice)" +
-                  ("\n            && !IsEqualIID(iid, &IID_IDCompositionDevice3)" if version == 3 else "") +
-                  ")\n        return E_NOINTERFACE;\n\n"
-                  f"    return create_device({version}, iid, device);")
-        source = once(source, anchor, accept)
+    # Match the documented factory contract and Chromium's real sequence:
+    # request DesktopDevice from DCompositionCreateDevice3, then QI Device3.
+    # Do not accept a direct Device3 factory IID rejected on native Windows.
+    anchor = (
+        "    if (!IsEqualIID(iid, &IID_IDCompositionDevice)\n"
+        "            && !IsEqualIID(iid, &IID_IDCompositionDesktopDevice))\n"
+        "        return E_NOINTERFACE;\n\n"
+        "    return create_device(3, rendering_device, iid, device);"
+    )
+    source = once(source, anchor,
+        "    if (IsEqualIID(iid, &IID_IDCompositionDesktopDevice))\n"
+        "        SWCOMPAT_API(\"DEVICE3_FACTORY_DESKTOP\");\n"
+        "    else if (IsEqualIID(iid, &IID_IDCompositionDevice))\n"
+        "        SWCOMPAT_API(\"DEVICE3_FACTORY_V1\");\n"
+        "    else\n"
+        "    {\n"
+        "        SWCOMPAT_API(\"DEVICE3_FACTORY_REJECTED\");\n"
+        "        return E_NOINTERFACE;\n"
+        "    }\n"
+        "    return create_device(3, rendering_device, iid, device);")
     header.write_text(private)
     return source
