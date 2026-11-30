@@ -102,23 +102,52 @@ static int host(){
     if(!n||n>=4096||swprintf_s(command,8192,L"\"%ls\" --child %llu %lu",exe,
         static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(w)),
         static_cast<unsigned long>(GetCurrentProcessId()))<0)return fail("SELF_PATH",E_FAIL);
+    // Explicitly inherit stdout/stderr into the renderer, including when
+    // the host is redirected to a runner-local log rather than a console.
     STARTUPINFOW si={};si.cb=sizeof(si);PROCESS_INFORMATION pi={};
-    if(!CreateProcessW(exe,command,nullptr,nullptr,FALSE,0,nullptr,nullptr,&si,&pi))
-        return fail("CHILD_START",HRESULT_FROM_WIN32(GetLastError()));
+    HANDLE out=nullptr,err=nullptr;
+    if(!DuplicateHandle(GetCurrentProcess(),GetStdHandle(STD_OUTPUT_HANDLE),GetCurrentProcess(),
+        &out,0,TRUE,DUPLICATE_SAME_ACCESS))return fail("STDOUT",HRESULT_FROM_WIN32(GetLastError()));
+    if(!DuplicateHandle(GetCurrentProcess(),out,GetCurrentProcess(),&err,0,TRUE,DUPLICATE_SAME_ACCESS)){
+        CloseHandle(out);return fail("STDERR",E_FAIL);
+    }
+    SECURITY_ATTRIBUTES sa={sizeof(sa),nullptr,TRUE};
+    HANDLE in=CreateFileW(L"NUL",GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,&sa,OPEN_EXISTING,0,nullptr);
+    if(in==INVALID_HANDLE_VALUE){CloseHandle(out);CloseHandle(err);return fail("STDIN",E_FAIL);}
+    si.dwFlags=STARTF_USESTDHANDLES;si.hStdInput=in;si.hStdOutput=out;si.hStdError=err;
+    BOOL started=CreateProcessW(exe,command,nullptr,nullptr,TRUE,0,nullptr,nullptr,&si,&pi);
+    DWORD start_error=started?0:GetLastError();
+    CloseHandle(in);CloseHandle(out);CloseHandle(err);
+    if(!started)return fail("CHILD_START",HRESULT_FROM_WIN32(start_error));
     CloseHandle(pi.hThread);
-    bool seen=false;DWORD code=1;ULONGLONG start=GetTickCount64();
+    bool seen=false,desktop_match=false;DWORD code=1;ULONGLONG start=GetTickCount64();
     DWORD wait=WAIT_TIMEOUT;
     while(GetTickCount64()-start<35000){
         pump();
         HWND cw=FindWindowExW(w,nullptr,child_class,nullptr);DWORD pid=0;
-        if(cw&&GetWindowThreadProcessId(cw,&pid)&&pid==pi.dwProcessId&&GetParent(cw)==w&&IsWindowVisible(cw))seen=true;
+        if(cw&&GetWindowThreadProcessId(cw,&pid)&&pid==pi.dwProcessId&&GetParent(cw)==w&&IsWindowVisible(cw)){
+            seen=true;
+            if(!desktop_match){
+                POINT origin={0,0};HDC dc=GetDC(nullptr);
+                if(dc&&ClientToScreen(w,&origin)){
+                    auto match=[&](int x,int y,int r,int g,int b){
+                        COLORREF p=GetPixel(dc,origin.x+x,origin.y+y);
+                        return p!=CLR_INVALID&&std::abs(int(GetRValue(p))-r)<=20&&
+                            std::abs(int(GetGValue(p))-g)<=20&&std::abs(int(GetBValue(p))-b)<=20;
+                    };
+                    desktop_match=match(240,160,29,205,91)&&match(48,160,19,83,147)&&match(432,160,19,83,147);
+                }
+                if(dc)ReleaseDC(nullptr,dc);
+            }
+        }
         wait=WaitForSingleObject(pi.hProcess,20);
         if(wait!=WAIT_TIMEOUT)break;
     }
     bool exited=wait==WAIT_OBJECT_0&&GetExitCodeProcess(pi.hProcess,&code);
     if(!exited){TerminateProcess(pi.hProcess,1);WaitForSingleObject(pi.hProcess,5000);}
     CloseHandle(pi.hProcess);
-    printf("SWCOMPAT_CHILD_HOST_OWNERSHIP=%s\n",seen?"PASS":"FAIL");fflush(stdout);
+    printf("SWCOMPAT_CHILD_HOST_OWNERSHIP=%s\n",seen?"PASS":"FAIL");
+    printf("SWCOMPAT_CHILD_DESKTOP=%s\n",desktop_match?"MATCH":"NOT_VERIFIED");fflush(stdout);
     DestroyWindow(w);UnregisterClassW(host_class,GetModuleHandleW(nullptr));DeleteObject(brush);
     if(!exited||code||!seen)return fail("CHILD_LIFECYCLE",E_FAIL);
     puts("SWCOMPAT_CHILD_HOST_RESULT=COMPLETE");fflush(stdout);return 0;

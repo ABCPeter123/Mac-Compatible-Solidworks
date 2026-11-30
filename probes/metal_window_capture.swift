@@ -23,6 +23,8 @@ import ScreenCaptureKit
         emit("SWCOMPAT_CAPTURE_STAGE=ENUMERATION")
         var seen = false
         var attemptedCapture = false
+        var validReadback = false
+        var captureErrors = 0
         let deadline = ProcessInfo.processInfo.systemUptime + (browser ? 180.0 : 25.0)
         while ProcessInfo.processInfo.systemUptime < deadline {
             do {
@@ -34,8 +36,14 @@ import ScreenCaptureKit
                     if !attemptedCapture { emit("SWCOMPAT_CAPTURE_STAGE=WINDOW_FOUND"); attemptedCapture = true }
                     let filter = SCContentFilter(desktopIndependentWindow: window)
                     let config = SCStreamConfiguration()
-                    config.width = max(1, Int(window.frame.width))
-                    config.height = max(1, Int(window.frame.height))
+                    guard window.frame.width >= 1 && window.frame.height >= 1 &&
+                        window.frame.width <= 2048 && window.frame.height <= 2048 else {
+                        emit("SWCOMPAT_CAPTURE_STAGE=INVALID_GEOMETRY")
+                        try? await Task.sleep(nanoseconds: 500_000_000)
+                        continue
+                    }
+                    config.width = Int(window.frame.width)
+                    config.height = Int(window.frame.height)
                     config.showsCursor = false
                     emit("SWCOMPAT_CAPTURE_STAGE=CAPTURE_REQUEST")
                     let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
@@ -48,6 +56,7 @@ import ScreenCaptureKit
                                 bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
                                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
                             ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+                            validReadback = true
                             let p = data.bindMemory(to: UInt8.self)
                             func pixel(_ x: Int, _ y: Int, _ r: Int, _ g: Int, _ b: Int) -> Bool {
                                 let at = (y*width+x)*4
@@ -68,10 +77,13 @@ import ScreenCaptureKit
                     }
                 }
             } catch {
-                if seen { emit("SWCOMPAT_NATIVE_WINDOW=CAPTURE_FAILED"); return }
+                if seen {
+                    captureErrors += 1
+                    if captureErrors == 1 { emit("SWCOMPAT_CAPTURE_STAGE=CAPTURE_ERROR") }
+                }
             }
             try? await Task.sleep(nanoseconds: 500_000_000)
         }
-        emit(seen ? "SWCOMPAT_NATIVE_WINDOW=NO_MATCH" : "SWCOMPAT_NATIVE_WINDOW=NOT_FOUND")
+        emit(validReadback ? "SWCOMPAT_NATIVE_WINDOW=NO_MATCH" : seen ? "SWCOMPAT_NATIVE_WINDOW=CAPTURE_FAILED" : "SWCOMPAT_NATIVE_WINDOW=NOT_FOUND")
     }
 }
