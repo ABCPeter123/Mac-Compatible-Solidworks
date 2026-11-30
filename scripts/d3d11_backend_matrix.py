@@ -98,7 +98,7 @@ def main():
                 if not matched_observer:
                     print("Native macOS", profile, "CAPTURE_PROCESS_NO_RESULT", observer.returncode)
                 native_verified = observer.returncode == 0 and captured.decode("ascii", "replace").splitlines().count("SWCOMPAT_NATIVE_WINDOW=MATCH") == 1
-            child_marker = re.compile(r"SWCOMPAT_CHILD_(?:OWNER=SEPARATE_PROCESS|PRESENT=PASS|RESULT=COMPLETE|HOST_OWNERSHIP=(?:PASS|FAIL)|HOST_RESULT=COMPLETE|DESKTOP=(?:MATCH|NOT_VERIFIED)|GDI_CLIP=(?:ERROR|EMPTY|NONEMPTY)|GDI_WRITE=(?:PASS|FAIL)|GDI_READ=(?:MATCH|UNAVAILABLE|NO_MATCH)|GDI_DESKTOP=(?:MATCH|NOT_VERIFIED)|FAILURE=[A-Z_]{1,32}|HRESULT=[0-9A-F]{8})")
+            child_marker = re.compile(r"SWCOMPAT_CHILD_(?:OWNER=SEPARATE_PROCESS|PRESENT=PASS|RESULT=COMPLETE|HOST_OWNERSHIP=(?:PASS|FAIL)|HOST_RESULT=COMPLETE|DESKTOP=(?:MATCH|NOT_VERIFIED)|GPU_TEXTURE=(?:MATCH|NO_MATCH)|GDI_CLIP=(?:ERROR|EMPTY|NONEMPTY)|GDI_WRITE=(?:PASS|FAIL)|GDI_READ=(?:MATCH|UNAVAILABLE|NO_MATCH)|GDI_DESKTOP=(?:MATCH|NOT_VERIFIED)|FAILURE=[A-Z_]{1,32}|HRESULT=[0-9A-F]{8})")
             safe = [line for line in raw.decode("ascii", "replace").splitlines() if MARKER.fullmatch(line) or (phase == "cross_process_child" and child_marker.fullmatch(line))] if len(raw) <= 262144 else []
             decoded = raw.decode("ascii", "replace") if len(raw) <= 262144 else ""
             print("Graphics profile:", profile, phase, "exit:", rc)
@@ -153,7 +153,7 @@ def main():
                 print("Composition adapter window regression:", "PASS" if complete else "FAIL")
             if phase == "cross_process_child":
                 lifecycle = rc == 0 and all(safe.count("SWCOMPAT_CHILD_"+marker)==1 for marker in (
-                    "OWNER=SEPARATE_PROCESS", "PRESENT=PASS", "RESULT=COMPLETE",
+                    "OWNER=SEPARATE_PROCESS", "GPU_TEXTURE=MATCH", "PRESENT=PASS", "RESULT=COMPLETE",
                     "HOST_OWNERSHIP=PASS", "HOST_RESULT=COMPLETE"))
                 complete = lifecycle and native_verified
                 print("Cross-process child lifecycle:", "PASS" if lifecycle else "FAIL")

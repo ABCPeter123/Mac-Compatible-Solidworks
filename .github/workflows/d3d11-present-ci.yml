@@ -87,7 +87,7 @@ jobs:
           $rc = $LASTEXITCODE
           $lines | Write-Output
           if ($rc -ne 0) { throw "Native child lifecycle failed" }
-          foreach ($marker in @('OWNER=SEPARATE_PROCESS','PRESENT=PASS','RESULT=COMPLETE','HOST_OWNERSHIP=PASS','HOST_RESULT=COMPLETE')) {
+          foreach ($marker in @('OWNER=SEPARATE_PROCESS','GPU_TEXTURE=MATCH','PRESENT=PASS','RESULT=COMPLETE','HOST_OWNERSHIP=PASS','HOST_RESULT=COMPLETE')) {
             if (@($lines | Where-Object { $_ -eq "SWCOMPAT_CHILD_$marker" }).Count -ne 1) { throw "Missing native child marker" }
           }
       - uses: actions/upload-artifact@v4

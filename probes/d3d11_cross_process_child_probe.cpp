@@ -48,7 +48,9 @@ static int child(HWND parent,DWORD expected_pid){
     // Independently exercise the same child DC used by the compositor's
     // CPU transfer, before creating any GPU resource. A successful GDI
     // call alone is not evidence that a foreign parent received the pixels.
-    HDC direct=GetDCEx(w,nullptr,DCX_USESTYLE|DCX_CACHE);
+    // GetDC is the documented SDK entry point; pinned Wine implements it
+    // via NtUserGetDCEx(hwnd, 0, DCX_USESTYLE).
+    HDC direct=GetDC(w);
     RECT clip={},area={0,0,240,160};
     int region=direct?GetClipBox(direct,&clip):ERROR;
     HBRUSH magenta=CreateSolidBrush(RGB(211,37,173));
@@ -92,6 +94,23 @@ static int child(HWND parent,DWORD expected_pid){
         FAILED(h=dev->CreateRenderTargetView(back.Get(),nullptr,&view)))return fail("BUFFER",h);
     const float green[]={29.f/255,205.f/255,91.f/255,1};
     ctx->ClearRenderTargetView(view.Get(),green);
+    // Verify real GPU storage independently of child-window transfer.
+    D3D11_TEXTURE2D_DESC td={};back->GetDesc(&td);
+    td.Usage=D3D11_USAGE_STAGING;td.BindFlags=0;td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;td.MiscFlags=0;
+    ComPtr<ID3D11Texture2D> staging;
+    if(FAILED(h=dev->CreateTexture2D(&td,nullptr,&staging)))return fail("GPU_STAGING",h);
+    ctx->CopyResource(staging.Get(),back.Get());
+    D3D11_MAPPED_SUBRESOURCE mapped={};
+    if(FAILED(h=ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&mapped)))return fail("GPU_MAP",h);
+    bool texture_match=false;
+    if(mapped.pData&&mapped.RowPitch>=td.Width*4&&td.Width==240&&td.Height==160){
+        const BYTE *p=static_cast<const BYTE*>(mapped.pData)+80*mapped.RowPitch+120*4;
+        texture_match=std::abs(int(p[0])-91)<=2&&std::abs(int(p[1])-205)<=2&&
+                      std::abs(int(p[2])-29)<=2&&p[3]>=253;
+    }
+    ctx->Unmap(staging.Get(),0);
+    printf("SWCOMPAT_CHILD_GPU_TEXTURE=%s\n",texture_match?"MATCH":"NO_MATCH");fflush(stdout);
+    if(!texture_match)return fail("GPU_PIXELS",E_FAIL);
     if(FAILED(h=swap->Present(1,0)))return fail("PRESENT",h);
     if(FAILED(h=comp->Commit()))return fail("COMMIT",h);
     puts("SWCOMPAT_CHILD_PRESENT=PASS");fflush(stdout);
