@@ -44,7 +44,47 @@ def main(root):
     h = (mac / "macdrv.h").read_text()
     if h.count("    WM_MACDRV_RELEASE_REMOTE_LAYER,\n};") != 1:
         raise ValueError("Unexpected private driver message layout")
-    device.write_text(c)
+    # Fixed, one-shot markers on the patched runtime only. No addresses,
+    # GUIDs, process names, paths or content, even when browser calls fail.
+    helper = """
+static void swcompat_api_evidence(LONG *seen, const char *event)
+{
+    WCHAR flag[4];
+    if (InterlockedCompareExchange(seen, 1, 0)) return;
+    if (GetEnvironmentVariableW(L"SWCOMPAT_SYNTHETIC_DCOMP_EVIDENCE", flag, 4) == 1 && flag[0] == '1')
+        WARN("SWCOMPAT_DCOMP_API=%s.\\n", event);
+}
+#define SWCOMPAT_API(event) do { static LONG seen; swcompat_api_evidence(&seen, event); } while (0)
+
+"""
+    def instrument(source, name, event):
+        # Insert after the opening brace, before the first statement. C99
+        # permits declarations after statements in the pinned Wine build.
+        import re
+        pattern = r"(?m)^(?:static HRESULT(?: STDMETHODCALLTYPE)?|HRESULT WINAPI|HRESULT) " + name + r"\\([^;{}]*\\)\\n\\{"
+        hits = list(re.finditer(pattern, source))
+        if len(hits) != 1:
+            raise ValueError("Missing unique DComp instrumentation anchor: " + name)
+        end = hits[0].end()
+        return source[:end] + '\\n    SWCOMPAT_API("' + event + '");' + source[end:]
+    # Share the helper as static code in each translation unit.
+    for p, source, functions in (
+        (device, c, (
+            ("DCompositionCreateDevice","DEVICE1"),("DCompositionCreateDevice2","DEVICE2"),
+            ("DCompositionCreateDevice3","DEVICE3"),("device_CreateTargetForHwnd","TARGET"),
+            ("device_Commit","COMMIT"),("do_composite","COMPOSITE"),
+            ("device_WaitForCommitCompletion","WAIT_COMMIT"),("desktop_device_WaitForCommitCompletion","WAIT_COMMIT"),
+            ("device_GetFrameStatistics","FRAME_STATS"),("desktop_device_GetFrameStatistics","FRAME_STATS"),
+            ("device_CreateSurfaceFromHandle","SURFACE_HANDLE"),("desktop_device_CreateSurfaceFromHandle","SURFACE_HANDLE"),
+            ("device_CreateSurfaceFromHwnd","SURFACE_HWND"),("desktop_device_CreateSurfaceFromHwnd","SURFACE_HWND"),
+            ("DCompositionCreateSharedVisualHandle","SHARED_VISUAL"))),
+        (dcomp / "visual.c", (dcomp / "visual.c").read_text(), (("visual_SetContent","SET_CONTENT"),)),
+        (dcomp / "target.c", (dcomp / "target.c").read_text(), (("target_SetRoot","SET_ROOT"),)),
+    ):
+        source = once(source, "WINE_DEFAULT_DEBUG_CHANNEL(dcomp);", "WINE_DEFAULT_DEBUG_CHANNEL(dcomp);\\n" + helper)
+        for name, event in functions:
+            source = instrument(source, name, event)
+        p.write_text(source)
     window.write_text(m)
     print("Experimental owner-side child frame transfer installed in pinned source")
 

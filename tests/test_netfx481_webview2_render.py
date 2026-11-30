@@ -1,10 +1,23 @@
 from pathlib import Path
 import unittest
 
-from scripts.netfx481_webview2_render import measure, PROFILES, native_result, native_ready, native_stages
+from scripts.netfx481_webview2_render import measure, PROFILES, native_result, native_ready, native_stages, compositor_evidence
 
 
 class SamePrefixRenderTests(unittest.TestCase):
+    def test_compositor_evidence_sanitizes_and_bounds_topology(self):
+        log = ("SWCOMPAT_WV2_HOST_TOPOLOGY=3,2,1,3,1,0,0\n"
+               "SWCOMPAT_WV2_HOST_JS_TIMERS=TICKED\n"
+               "warn:dcomp: SWCOMPAT_DCOMP_API=COMMIT.\n"
+               "warn:dcomp: SWCOMPAT_DCOMP_API=COMMIT.\n"
+               "SWCOMPAT_DCOMP_API=PRIVATE.\n")
+        result = compositor_evidence(log)
+        self.assertEqual(result["window_topology"]["foreign"], 2)
+        self.assertEqual(result["javascript_timers"], "TICKED")
+        self.assertEqual(result["dcomp_calls"], ["COMMIT"])
+        self.assertIsNone(compositor_evidence(log+log)["window_topology"])
+        self.assertIsNone(compositor_evidence("SWCOMPAT_WV2_HOST_TOPOLOGY=1,2,0,0,0,0,0\n")["window_topology"])
+
     def test_native_readiness_and_observer_stages_are_exact(self):
         marker = b'SWCOMPAT_WV2_HOST_NATIVE_READY=YES\n'
         self.assertTrue(native_ready(marker))
