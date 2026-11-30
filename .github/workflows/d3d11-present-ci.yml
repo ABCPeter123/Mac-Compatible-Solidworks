@@ -64,6 +64,12 @@ jobs:
           $comp = & build\d3d11_present_probe.exe --dcomp-surface-only
           $comp | Write-Output
           if ($LASTEXITCODE -ne 0 -or $comp -notcontains 'SWCOMPAT_D3D_DCOMPSURFACE_WINDOW=MATCH' -or $comp -notcontains 'SWCOMPAT_D3D_PHASE=DCOMPSURFACE_COMPLETE') { throw "Native composition surface reference not established" }
+      - name: Verify local composition adapter pacing and actual GPU snapshots
+        shell: pwsh
+        run: |
+          $lines = & build\d3d11_present_probe.exe --pacing-local
+          $lines | Write-Output
+          if ($LASTEXITCODE -ne 0 -or $lines -notcontains 'SWCOMPAT_D3D_PACING_RESULT=COMPLETE') { throw "Local composition pacing failed" }
       - uses: actions/upload-artifact@v4
         with:
           name: self-authored-d3d11-present-control

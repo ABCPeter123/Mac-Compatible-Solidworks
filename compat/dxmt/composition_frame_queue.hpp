@@ -20,6 +20,34 @@ class CompositionFrameQueue {
     mutable std::mutex snapshot_lock_;
     D3D11_TEXTURE2D_DESC desc_{};
     uint64_t sequence_=0;
+    // One producer owns these QPC deadlines. No locks held while pacing.
+    LONGLONG hold_until_=0;
+
+    static HRESULT refresh_period(LONGLONG *ticks,LONGLONG *frequency){
+        DEVMODEW mode={};mode.dmSize=sizeof(mode);
+        LARGE_INTEGER qpf={};
+        if(!EnumDisplaySettingsExW(nullptr,ENUM_CURRENT_SETTINGS,&mode,0)||
+            !(mode.dmFields&DM_DISPLAYFREQUENCY)||mode.dmDisplayFrequency<20||mode.dmDisplayFrequency>360||
+            !QueryPerformanceFrequency(&qpf)||qpf.QuadPart<=0||qpf.QuadPart>10000000000LL)
+            return DXGI_ERROR_NOT_CURRENTLY_AVAILABLE;
+        *frequency=qpf.QuadPart;
+        *ticks=(qpf.QuadPart+mode.dmDisplayFrequency-1)/mode.dmDisplayFrequency;
+        return S_OK;
+    }
+    static HRESULT wait_until(LONGLONG deadline,LONGLONG frequency){
+        LARGE_INTEGER now={};
+        if(!QueryPerformanceCounter(&now))return E_FAIL;
+        if(deadline<=now.QuadPart)return S_OK;
+        if(deadline-now.QuadPart>frequency)return DXGI_ERROR_NOT_CURRENTLY_AVAILABLE;
+        // Round up to avoid early release; never spin or wait indefinitely.
+        for(unsigned attempt=0;attempt<16;++attempt){
+            LONGLONG remaining=deadline-now.QuadPart;
+            if(remaining<=0)return S_OK;
+            Sleep(static_cast<DWORD>((remaining*1000+frequency-1)/frequency));
+            if(!QueryPerformanceCounter(&now))return E_FAIL;
+        }
+        return now.QuadPart>=deadline?S_OK:DXGI_ERROR_NOT_CURRENTLY_AVAILABLE;
+    }
 public:
     CompositionFrameQueue()=default;
     CompositionFrameQueue(const CompositionFrameQueue&)=delete;
@@ -50,10 +78,20 @@ public:
     }
     HRESULT submit(UINT sync_interval, UINT flags){
         if(!device_||!drawing_||sync_interval>4)return DXGI_ERROR_INVALID_CALL;
-        // TEST does not submit or increment the sequence. Other flags and
-        // vsync pacing are deliberately unsupported by this prototype.
+        // TEST never submits, advances the sequence, or changes a deadline.
         if(flags==DXGI_PRESENT_TEST)return S_OK;
-        if(flags||sync_interval)return DXGI_ERROR_UNSUPPORTED;
+        if(flags)return DXGI_ERROR_UNSUPPORTED;
+        LONGLONG period=0,frequency=0;
+        if(sync_interval){
+            HRESULT timing=refresh_period(&period,&frequency);
+            if(FAILED(timing))return timing;
+            // Retain the previous nonzero-interval frame for its requested
+            // refresh periods. Interval zero explicitly supersedes the hold.
+            // Wine's compositor polls on a timer; this is software cadence,
+            // not hardware vblank, flip queue or scanout acknowledgement.
+            timing=wait_until(hold_until_,frequency);
+            if(FAILED(timing))return timing;
+        }
         if(sequence_==UINT64_MAX)return E_FAIL;
         Texture next;
         HRESULT h=device_->CreateTexture2D(&desc_,nullptr,&next);
@@ -64,10 +102,13 @@ public:
         // copies/readbacks must be ordered on this same immediate context.
         h=device_->GetDeviceRemovedReason();
         if(FAILED(h))return h;
+        LARGE_INTEGER published={};
+        if(sync_interval&&(!QueryPerformanceCounter(&published)||published.QuadPart>INT64_MAX-period*sync_interval))return E_FAIL;
         {
             std::lock_guard<std::mutex> lock(snapshot_lock_);
             presented_=std::move(next);
             ++sequence_;
+            hold_until_=sync_interval?published.QuadPart+period*sync_interval:0;
         }
         return S_OK;
     }
