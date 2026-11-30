@@ -1,6 +1,24 @@
-/* Transfer only a direct, visible child owned by this process. The
+/* Transfer only a visible descendant owned by this process. The
  * receiving root owner resolves its own clipped child DC. It never paints
  * the root DC directly. The kernel section is read-only in the receiver. */
+/* Bound ancestry and restrict intermediate ownership to either endpoint.
+ * No unrelated process may participate in the experimental route. */
+static BOOL swcompat_child_ancestry(HWND child, HWND root, DWORD child_pid, DWORD root_pid)
+{
+    HWND parent = child;
+    unsigned int depth;
+    for (depth = 0; depth < 8; ++depth)
+    {
+        DWORD pid = 0;
+        parent = GetAncestor(parent, GA_PARENT);
+        if (!parent) return FALSE;
+        if (parent == root) return TRUE;
+        if (!GetWindowThreadProcessId(parent, &pid) ||
+                (pid != child_pid && pid != root_pid) || !IsWindowVisible(parent)) return FALSE;
+    }
+    return FALSE;
+}
+
 static BOOL swcompat_send_child_frame(HWND child, HWND root, const D3D11_TEXTURE2D_DESC *desc,
         const D3D11_MAPPED_SUBRESOURCE *map)
 {
@@ -12,10 +30,11 @@ static BOOL swcompat_send_child_frame(HWND child, HWND root, const D3D11_TEXTURE
     UINT y;
     BOOL ok;
     RECT rect;
-    if (!child || !root || child == root || GetAncestor(child, GA_PARENT) != root ||
+    if (!child || !root || child == root ||
             GetAncestor(child, GA_ROOT) != root || !IsWindowVisible(child) ||
             !GetWindowThreadProcessId(child, &child_pid) || child_pid != GetCurrentProcessId() ||
             !GetWindowThreadProcessId(root, &root_pid) || root_pid == child_pid ||
+            !swcompat_child_ancestry(child, root, child_pid, root_pid) ||
             !GetClientRect(child, &rect) || rect.left || rect.top ||
             desc->Width != (UINT)rect.right || desc->Height != (UINT)rect.bottom ||
             !desc->Width || !desc->Height || desc->Width > SWCOMPAT_CHILD_FRAME_LIMIT ||

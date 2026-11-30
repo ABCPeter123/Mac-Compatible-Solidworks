@@ -85,12 +85,15 @@ jobs:
           Set-Content -LiteralPath build/compile-child.cmd -Value $cmdText -Encoding ascii
           & cmd.exe /d /c build\compile-child.cmd
           if ($LASTEXITCODE -ne 0) { throw "Child probe compilation failed" }
-          $lines = & build\d3d11_cross_process_child_probe.exe
-          $rc = $LASTEXITCODE
-          $lines | Write-Output
-          if ($rc -ne 0) { throw "Native child lifecycle failed" }
-          foreach ($marker in @('OWNER=SEPARATE_PROCESS','GPU_TEXTURE=MATCH','PRESENT=PASS','RESULT=COMPLETE','HOST_OWNERSHIP=PASS','HOST_RESULT=COMPLETE')) {
-            if (@($lines | Where-Object { $_ -eq "SWCOMPAT_CHILD_$marker" }).Count -ne 1) { throw "Missing native child marker" }
+          foreach ($mode in @('DIRECT','NESTED')) {
+            if ($mode -eq 'NESTED') { $lines = & build\d3d11_cross_process_child_probe.exe --nested }
+            else { $lines = & build\d3d11_cross_process_child_probe.exe }
+            $rc = $LASTEXITCODE
+            $lines | Write-Output
+            if ($rc -ne 0) { throw "Native child lifecycle failed" }
+            foreach ($marker in @('OWNER=SEPARATE_PROCESS',"TOPOLOGY=$mode",'GPU_TEXTURE=MATCH','PRESENT=PASS','RESULT=COMPLETE','HOST_OWNERSHIP=PASS','HOST_RESULT=COMPLETE')) {
+              if (@($lines | Where-Object { $_ -eq "SWCOMPAT_CHILD_$marker" }).Count -ne 1) { throw "Missing native child marker" }
+            }
           }
       - uses: actions/upload-artifact@v4
         with:

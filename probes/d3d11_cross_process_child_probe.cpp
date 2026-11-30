@@ -37,13 +37,17 @@ static int child(HWND parent,DWORD expected_pid){
     if(!IsWindow(parent)||!GetWindowThreadProcessId(parent,&owner)||owner!=expected_pid||
         owner==GetCurrentProcessId())return fail("PARENT_OWNER",E_INVALIDARG);
     if(!register_window(child_class,nullptr))return fail("CHILD_CLASS",HRESULT_FROM_WIN32(GetLastError()));
-    HWND w=CreateWindowExW(0,child_class,L"",WS_CHILD|WS_VISIBLE,120,80,240,160,
+    HWND root=GetAncestor(parent,GA_ROOT);
+    bool nested=root!=parent;
+    if(!root||!IsWindow(root))return fail("ROOT",E_FAIL);
+    HWND w=CreateWindowExW(0,child_class,L"",WS_CHILD|WS_VISIBLE,nested?80:120,nested?50:80,240,160,
                            parent,nullptr,GetModuleHandleW(nullptr),nullptr);
     if(!w)return fail("CHILD_CREATE",HRESULT_FROM_WIN32(GetLastError()));
     DWORD child_owner=0;GetWindowThreadProcessId(w,&child_owner);
     if(GetParent(w)!=parent||child_owner!=GetCurrentProcessId())
         return fail("CHILD_OWNER",E_FAIL);
-    puts("SWCOMPAT_CHILD_OWNER=SEPARATE_PROCESS");fflush(stdout);
+    puts("SWCOMPAT_CHILD_OWNER=SEPARATE_PROCESS");
+    printf("SWCOMPAT_CHILD_TOPOLOGY=%s\n",nested?"NESTED":"DIRECT");fflush(stdout);
     ShowWindow(w,SW_SHOW);UpdateWindow(w);pump();
     // Independently exercise the same child DC used by the compositor's
     // CPU transfer, before creating any GPU resource. A successful GDI
@@ -124,7 +128,7 @@ static int child(HWND parent,DWORD expected_pid){
     visual->SetContent(nullptr);target->SetRoot(nullptr);comp->Commit();
     target.Reset();visual.Reset();comp.Reset();DestroyWindow(w);return 0;
 }
-static int host(){
+static int host(bool nested){
     HBRUSH brush=CreateSolidBrush(RGB(19,83,147));
     if(!brush||!register_window(host_class,brush))return fail("HOST_CLASS",E_FAIL);
     RECT size={0,0,480,320};
@@ -134,10 +138,17 @@ static int host(){
         nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
     if(!w)return fail("HOST_WINDOW",HRESULT_FROM_WIN32(GetLastError()));
     ShowWindow(w,SW_SHOWNORMAL);UpdateWindow(w);pump();
+    HWND parent=w;
+    if(nested){
+        parent=CreateWindowExW(0,host_class,L"",WS_CHILD|WS_VISIBLE|WS_CLIPCHILDREN,
+            40,30,400,260,w,nullptr,GetModuleHandleW(nullptr),nullptr);
+        if(!parent||GetAncestor(parent,GA_ROOT)!=w)return fail("NESTED_HOST",E_FAIL);
+        UpdateWindow(parent);pump();
+    }
     wchar_t exe[4096]={},command[8192]={};
     DWORD n=GetModuleFileNameW(nullptr,exe,4096);
     if(!n||n>=4096||swprintf_s(command,8192,L"\"%ls\" --child %llu %lu",exe,
-        static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(w)),
+        static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(parent)),
         static_cast<unsigned long>(GetCurrentProcessId()))<0)return fail("SELF_PATH",E_FAIL);
     // Explicitly inherit stdout/stderr into the renderer, including when
     // the host is redirected to a runner-local log rather than a console.
@@ -161,8 +172,8 @@ static int host(){
     DWORD wait=WAIT_TIMEOUT;
     while(GetTickCount64()-start<35000){
         pump();
-        HWND cw=FindWindowExW(w,nullptr,child_class,nullptr);DWORD pid=0;
-        if(cw&&GetWindowThreadProcessId(cw,&pid)&&pid==pi.dwProcessId&&GetParent(cw)==w&&IsWindowVisible(cw)){
+        HWND cw=FindWindowExW(parent,nullptr,child_class,nullptr);DWORD pid=0;
+        if(cw&&GetWindowThreadProcessId(cw,&pid)&&pid==pi.dwProcessId&&GetParent(cw)==parent&&GetAncestor(cw,GA_ROOT)==w&&IsWindowVisible(cw)){
             seen=true;
             if(!desktop_match||!gdi_match){
                 POINT origin={0,0};HDC dc=GetDC(nullptr);
@@ -193,7 +204,8 @@ static int host(){
     puts("SWCOMPAT_CHILD_HOST_RESULT=COMPLETE");fflush(stdout);return 0;
 }
 int wmain(int argc,wchar_t **argv){
-    if(argc==1)return host();
+    if(argc==1)return host(false);
+    if(argc==2&&!wcscmp(argv[1],L"--nested"))return host(true);
     if(argc!=4||wcscmp(argv[1],L"--child"))return 2;
     wchar_t *end1=nullptr,*end2=nullptr;
     auto raw=wcstoull(argv[2],&end1,10);auto pid=wcstoul(argv[3],&end2,10);

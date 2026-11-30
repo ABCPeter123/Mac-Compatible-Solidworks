@@ -1,8 +1,24 @@
 /* Root owner-side transfer. A sender may request a frame only for a
- * visible direct child of this root. No global or arbitrary root drawing.
+ * visible descendant of this root. No global or arbitrary root drawing.
  * Duplicate a section with normal PROCESS_DUP_HANDLE / SECTION_MAP_READ
  * checks. The copied header and bounds are untrusted; do not dereference
  * sender addresses or close handles in the sender's process. */
+static BOOL swcompat_child_ancestry(HWND child, HWND root, DWORD child_pid, DWORD root_pid)
+{
+    HWND parent = child;
+    unsigned int depth;
+    for (depth = 0; depth < 8; ++depth)
+    {
+        DWORD pid = 0;
+        parent = NtUserGetAncestor(parent, GA_PARENT);
+        if (!parent) return FALSE;
+        if (parent == root) return TRUE;
+        if (!NtUserGetWindowThread(parent, &pid) ||
+                (pid != child_pid && pid != root_pid) || !NtUserIsWindowVisible(parent)) return FALSE;
+    }
+    return FALSE;
+}
+
 static LRESULT swcompat_receive_child_frame(HWND root, HWND child, HANDLE remote)
 {
     struct swcompat_child_frame frame;
@@ -28,7 +44,7 @@ static LRESULT swcompat_receive_child_frame(HWND root, HWND child, HANDLE remote
             root_pid != GetCurrentProcessId() ||
             !NtUserGetWindowThread(child, &child_pid) || !child_pid || child_pid == root_pid ||
             NtUserGetAncestor(child, GA_ROOT) != root ||
-            NtUserGetAncestor(child, GA_PARENT) != root ||
+            !swcompat_child_ancestry(child, root, child_pid, root_pid) ||
             !NtUserIsWindowVisible(child) || !NtUserIsWindowVisible(root)) return 0;
     if (!(data = get_win_data(root))) return 0;
     ok = data->cocoa_window != NULL;
@@ -73,8 +89,9 @@ static LRESULT swcompat_receive_child_frame(HWND root, HWND child, HANDLE remote
     /* Revalidate immediately before drawing. The server computes the
      * child's visible region, origin and clipping, while the actual root
      * backing surface now belongs to this process. Never use a root DC. */
-    if (NtUserGetAncestor(child, GA_ROOT) != root ||
-            NtUserGetAncestor(child, GA_PARENT) != root ||
+    if (!NtUserGetWindowThread(child, &dpi) || dpi != child_pid ||
+            NtUserGetAncestor(child, GA_ROOT) != root ||
+            !swcompat_child_ancestry(child, root, child_pid, root_pid) ||
             !NtUserIsWindowVisible(child)) goto done;
     dst = NtUserGetDCEx(child, NULL, DCX_CACHE | DCX_USESTYLE | DCX_CLIPSIBLINGS | DCX_CLIPCHILDREN);
     if (!dst) goto done;

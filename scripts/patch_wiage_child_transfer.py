@@ -61,12 +61,12 @@ static void swcompat_api_evidence(LONG *seen, const char *event)
         # Insert after the opening brace, before the first statement. C99
         # permits declarations after statements in the pinned Wine build.
         import re
-        pattern = r"(?m)^(?:static HRESULT(?: STDMETHODCALLTYPE)?|HRESULT WINAPI|HRESULT) " + name + r"\\([^;{}]*\\)\\n\\{"
+        pattern = r"(?m)^(?:static HRESULT(?: STDMETHODCALLTYPE)?|HRESULT WINAPI|HRESULT) " + name + r"\([^;{}]*\)\n\{"
         hits = list(re.finditer(pattern, source))
         if len(hits) != 1:
             raise ValueError("Missing unique DComp instrumentation anchor: " + name)
         end = hits[0].end()
-        return source[:end] + '\\n    SWCOMPAT_API("' + event + '");' + source[end:]
+        return source[:end] + '\n    SWCOMPAT_API("' + event + '");' + source[end:]
     # Share the helper as static code in each translation unit.
     for p, source, functions in (
         (device, c, (
@@ -81,7 +81,7 @@ static void swcompat_api_evidence(LONG *seen, const char *event)
         (dcomp / "visual.c", (dcomp / "visual.c").read_text(), (("visual_SetContent","SET_CONTENT"),)),
         (dcomp / "target.c", (dcomp / "target.c").read_text(), (("target_SetRoot","SET_ROOT"),)),
     ):
-        source = once(source, "WINE_DEFAULT_DEBUG_CHANNEL(dcomp);", "WINE_DEFAULT_DEBUG_CHANNEL(dcomp);\\n" + helper)
+        source = once(source, "WINE_DEFAULT_DEBUG_CHANNEL(dcomp);", "WINE_DEFAULT_DEBUG_CHANNEL(dcomp);\n" + helper)
         for name, event in functions:
             source = instrument(source, name, event)
         p.write_text(source)
