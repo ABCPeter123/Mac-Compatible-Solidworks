@@ -4,6 +4,11 @@ An open-source engineering testbed for running the **original, licensed Windows 
 
 **Status: native Microsoft CLR 4.8.1 and official WebView2 now coexist in one Apple Silicon Wine prefix. All 10 x86/x64 CAD prerequisite probes and native Win32 GDI passed. SOLIDWORKS installation, activation and CAD functionality remain unverified.**
 
+
+## Start here: current project handoff
+
+**[PROJECT_HANDOFF.md](docs/PROJECT_HANDOFF.md)** is the canonical linear roadmap, verified milestone ledger, current blockers, branch dependencies and exact next action. All coding agents and new project chats should read it first, check live CI, and update it after each development session. See [AGENTS.md](AGENTS.md) for continuation rules. The older roadmap and diagnostics remain historical evidence.
+
 ## Current milestone: combined runtime prerequisites verified
 
 [Integrated Apple Silicon run 46082976493](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/46082976493) installed genuine WebView2 with exit zero, verified controller creation after full Wine shutdown/restart, serviced the authentic Microsoft CLR4 to the experimental original-payload 4.8.1 candidate, registered all 274 original GAC entries, verified eight deferred files and all four native CLR/mscorlib byte identities, and rechecked WebView2 afterward. Both architectures passed CLR, WinForms, WPF pixel readback, WCF and COM tests. HTML/DOM, Canvas 2D and CSS layout passed; browser compositor pixels and animation frames remain unverified. This is not complete Windows CBS equivalence.
