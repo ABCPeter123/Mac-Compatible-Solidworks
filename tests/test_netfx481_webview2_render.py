@@ -5,6 +5,17 @@ from scripts.netfx481_webview2_render import measure, PROFILES, native_result, n
 
 
 class SamePrefixRenderTests(unittest.TestCase):
+    def test_dxgi_evidence_is_allowlisted_and_deduplicated(self):
+        log = ("SWCOMPAT_DXGI_API=COMPOSITION_CREATE.\n"
+               "SWCOMPAT_DXGI_API=COMPOSITION_NONZERO_FLAGS.\n"
+               "SWCOMPAT_DXGI_API=COMPOSITION_CREATE_UNSUPPORTED.\n"
+               "SWCOMPAT_DXGI_API=COMPOSITION_CREATE.\n"
+               "SWCOMPAT_DXGI_API=PRIVATE_DATA.\n")
+        self.assertEqual(compositor_evidence(log)["dxgi_calls"],
+                         ["COMPOSITION_CREATE", "COMPOSITION_NONZERO_FLAGS",
+                          "COMPOSITION_CREATE_UNSUPPORTED"])
+        self.assertEqual(compositor_evidence("")["dxgi_calls"], [])
+
     def test_compositor_evidence_sanitizes_and_bounds_topology(self):
         log = ("SWCOMPAT_WV2_HOST_TOPOLOGY=3,2,1,3,1,0,0\n"
                "SWCOMPAT_WV2_HOST_JS_TIMERS=TICKED\n"

@@ -47,7 +47,67 @@ def main():
     return swcompat::CompositionSwapChain::create(this, pDevice, pDesc,
                                                   pRestrictToOutput, ppSwapChain);
   }"""
-    f.write_text(once(s,old,new))
+    s=once(s,old,new)
+    # Opt-in, one-shot categories only. No raw GUIDs, HWNDs, resource data,
+    # dimensions or application names are emitted by the added trace.
+    s=once(s, 'namespace dxmt {\n', '''#include <atomic>
+#include <cstdlib>
+#include <cstring>
+
+namespace dxmt {
+
+// Each expansion records a fixed category at most once per process.
+// Preserve real HRESULTs, descriptors and all original validation.
+#define SWCOMPAT_DXGI_EVIDENCE(event) do { \\
+    const char *enabled = std::getenv("SWCOMPAT_SYNTHETIC_DCOMP_EVIDENCE"); \\
+    static std::atomic_flag seen = ATOMIC_FLAG_INIT; \\
+    if (enabled && std::strcmp(enabled, "1") == 0 && !seen.test_and_set()) \\
+        WARN("SWCOMPAT_DXGI_API=", event, "."); \\
+} while (0)
+
+''')
+    s=once(s, '    if (logQueryInterfaceError(__uuidof(IDXGIFactory2), riid)) {',
+           '    SWCOMPAT_DXGI_EVIDENCE("FACTORY_QI_UNSUPPORTED");\n'
+           '    if (logQueryInterfaceError(__uuidof(IDXGIFactory2), riid)) {')
+    s=once(s, '''    // The experimental subset rejects unsupported descriptors and operations.
+    return swcompat::CompositionSwapChain::create(this, pDevice, pDesc,
+                                                  pRestrictToOutput, ppSwapChain);''',
+           '''    SWCOMPAT_DXGI_EVIDENCE("COMPOSITION_CREATE");
+    if (pDesc) {
+      if (pDesc->Flags) SWCOMPAT_DXGI_EVIDENCE("COMPOSITION_NONZERO_FLAGS");
+      if (pDesc->BufferCount != 2) SWCOMPAT_DXGI_EVIDENCE("COMPOSITION_BUFFER_COUNT");
+      if (pDesc->SwapEffect != DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL)
+        SWCOMPAT_DXGI_EVIDENCE("COMPOSITION_SWAP_EFFECT");
+      if (pDesc->Scaling != DXGI_SCALING_STRETCH)
+        SWCOMPAT_DXGI_EVIDENCE("COMPOSITION_SCALING");
+      if (!pDesc->Width || !pDesc->Height)
+        SWCOMPAT_DXGI_EVIDENCE("COMPOSITION_ZERO_SIZE");
+      if (pDesc->AlphaMode != DXGI_ALPHA_MODE_PREMULTIPLIED &&
+          pDesc->AlphaMode != DXGI_ALPHA_MODE_IGNORE)
+        SWCOMPAT_DXGI_EVIDENCE("COMPOSITION_ALPHA");
+    }
+    HRESULT hr = swcompat::CompositionSwapChain::create(this, pDevice, pDesc,
+                                                        pRestrictToOutput, ppSwapChain);
+    if (SUCCEEDED(hr)) SWCOMPAT_DXGI_EVIDENCE("COMPOSITION_CREATE_OK");
+    else if (hr == DXGI_ERROR_UNSUPPORTED) SWCOMPAT_DXGI_EVIDENCE("COMPOSITION_CREATE_UNSUPPORTED");
+    else if (hr == DXGI_ERROR_INVALID_CALL) SWCOMPAT_DXGI_EVIDENCE("COMPOSITION_CREATE_INVALID");
+    else SWCOMPAT_DXGI_EVIDENCE("COMPOSITION_CREATE_OTHER_FAILURE");
+    return hr;''')
+    s=once(s, '''    if (!ppSwapChain || !pDesc || !hWnd || !pDevice)
+      return DXGI_ERROR_INVALID_CALL;''',
+           '''    SWCOMPAT_DXGI_EVIDENCE("HWND_CREATE");
+    if (!ppSwapChain || !pDesc || !hWnd || !pDevice) {
+      SWCOMPAT_DXGI_EVIDENCE("HWND_CREATE_INVALID");
+      return DXGI_ERROR_INVALID_CALL;
+    }''')
+    s=once(s, '''    return swapchain_factory->CreateSwapChain(this, hWnd, &desc, &fsDesc,
+                                              ppSwapChain);''',
+           '''    HRESULT hr = swapchain_factory->CreateSwapChain(this, hWnd, &desc, &fsDesc,
+                                                       ppSwapChain);
+    if (SUCCEEDED(hr)) SWCOMPAT_DXGI_EVIDENCE("HWND_CREATE_OK");
+    else SWCOMPAT_DXGI_EVIDENCE("HWND_CREATE_FAILURE");
+    return hr;''')
+    f.write_text(s)
     # No Darwin LLVM rebuild. The authenticated upstream binary supplies
     # winemetal and all shader compiler calls through its original PE exports.
     a=source/"src/airconv/meson.build"

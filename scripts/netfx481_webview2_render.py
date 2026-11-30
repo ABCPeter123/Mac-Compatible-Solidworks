@@ -66,6 +66,13 @@ DCOMP_EVENTS = ("DEVICE1", "DEVICE2", "DEVICE3", "TARGET", "COMMIT", "COMPOSITE"
                 "DEVICE3_FACTORY_DESKTOP", "DEVICE3_FACTORY_V1", "DEVICE3_FACTORY_REJECTED",
                 "CREATE_VISUAL", "CREATE_SURFACE_FACTORY", "CREATE_SURFACE", "CREATE_VIRTUAL_SURFACE",
                 "ADD_VISUAL", "SET_CLIP", "SET_TRANSFORM", "SET_CLIP_OBJECT")
+DXGI_EVENTS = ("FACTORY_QI_UNSUPPORTED", "COMPOSITION_CREATE", "COMPOSITION_NONZERO_FLAGS",
+               "COMPOSITION_BUFFER_COUNT", "COMPOSITION_SWAP_EFFECT", "COMPOSITION_SCALING",
+               "COMPOSITION_ZERO_SIZE", "COMPOSITION_ALPHA", "COMPOSITION_CREATE_OK",
+               "COMPOSITION_CREATE_UNSUPPORTED", "COMPOSITION_CREATE_INVALID",
+               "COMPOSITION_CREATE_OTHER_FAILURE", "HWND_CREATE", "HWND_CREATE_INVALID",
+               "HWND_CREATE_OK", "HWND_CREATE_FAILURE")
+
 def compositor_evidence(log: str) -> dict:
     topology = None
     rows = re.findall(r"^SWCOMPAT_WV2_HOST_TOPOLOGY=(\d{1,3}),(\d{1,3}),(\d{1,3}),(\d{1,3}),(\d{1,3}),(\d{1,3}),([01])\r?$", log, re.M)
@@ -79,6 +86,7 @@ def compositor_evidence(log: str) -> dict:
     return {"window_topology": topology,
             "javascript_timers": timers[0] if len(timers)==1 else "UNKNOWN",
             "dcomp_calls": [key for key in DCOMP_EVENTS if key in observed],
+            "dxgi_calls": [key for key in DXGI_EVENTS if key in set(re.findall(r"SWCOMPAT_DXGI_API=([A-Z0-9_]+)\.", log))],
             "owner_transfer": "OBSERVED" if "SWCOMPAT foreign child transfer PASS." in log else "NOT_OBSERVED"}
 
 NATIVE_READY = b"SWCOMPAT_WV2_HOST_NATIVE_READY=YES"
