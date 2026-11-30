@@ -81,8 +81,12 @@ def main():
                     if re.fullmatch(r"SWCOMPAT_NATIVE_WINDOW=(?:MATCH|NO_MATCH|NOT_FOUND|CAPTURE_FAILED|PERMISSION_UNAVAILABLE)",line):
                         matched_observer = True
                         print("Native macOS",profile,line)
+                for line in captured.decode("ascii", "replace").splitlines():
+                    if re.fullmatch(r"SWCOMPAT_CAPTURE_STAGE=(?:PREFLIGHT|ENUMERATION|WINDOW_FOUND|CAPTURE_REQUEST|PIXEL_READBACK)", line):
+                        print("Native macOS", profile, line)
                 if not matched_observer:
                     print("Native macOS", profile, "CAPTURE_PROCESS_NO_RESULT", observer.returncode)
+                native_verified = observer.returncode == 0 and captured.decode("ascii", "replace").splitlines().count("SWCOMPAT_NATIVE_WINDOW=MATCH") == 1
             safe = [line for line in raw.decode("ascii", "replace").splitlines() if MARKER.fullmatch(line)] if len(raw) <= 262144 else []
             decoded = raw.decode("ascii", "replace") if len(raw) <= 262144 else ""
             print("Graphics profile:", profile, phase, "exit:", rc)
@@ -118,6 +122,10 @@ def main():
             complete = (rc == 0 and "SWCOMPAT_D3D_PHASE=OFFSCREEN_COMPLETE" in safe and "SWCOMPAT_D3D_OFFSCREEN_TEXTURE=MATCH" in safe) if phase == "offscreen" else (rc == 0 and "SWCOMPAT_D3D_PHASE=D2D_COMPLETE" in safe and "SWCOMPAT_D3D_D2DOFF_TEXTURE=MATCH" in safe) if phase == "d2d" else (rc == 0 and "SWCOMPAT_D3D_PHASE=D2DBITMAP_COMPLETE" in safe and "SWCOMPAT_D3D_D2DBITMAP_TEXTURE=MATCH" in safe) if phase == "d2d_bitmap" else (rc == 0 and "SWCOMPAT_D3D_PHASE=DCOMPSURFACE_COMPLETE" in safe and "SWCOMPAT_D3D_DCOMPSURFACE_TEXTURE=MATCH" in safe and "SWCOMPAT_D3D_DCOMPSURFACE_WINDOW=MATCH" in safe) if phase == "dcomp_surface" else (rc == 0 and safe.count("SWCOMPAT_D3D_PROBE=COMPLETE") == 1
                         and all(any(x.startswith("SWCOMPAT_D3D_"+driver+"_CREATE=") for x in safe) for driver in ("HARDWARE", "WARP"))
                         and any(x.startswith("SWCOMPAT_D3D_DCOMP_LOAD=") for x in safe))
+            if phase == "window" and os.environ.get("SWCOMPAT_REQUIRE_NATIVE_HWND") == "1":
+                # A successful HRESULT or GPU staging texture alone does not prove displayed pixels.
+                complete = complete and native_verified and "SWCOMPAT_D3D_HARDWARE_PRESENT=00000000" in safe
+                print("Native HWND presentation gate:", "PASS" if complete else "FAIL")
             if phase == "dcomp_adapter":
                 complete = rc == 0 and all(safe.count("SWCOMPAT_D3D_DCOMPADAPTER_"+x)==1 for x in ("FIRST=MATCH","UNSUBMITTED=MATCH","SECOND=MATCH","RESULT=COMPLETE"))
                 print("Composition adapter window regression:", "PASS" if complete else "FAIL")
