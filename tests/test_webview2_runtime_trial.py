@@ -128,6 +128,22 @@ class TrialTests(unittest.TestCase):
             result = trial.run_installer(Path("wine"), Path("installer.exe"), {}, 30)
         self.assertEqual(result, ("PROCESS_ERROR", None))
 
+    @unittest.skipIf(sys.platform == "win32", "Disposable Wine setup refuses native Windows")
+    def test_win32_host_timeout_never_promoted_to_native_timeout(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            prefix = root / "netfx40-msxml3-prefix"
+            prefix.mkdir()
+            (prefix / ".swcompat-netfx481-disposable").touch()
+            launcher = root / "webview2_win32_launch.exe"
+            launcher.touch()
+            with mock.patch.dict(trial.os.environ, {"RUNNER_TEMP": str(root)}), \
+                 mock.patch("swcompat.wine_paths.windows_media_path", return_value=r"Z:\setup.exe"), \
+                 mock.patch.object(trial.subprocess, "run", side_effect=subprocess.TimeoutExpired("wine", 300)) as run:
+                self.assertEqual(trial.run_installer_win32(root / "wine", prefix, root / "setup.exe",
+                                                          launcher, {}, 240), ("PROCESS_ERROR", None))
+                self.assertEqual(run.call_args.kwargs["timeout"], 300)
+
     def test_probe_incomplete_on_unexpected_process_error(self):
         with mock.patch.object(trial.subprocess, "run", side_effect=OSError("Private")):
             x = trial.probe(Path("wine"), Path("example.exe"), {}, 1)

@@ -475,7 +475,75 @@ static int dcomp_adapter_only(){
     puts("SWCOMPAT_D3D_DCOMPADAPTER_RESULT=COMPLETE");fflush(stdout);return 0;
 }
 
+// Validate the local adapter on Windows and actual public factory on DXMT.
+static int pacing_only(bool public_factory){
+    ComPtr<ID3D11Device> dev;ComPtr<ID3D11DeviceContext> ctx;
+    HRESULT h=D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+        nullptr,0,D3D11_SDK_VERSION,&dev,nullptr,&ctx);
+    if(FAILED(h))h=D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+        nullptr,0,D3D11_SDK_VERSION,&dev,nullptr,&ctx);
+    if(FAILED(h)||!dev||!ctx)return 1;
+    ComPtr<IDXGIDevice> dxgi;ComPtr<IDXGIAdapter> adapter;ComPtr<IDXGIFactory2> factory;
+    if(FAILED(dev.As(&dxgi))||FAILED(dxgi->GetAdapter(&adapter))||FAILED(adapter->GetParent(IID_PPV_ARGS(&factory))))return 1;
+    DXGI_SWAP_CHAIN_DESC1 desc={};desc.Width=64;desc.Height=64;desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.SampleDesc.Count=1;desc.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;desc.BufferCount=2;
+    desc.Scaling=DXGI_SCALING_STRETCH;desc.SwapEffect=DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+    desc.AlphaMode=DXGI_ALPHA_MODE_PREMULTIPLIED;
+    ComPtr<IDXGISwapChain1> swap;
+    h=public_factory?factory->CreateSwapChainForComposition(dev.Get(),&desc,nullptr,&swap):
+        swcompat::CompositionSwapChain::create(factory.Get(),dev.Get(),&desc,nullptr,&swap);
+    if(FAILED(h)||!swap)return 1;
+    ComPtr<swcompat::ICompositionFrameSource> source;
+    if(FAILED(swap.As(&source)))return 1;
+    ComPtr<ID3D11Texture2D> draw,frame,staging;ComPtr<ID3D11RenderTargetView> view;
+    uint64_t seq=0;
+    if(source->AcquirePresentedFrame(&frame,&seq)!=DXGI_ERROR_NOT_FOUND||frame||seq)return 1;
+    if(FAILED(swap->GetBuffer(0,IID_PPV_ARGS(&draw)))||FAILED(dev->CreateRenderTargetView(draw.Get(),nullptr,&view)))return 1;
+    D3D11_TEXTURE2D_DESC td={};draw->GetDesc(&td);td.Usage=D3D11_USAGE_STAGING;
+    td.BindFlags=0;td.MiscFlags=0;td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    if(FAILED(dev->CreateTexture2D(&td,nullptr,&staging)))return 1;
+    auto check=[&](uint64_t expected,int red,int green,int blue){
+        frame.Reset();seq=0;UINT count=0;
+        if(FAILED(source->AcquirePresentedFrame(&frame,&seq))||!frame||seq!=expected||
+            FAILED(swap->GetLastPresentCount(&count))||count!=expected)return false;
+        ctx->CopyResource(staging.Get(),frame.Get());D3D11_MAPPED_SUBRESOURCE mapped={};
+        if(FAILED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&mapped)))return false;
+        const BYTE *p=static_cast<const BYTE*>(mapped.pData);
+        bool ok=p&&mapped.RowPitch>=256&&channel_matches(p[0],blue)&&channel_matches(p[1],green)&&
+            channel_matches(p[2],red)&&p[3]>=253;
+        ctx->Unmap(staging.Get(),0);return ok;
+    };
+    const float green[]={29.f/255,205.f/255,91.f/255,1},blue[]={19.f/255,83.f/255,147.f/255,1};
+    DEVMODEW mode={};mode.dmSize=sizeof(mode);
+    LARGE_INTEGER freq={},start={},end={};
+    if(!EnumDisplaySettingsExW(nullptr,ENUM_CURRENT_SETTINGS,&mode,0)||!(mode.dmFields&DM_DISPLAYFREQUENCY)||
+        mode.dmDisplayFrequency<20||mode.dmDisplayFrequency>360||!QueryPerformanceFrequency(&freq))return 1;
+    // Measure the two consecutive presents without intervening readbacks.
+    ctx->ClearRenderTargetView(view.Get(),green);
+    if(FAILED(swap->Present(4,0))||!QueryPerformanceCounter(&start))return 1;
+    ctx->ClearRenderTargetView(view.Get(),blue);
+    if(FAILED(swap->Present(1,0))||!QueryPerformanceCounter(&end))return 1;
+    double elapsed=double(end.QuadPart-start.QuadPart)/double(freq.QuadPart);
+    bool paced=elapsed>=3.5/double(mode.dmDisplayFrequency)&&elapsed<2.0;
+    printf("SWCOMPAT_D3D_PACING_DEADLINE=%s\n",paced?"PASS":"FAIL");fflush(stdout);
+    if(!paced||!check(2,19,83,147))return 1;
+    // TEST and rejected inputs must not publish the new drawing.
+    ctx->ClearRenderTargetView(view.Get(),green);
+    if(swap->Present(5,0)!=DXGI_ERROR_INVALID_CALL||swap->Present(1,DXGI_PRESENT_DO_NOT_WAIT)!=DXGI_ERROR_UNSUPPORTED||
+        FAILED(swap->Present(4,DXGI_PRESENT_TEST))||!check(2,19,83,147))return 1;
+    puts("SWCOMPAT_D3D_PACING_NON_SUBMISSION=PASS");
+    if(FAILED(swap->Present(2,0))||!check(3,29,205,91))return 1;
+    ctx->ClearRenderTargetView(view.Get(),blue);
+    if(FAILED(swap->Present1(3,0,nullptr))||!check(4,19,83,147))return 1;
+    ctx->ClearRenderTargetView(view.Get(),green);
+    if(FAILED(swap->Present(0,0))||!check(5,29,205,91))return 1;
+    puts("SWCOMPAT_D3D_PACING_ORDERED_PIXELS=PASS");
+    puts("SWCOMPAT_D3D_PACING_RESULT=COMPLETE");fflush(stdout);return 0;
+}
+
 int main(int argc,char **argv){
+    if(argc==2 && std::strcmp(argv[1],"--pacing-local")==0)return pacing_only(false);
+    if(argc==2 && std::strcmp(argv[1],"--pacing-public")==0)return pacing_only(true);
     if(argc==2 && std::strcmp(argv[1],"--dcomp-adapter-only")==0)return dcomp_adapter_only();
     if(argc==2 && std::strcmp(argv[1],"--dcomp-surface-only")==0)return dcomp_surface_only();
     if(argc==2 && std::strcmp(argv[1],"--d2d-bitmap-only")==0)return d2d_bitmap_only();

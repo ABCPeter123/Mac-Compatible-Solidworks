@@ -2,7 +2,8 @@
 // Experimental same-thread IDXGISwapChain1 adapter for a windowless
 // composition consumer. Actual GPU copies are made on Present. The private
 // snapshot interface is not a Windows API, and must be explicitly consumed
-// by the compatibility compositor. This is not yet wired into DXGI factory.
+// by the compatibility compositor. The pinned DXGI source build wires this
+// into CreateSwapChainForComposition.
 #include <dxgi1_2.h>
 #include <d3d11_4.h>
 #include <atomic>
@@ -30,7 +31,8 @@ public:
         *out=nullptr;
         if(!factory||!device||!desc||!desc->Width||!desc->Height)return DXGI_ERROR_INVALID_CALL;
         // Only the tested copy-based, two-logical-buffer subset. No promise
-        // of flip timing, multiple writable indices, resizing or output restriction.
+        // of physical flip timing, multiple writable indices, resizing or output restriction.
+        // Nonzero Present intervals use bounded display-rate software pacing.
         if(restrict_output||desc->Stereo||desc->SampleDesc.Count!=1||desc->SampleDesc.Quality||
             desc->BufferCount!=2||desc->Scaling!=DXGI_SCALING_STRETCH||
             desc->SwapEffect!=DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL||desc->Flags||

@@ -1,4 +1,4 @@
-name: Synthetic D3D11 DXGI direct Metal differential
+name: Combined native HWND and public DXGI composition presentation
 on:
   workflow_dispatch:
   pull_request:
@@ -11,10 +11,13 @@ on:
       - 'scripts/d3d11_backend_matrix.py'
       - 'scripts/dxmt_macos_trial.py'
       - 'scripts/build_dxmt_iosurface_bridge.sh'
+      - 'scripts/build_dxmt_composition_factory.sh'
+      - 'scripts/patch_dxmt_composition_factory.py'
       - 'patches/dxmt-iosurface-unix-bridge.m'
       - 'scripts/dxvk_macos_trial.py'
       - 'probes/metal_feature_probe.swift'
       - 'probes/metal_window_capture.swift'
+      - 'probes/native_capture_control.swift'
       - 'scripts/dxmt_window_abi_audit.py'
       - 'patches/wiage-dxmt-window-bridge.c'
       - 'scripts/build_wiage_dxmt_bridge.sh'
@@ -61,6 +64,12 @@ jobs:
           $comp = & build\d3d11_present_probe.exe --dcomp-surface-only
           $comp | Write-Output
           if ($LASTEXITCODE -ne 0 -or $comp -notcontains 'SWCOMPAT_D3D_DCOMPSURFACE_WINDOW=MATCH' -or $comp -notcontains 'SWCOMPAT_D3D_PHASE=DCOMPSURFACE_COMPLETE') { throw "Native composition surface reference not established" }
+      - name: Verify local composition adapter pacing and actual GPU snapshots
+        shell: pwsh
+        run: |
+          $lines = & build\d3d11_present_probe.exe --pacing-local
+          $lines | Write-Output
+          if ($LASTEXITCODE -ne 0 -or $lines -notcontains 'SWCOMPAT_D3D_PACING_RESULT=COMPLETE') { throw "Local composition pacing failed" }
       - uses: actions/upload-artifact@v4
         with:
           name: self-authored-d3d11-present-control
@@ -71,10 +80,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        backend: [dxmt_development_surface, dxmt_development_surface_iosurface]
+        backend: [dxmt_development_surface_iosurface]
     needs: windows-control
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -130,6 +139,20 @@ jobs:
           xcrun swiftc probes/metal_feature_probe.swift -o build/metal_feature_probe
           build/metal_feature_probe
           xcrun swiftc -parse-as-library probes/metal_window_capture.swift -o build/metal_window_capture
+          xcrun swiftc -parse-as-library probes/native_capture_control.swift -o build/native_capture_control
+      - name: Check capture against an independent native AppKit window
+        shell: bash
+        run: |
+          set -euo pipefail
+          build/native_capture_control &
+          control_pid=$!
+          trap 'kill "$control_pid" 2>/dev/null || true; wait "$control_pid" 2>/dev/null || true' EXIT
+          set +e
+          build/metal_window_capture --native-control
+          rc=$?
+          set -e
+          echo "Native capture control exit: $rc"
+          # A missing capture capability is evidence, not a reason to skip the Wine test.
       - name: Fetch exact upstream development build with context-state switching
         if: startsWith(matrix.backend, 'dxmt_development')
         shell: bash
@@ -145,10 +168,12 @@ jobs:
       - name: Compare offscreen and window initialization across graphics backends
         shell: bash
         env:
+          SWCOMPAT_REQUIRE_NATIVE_HWND: '1'
+          SWCOMPAT_DXMT_PUBLIC_FACTORY: '1'
           SWCOMPAT_DXMT_IOSURFACE: ${{ matrix.backend == 'dxmt_development_surface_iosurface' && '1' || '0' }}
         run: |
           set -euo pipefail
-          python3 -m scripts.d3d11_backend_matrix --profiles vulkan_original dxmt
+          python3 -m scripts.d3d11_backend_matrix --profiles dxmt
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -247,28 +247,46 @@ int wmain(int argc, wchar_t **argv) {
     result = WAIT_TIMEOUT;
     /* Best-effort direct-child polling during the bootstrapper lifetime. */
     {
-        DWORD elapsed = 0;
-        while (elapsed < wait_limit) {
-            result = WaitForSingleObject(pi.hProcess, 100);
+        ULONGLONG start = GetTickCount64();
+        for (;;) {
+            ULONGLONG elapsed = GetTickCount64() - start;
+            DWORD remaining;
+            if (elapsed >= wait_limit) {
+                /* A child may have exited during the last census. Observe
+                 * its real status before classifying deadline expiration. */
+                result = WaitForSingleObject(pi.hProcess, 0);
+                break;
+            }
+            remaining = wait_limit - (DWORD)elapsed;
+            result = WaitForSingleObject(pi.hProcess, remaining < 100 ? remaining : 100);
             if (result != WAIT_TIMEOUT)
                 break;
             census_children(pi.dwProcessId, children, &child_count,
                             &observed, &census_valid, &child_overflow);
-            elapsed += 100;
         }
     }
     if (result == WAIT_TIMEOUT) {
-        TerminateProcess(pi.hProcess, 1);
-        WaitForSingleObject(pi.hProcess, 5000);
+        int i;
+        BOOL terminated = TerminateProcess(pi.hProcess, 1);
+        DWORD reaped = WaitForSingleObject(pi.hProcess, 5000);
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
-        report("TIMEOUT", 0xFFFFFFFFu, "UNKNOWN", "UNKNOWN", "NOT_VERIFIED");
+        for (i = 0; i < child_count; ++i)
+            if (children[i].handle) CloseHandle(children[i].handle);
+        /* Only label an internally observed and reaped timeout as such. */
+        report(terminated && reaped == WAIT_OBJECT_0 ? "TIMEOUT" : "WAIT_FAILED",
+               0xFFFFFFFFu, "UNKNOWN", "UNKNOWN", "NOT_VERIFIED");
         return 2;
     }
     if (result != WAIT_OBJECT_0 ||
         !GetExitCodeProcess(pi.hProcess, &exit_code)) {
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
+        {
+            int i;
+            for (i = 0; i < child_count; ++i)
+                if (children[i].handle) CloseHandle(children[i].handle);
+        }
         report("WAIT_FAILED", 0xFFFFFFFFu, "UNKNOWN", "UNKNOWN", "NOT_VERIFIED");
         return 2;
     }
