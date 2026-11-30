@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -58,6 +59,28 @@ def native_result(raw: bytes, code: int) -> str:
               if s.startswith("SWCOMPAT_NATIVE_WINDOW=")]
     return values[0] if len(values)==1 and values[0] in NATIVE_RESULTS else "OBSERVER_FAILED"
 
+# Bounded, fixed diagnostic categories. No raw process data or traces.
+DCOMP_EVENTS = ("DEVICE1", "DEVICE2", "DEVICE3", "TARGET", "COMMIT", "COMPOSITE",
+                "WAIT_COMMIT", "FRAME_STATS", "SURFACE_HANDLE", "SURFACE_HWND",
+                "SHARED_VISUAL", "SET_CONTENT", "SET_ROOT", "DEVICE3_QI", "DEVICE3_EFFECT_UNSUPPORTED",
+                "DEVICE3_FACTORY_DESKTOP", "DEVICE3_FACTORY_V1", "DEVICE3_FACTORY_REJECTED",
+                "CREATE_VISUAL", "CREATE_SURFACE_FACTORY", "CREATE_SURFACE", "CREATE_VIRTUAL_SURFACE",
+                "ADD_VISUAL", "SET_CLIP", "SET_TRANSFORM", "SET_CLIP_OBJECT")
+def compositor_evidence(log: str) -> dict:
+    topology = None
+    rows = re.findall(r"^SWCOMPAT_WV2_HOST_TOPOLOGY=(\d{1,3}),(\d{1,3}),(\d{1,3}),(\d{1,3}),(\d{1,3}),(\d{1,3}),([01])\r?$", log, re.M)
+    if len(rows)==1:
+        total, foreign, visible, chrome, nested, empty, truncated = map(int, rows[0])
+        if total<=128 and foreign<=total and visible<=foreign and nested<=foreign and chrome<=total and empty<=total:
+            topology = dict(total=total, foreign=foreign, visible_foreign=visible,
+                            chrome=chrome, nested_foreign=nested, empty=empty, truncated=bool(truncated))
+    timers = re.findall(r"^SWCOMPAT_WV2_HOST_JS_TIMERS=(TICKED|NOT_VERIFIED)\r?$", log, re.M)
+    observed = set(re.findall(r"SWCOMPAT_DCOMP_API=([A-Z0-9_]+)\.", log))
+    return {"window_topology": topology,
+            "javascript_timers": timers[0] if len(timers)==1 else "UNKNOWN",
+            "dcomp_calls": [key for key in DCOMP_EVENTS if key in observed],
+            "owner_transfer": "OBSERVED" if "SWCOMPAT foreign child transfer PASS." in log else "NOT_OBSERVED"}
+
 NATIVE_READY = b"SWCOMPAT_WV2_HOST_NATIVE_READY=YES"
 NATIVE_STAGES = {"PREFLIGHT", "ENUMERATION", "WINDOW_FOUND", "CAPTURE_REQUEST",
                  "PIXEL_READBACK", "CAPTURE_ERROR", "INVALID_GEOMETRY"}
@@ -97,6 +120,7 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
     env.pop("SWCOMPAT_SYNTHETIC_FOCUS", None)
     env.pop("SWCOMPAT_SYNTHETIC_CPU_CANVAS", None)
     env.pop("SWCOMPAT_SYNTHETIC_NATIVE_CAPTURE", None)
+    env.pop("SWCOMPAT_SYNTHETIC_DCOMP_EVIDENCE", None)
     if native_capture is not None:
         if (sys.platform != "darwin" or native_capture.is_symlink() or not native_capture.is_file()
                 or native_capture.name != "metal_window_capture" or not os.access(native_capture, os.X_OK)
@@ -117,6 +141,8 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
         env["WINEDLLOVERRIDES"] = "d3d11,dxgi,d3d10core,winemetal=b"
         env["WINEDEBUG"] = "-all,err+dcomp,warn+dcomp,err+d2d,err+module"
         env["DXMT_LOG_LEVEL"] = "info"
+        if native_capture is not None:
+            env["SWCOMPAT_SYNTHETIC_DCOMP_EVIDENCE"] = "1"
     with tempfile.TemporaryDirectory(prefix="swcompat-ipd-webview-") as directory:
         scratch = Path(directory)
         observer = None
@@ -225,6 +251,8 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
             result["native_window_pixels"] = "VERIFIED" if ready and native_status=="MATCH" else "NOT_VERIFIED"
             result["native_capture_status"] = native_status
             result["native_capture_stages"] = stages
+            result["compositor_evidence"] = compositor_evidence(log)
+            print("Synthetic compositor evidence", profile, json.dumps(result["compositor_evidence"], sort_keys=True))
             print("Synthetic native observer stages", profile, ",".join(stages) or "NONE")
             result["stage9_native_compositor"] = ("PASS" if result["native_window_pixels"]=="VERIFIED"
                 and result["controller_and_dom"]=="PASS" and result["css_layout_hit_testing"]=="PASS"

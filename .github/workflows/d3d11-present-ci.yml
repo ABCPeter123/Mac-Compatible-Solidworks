@@ -23,6 +23,9 @@ on:
       - 'patches/wiage-dxmt-window-bridge.c'
       - 'scripts/build_wiage_dxmt_bridge.sh'
       - 'scripts/patch_wiage_dcomp_surface.py'
+      - 'scripts/patch_wiage_child_transfer.py'
+      - 'scripts/patch_wiage_device3.py'
+      - 'patches/wiage-child-frame*'
       - 'tests/test_dxvk_macos_trial.py'
       - 'tests/test_magevk_backend_trial.py'
 permissions:
@@ -83,12 +86,16 @@ jobs:
           Set-Content -LiteralPath build/compile-child.cmd -Value $cmdText -Encoding ascii
           & cmd.exe /d /c build\compile-child.cmd
           if ($LASTEXITCODE -ne 0) { throw "Child probe compilation failed" }
-          $lines = & build\d3d11_cross_process_child_probe.exe
-          $rc = $LASTEXITCODE
-          $lines | Write-Output
-          if ($rc -ne 0) { throw "Native child lifecycle failed" }
-          foreach ($marker in @('OWNER=SEPARATE_PROCESS','PRESENT=PASS','RESULT=COMPLETE','HOST_OWNERSHIP=PASS','HOST_RESULT=COMPLETE')) {
-            if (@($lines | Where-Object { $_ -eq "SWCOMPAT_CHILD_$marker" }).Count -ne 1) { throw "Missing native child marker" }
+          foreach ($mode in @('DIRECT','NESTED')) {
+            if ($mode -eq 'NESTED') { $lines = & build\d3d11_cross_process_child_probe.exe --nested }
+            else { $lines = & build\d3d11_cross_process_child_probe.exe }
+            $rc = $LASTEXITCODE
+            $lines | Write-Output
+            if ($rc -ne 0) { throw "Native child lifecycle failed" }
+            if ($mode -eq 'NESTED' -and @($lines | Where-Object { $_ -eq 'SWCOMPAT_CHILD_DEVICE3=PASS' }).Count -ne 1) { throw 'Missing Device3 ABI marker' }
+            foreach ($marker in @('OWNER=SEPARATE_PROCESS',"TOPOLOGY=$mode",'GPU_TEXTURE=MATCH','PRESENT=PASS','RESULT=COMPLETE','HOST_OWNERSHIP=PASS','HOST_RESULT=COMPLETE')) {
+              if (@($lines | Where-Object { $_ -eq "SWCOMPAT_CHILD_$marker" }).Count -ne 1) { throw "Missing native child marker" }
+            }
           }
       - uses: actions/upload-artifact@v4
         with:
@@ -141,6 +148,7 @@ jobs:
         shell: bash
         env:
           SWCOMPAT_BUILD_DCOMP_SURFACE: ${{ startsWith(matrix.backend, 'dxmt_development_surface') && '1' || '0' }}
+          SWCOMPAT_BUILD_CHILD_TRANSFER: '1'
         run: bash scripts/build_wiage_dxmt_bridge.sh
       - name: Initialize fresh disposable prefix with same engine and Win11 profile
         shell: bash
@@ -192,6 +200,7 @@ jobs:
         env:
           SWCOMPAT_REQUIRE_NATIVE_HWND: '1'
           SWCOMPAT_CROSS_PROCESS_CHILD: '1'
+          SWCOMPAT_BUILD_CHILD_TRANSFER: '1'
           SWCOMPAT_DXMT_PUBLIC_FACTORY: '1'
           SWCOMPAT_DXMT_IOSURFACE: ${{ matrix.backend == 'dxmt_development_surface_iosurface' && '1' || '0' }}
         run: |

@@ -335,10 +335,45 @@ static HRESULT verify_css_layout(ICoreWebView2 *webview) {
     return verify_script_result(webview, script, L"\"SWCOMPAT_LAYOUT_OK\"");
 }
 
+// Enumerate only descendants of our own synthetic host. Record topology
+// categories, never HWNDs, process IDs, titles or arbitrary class names.
+struct Topology {
+    HWND root;
+    unsigned total=0, foreign=0, visible_foreign=0, chrome=0, nested=0, empty=0;
+    bool truncated=false;
+};
+static BOOL CALLBACK topology_child(HWND child, LPARAM data) {
+    auto &t=*reinterpret_cast<Topology*>(data);
+    if(t.total>=128){t.truncated=true;return FALSE;}
+    ++t.total;
+    DWORD pid=0;
+    GetWindowThreadProcessId(child,&pid);
+    if(pid && pid!=GetCurrentProcessId()){
+        ++t.foreign;
+        if(IsWindowVisible(child))++t.visible_foreign;
+        if(GetAncestor(child,GA_PARENT)!=t.root)++t.nested;
+    }
+    wchar_t name[128]={};
+    if(GetClassNameW(child,name,128)>0 && wcsncmp(name,L"Chrome_",7)==0)++t.chrome;
+    RECT rect={};
+    if(!GetClientRect(child,&rect)||rect.right<=rect.left||rect.bottom<=rect.top)++t.empty;
+    return TRUE;
+}
+static void record_topology(HWND root) {
+    Topology t={};t.root=root;
+    EnumChildWindows(root,topology_child,reinterpret_cast<LPARAM>(&t));
+    printf("SWCOMPAT_WV2_HOST_TOPOLOGY=%u,%u,%u,%u,%u,%u,%u\n",
+        t.total,t.foreign,t.visible_foreign,t.chrome,t.nested,t.empty,t.truncated?1u:0u);
+    fflush(stdout);
+}
+
 static HRESULT arm_animation_frames(ICoreWebView2 *webview) {
     const wchar_t *script =
         L"(() => {"
-        L"window.__swcompatRaf={count:0,last:0};"
+        L"window.__swcompatRaf={count:0,last:0,timers:0};"
+        L"function timer(){const s=window.__swcompatRaf;s.timers++;"
+        L"if(s.timers<3)setTimeout(timer,100);}"
+        L"setTimeout(timer,100);"
         L"function tick(ts){const s=window.__swcompatRaf;"
         L"s.count++;s.last=ts;"
         L"if(s.count<3)requestAnimationFrame(tick);}"
@@ -501,6 +536,14 @@ int main() {
     if (FAILED(result->script_hr) || !result->dom_ok)
         return fail("SCRIPT_DOM", FAILED(result->script_hr) ? result->script_hr : E_FAIL);
 
+    if(native_trial){
+        record_topology(window);
+        // Arm the scheduler before the independent 20-second capture window,
+        // instead of taking a screenshot before requesting any animation.
+        hr=arm_animation_frames(result->webview.Get());
+        if(FAILED(hr))return fail("RAF_ARM",hr);
+    }
+
     // Only the self-authored page, after genuine navigation and DOM success,
     // is exposed to the exact-title native window observer.
     if(native_trial){
@@ -563,9 +606,14 @@ int main() {
     if (FAILED(hr)) return fail("CSS_LAYOUT", hr);
     puts("SWCOMPAT_WV2_LAYOUT_CSS=PASS");
     std::fflush(stdout);
-    hr = arm_animation_frames(result->webview.Get());
-    if (FAILED(hr)) return fail("RAF_ARM", hr);
-    pump_for(1800);
+    if(!native_trial){
+        hr = arm_animation_frames(result->webview.Get());
+        if (FAILED(hr)) return fail("RAF_ARM", hr);
+        pump_for(1800);
+    }
+    HRESULT timers=verify_script_result(result->webview.Get(),
+        L"window.__swcompatRaf && window.__swcompatRaf.timers>=2",L"true");
+    printf("SWCOMPAT_WV2_HOST_JS_TIMERS=%s\n",SUCCEEDED(timers)?"TICKED":"NOT_VERIFIED");
     const char *raf = sample_animation_frames(result->webview.Get());
     std::printf("SWCOMPAT_WV2_LAYOUT_RAF=%s\n", raf);
     puts("SWCOMPAT_WV2_LAYOUT_PROBE=COMPLETE");

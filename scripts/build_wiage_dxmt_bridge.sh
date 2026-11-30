@@ -29,6 +29,9 @@ p.write_text(s.replace(anchor,anchor+"\n    if (!surface) return NULL;"))
 PY
 if [ "${SWCOMPAT_BUILD_DCOMP_SURFACE:-0}" = 1 ]; then
   python3 scripts/patch_wiage_dcomp_surface.py "$src"
+  if [ "${SWCOMPAT_BUILD_CHILD_TRANSFER:-0}" = 1 ]; then
+    python3 -m scripts.patch_wiage_child_transfer "$src"
+  fi
 fi
 brew install bison flex mingw-w64
 export PATH="$(brew --prefix bison)/bin:$(brew --prefix flex)/bin:$PATH"

@@ -12,6 +12,9 @@ on:
       - 'compat/dxmt/composition_frame_queue.hpp'
       - 'patches/dxmt-iosurface-unix-bridge.m'
       - 'scripts/patch_wiage_dcomp_surface.py'
+      - 'scripts/patch_wiage_child_transfer.py'
+      - 'scripts/patch_wiage_device3.py'
+      - 'patches/wiage-child-frame*'
       - 'scripts/build_wiage_dxmt_bridge.sh'
       - 'patches/wiage-dxmt-window-bridge.c'
       - 'probes/webview2_render_probe.cpp'
@@ -204,6 +207,7 @@ jobs:
         shell: bash
         env:
           SWCOMPAT_BUILD_DCOMP_SURFACE: "1"
+          SWCOMPAT_BUILD_CHILD_TRANSFER: "1"
         run: bash scripts/build_wiage_dxmt_bridge.sh
       - name: Install authenticated DXMT and source-built public composition factory
         shell: bash
