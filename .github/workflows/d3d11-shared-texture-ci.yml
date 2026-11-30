@@ -5,6 +5,7 @@ on:
     paths:
       - 'probes/d3d11_shared_texture_probe.cpp'
       - 'probes/metal_shared_texture_probe.swift'
+      - 'probes/metal_mach_port_probe.m'
       - 'scripts/d3d11_shared_texture_trial.py'
       - '.github/workflows/d3d11-shared-texture-ci.yml'
       - 'scripts/dxmt_macos_trial.py'
@@ -97,6 +98,27 @@ jobs:
                           print(line)
               except subprocess.TimeoutExpired:
                   print("Native Metal",mode,"TIMEOUT")
+          PY
+      - name: Reproduce exact native and Rosetta Metal Mach-port export
+        shell: bash
+        run: |
+          set -euo pipefail
+          for arch in arm64 x86_64; do
+            xcrun clang -arch "$arch" -fobjc-arc -framework Foundation -framework Metal -framework IOSurface \
+              probes/metal_mach_port_probe.m -o "build/metal_mach_port_$arch"
+          done
+          python3 - <<'PY'
+          import re, subprocess
+          for arch in ("arm64","x86_64"):
+              for mode in ("private","iosurface"):
+                  try:
+                      r = subprocess.run(["arch","-"+arch,"build/metal_mach_port_"+arch,mode],capture_output=True,timeout=30)
+                      print("Metal port",arch,mode,"exit",r.returncode)
+                      for line in r.stdout.decode("ascii","replace").splitlines():
+                          if re.fullmatch(r"SWCOMPAT_MACH_[A-Z_]+=(PASS|FAIL)",line):
+                              print(line)
+                  except subprocess.TimeoutExpired:
+                      print("Metal port",arch,mode,"TIMEOUT")
           PY
       - name: Initialize fresh disposable prefix with same engine and Win11 profile
         shell: bash
