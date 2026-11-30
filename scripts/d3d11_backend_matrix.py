@@ -38,6 +38,10 @@ def main():
             install_dxmt()
             if os.environ.get("SWCOMPAT_DXMT_IOSURFACE") == "1":
                 subprocess.run(["bash", "scripts/build_dxmt_iosurface_bridge.sh"], check=True)
+            if os.environ.get("SWCOMPAT_DXMT_PUBLIC_FACTORY") == "1":
+                if os.environ.get("SWCOMPAT_DXMT_IOSURFACE") != "1":
+                    raise ValueError("Public factory experiment requires verified IOSurface bridge")
+                subprocess.run(["bash", "scripts/build_dxmt_composition_factory.sh"], check=True)
         if profile == "dxvk":
             install_dxvk()
         if wineboot_restart(wine, prefix) != "COMPLETED":
@@ -126,6 +130,12 @@ def main():
                 # A successful HRESULT or GPU staging texture alone does not prove displayed pixels.
                 complete = complete and native_verified and "SWCOMPAT_D3D_HARDWARE_PRESENT=00000000" in safe
                 print("Native HWND presentation gate:", "PASS" if complete else "FAIL")
+            if phase == "window" and profile == "dxmt" and os.environ.get("SWCOMPAT_DXMT_PUBLIC_FACTORY") == "1":
+                public_complete = all(safe.count("SWCOMPAT_D3D_DCOMP_"+marker)==1 for marker in (
+                    "SWAPCHAIN=00000000", "CONTENT=00000000", "ROOT=00000000",
+                    "RENDER_TARGET=00000000", "PRESENT=00000000", "COMMIT=00000000", "WINDOW=MATCH"))
+                print("Public DirectComposition window gate:", "PASS" if public_complete else "FAIL")
+                complete = complete and public_complete
             if phase == "dcomp_adapter":
                 complete = rc == 0 and all(safe.count("SWCOMPAT_D3D_DCOMPADAPTER_"+x)==1 for x in ("FIRST=MATCH","UNSUBMITTED=MATCH","SECOND=MATCH","RESULT=COMPLETE"))
                 print("Composition adapter window regression:", "PASS" if complete else "FAIL")

@@ -1,4 +1,4 @@
-name: Native HWND presentation and independent capture control
+name: Combined native HWND and public DXGI composition presentation
 on:
   workflow_dispatch:
   pull_request:
@@ -11,6 +11,8 @@ on:
       - 'scripts/d3d11_backend_matrix.py'
       - 'scripts/dxmt_macos_trial.py'
       - 'scripts/build_dxmt_iosurface_bridge.sh'
+      - 'scripts/build_dxmt_composition_factory.sh'
+      - 'scripts/patch_dxmt_composition_factory.py'
       - 'patches/dxmt-iosurface-unix-bridge.m'
       - 'scripts/dxvk_macos_trial.py'
       - 'probes/metal_feature_probe.swift'
@@ -75,7 +77,7 @@ jobs:
         backend: [dxmt_development_surface_iosurface]
     needs: windows-control
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -144,7 +146,7 @@ jobs:
           rc=$?
           set -e
           echo "Native capture control exit: $rc"
-          # A missing capture capability is evidence, not a reason to skip the Wine test."
+          # A missing capture capability is evidence, not a reason to skip the Wine test.
       - name: Fetch exact upstream development build with context-state switching
         if: startsWith(matrix.backend, 'dxmt_development')
         shell: bash
@@ -161,6 +163,7 @@ jobs:
         shell: bash
         env:
           SWCOMPAT_REQUIRE_NATIVE_HWND: '1'
+          SWCOMPAT_DXMT_PUBLIC_FACTORY: '1'
           SWCOMPAT_DXMT_IOSURFACE: ${{ matrix.backend == 'dxmt_development_surface_iosurface' && '1' || '0' }}
         run: |
           set -euo pipefail
