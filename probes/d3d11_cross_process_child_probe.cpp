@@ -83,16 +83,40 @@ static int child(HWND parent,DWORD expected_pid){
     auto create=lib?reinterpret_cast<Creator>(GetProcAddress(lib,"DCompositionCreateDevice")):nullptr;
     if(!create)return fail("DCOMP_LOAD",E_NOINTERFACE);
     ComPtr<IDCompositionDevice> comp;ComPtr<IDCompositionTarget> target;ComPtr<IDCompositionVisual> visual;
-    if(FAILED(h=create(dxgi.Get(),IID_PPV_ARGS(&comp))))return fail("DCOMP_DEVICE",h);
+    ComPtr<IDCompositionDevice3> device3;
+    ComPtr<IDCompositionDesktopDevice> desktop;
+    if(nested){
+        using Creator3=HRESULT(WINAPI*)(IUnknown*,REFIID,void**);
+        auto create3=reinterpret_cast<Creator3>(GetProcAddress(lib,"DCompositionCreateDevice3"));
+        if(!create3)return fail("DEVICE3_EXPORT",E_NOINTERFACE);
+        if(FAILED(h=create3(dev.Get(),IID_PPV_ARGS(&device3)))||!device3)return fail("DEVICE3_CREATE",h);
+        ComPtr<IDCompositionDevice2> base;
+        ComPtr<IUnknown> a,b;
+        if(FAILED(h=device3.As(&base))||FAILED(h=device3.As(&desktop))||
+            FAILED(h=device3.As(&a))||FAILED(h=desktop.As(&b))||a.Get()!=b.Get())
+            return fail("DEVICE3_IDENTITY",FAILED(h)?h:E_FAIL);
+        ComPtr<IDCompositionGaussianBlurEffect> effect;
+        h=device3->CreateGaussianBlurEffect(&effect);
+        if((SUCCEEDED(h)&&!effect)||(FAILED(h)&&effect))
+            return fail("DEVICE3_EFFECT_ABI",E_FAIL);
+        if(FAILED(h)&&h!=E_NOTIMPL)return fail("DEVICE3_EFFECT_ABI",h);
+        printf("SWCOMPAT_CHILD_DEVICE3_EFFECT=%s\n",SUCCEEDED(h)?"SUPPORTED":"NOT_IMPLEMENTED");
+        puts("SWCOMPAT_CHILD_DEVICE3=PASS");fflush(stdout);
+    }else if(FAILED(h=create(dxgi.Get(),IID_PPV_ARGS(&comp))))return fail("DCOMP_DEVICE",h);
     // This intentionally tests only the child's own HWND, as on Windows.
-    if(FAILED(h=comp->CreateTargetForHwnd(w,TRUE,&target)))return fail("DCOMP_TARGET",h);
+    h=nested?desktop->CreateTargetForHwnd(w,TRUE,&target):comp->CreateTargetForHwnd(w,TRUE,&target);
+    if(FAILED(h))return fail("DCOMP_TARGET",h);
     DXGI_SWAP_CHAIN_DESC1 desc={};desc.Width=240;desc.Height=160;desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;
     desc.SampleDesc.Count=1;desc.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;desc.BufferCount=2;
     desc.Scaling=DXGI_SCALING_STRETCH;desc.SwapEffect=DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
     desc.AlphaMode=DXGI_ALPHA_MODE_PREMULTIPLIED;
     ComPtr<IDXGISwapChain1> swap;ComPtr<ID3D11Texture2D> back;ComPtr<ID3D11RenderTargetView> view;
     if(FAILED(h=factory->CreateSwapChainForComposition(dev.Get(),&desc,nullptr,&swap)))return fail("SWAPCHAIN",h);
-    if(FAILED(h=comp->CreateVisual(&visual))||FAILED(h=visual->SetContent(swap.Get()))||
+    if(nested){
+        ComPtr<IDCompositionVisual2> v2;
+        if(FAILED(h=device3->CreateVisual(&v2))||FAILED(h=v2.As(&visual)))return fail("DEVICE3_VISUAL",h);
+    }else if(FAILED(h=comp->CreateVisual(&visual)))return fail("VISUAL_CREATE",h);
+    if(FAILED(h=visual->SetContent(swap.Get()))||
         FAILED(h=target->SetRoot(visual.Get())))return fail("VISUAL",h);
     if(FAILED(h=swap->GetBuffer(0,IID_PPV_ARGS(&back)))||
         FAILED(h=dev->CreateRenderTargetView(back.Get(),nullptr,&view)))return fail("BUFFER",h);
@@ -116,7 +140,8 @@ static int child(HWND parent,DWORD expected_pid){
     printf("SWCOMPAT_CHILD_GPU_TEXTURE=%s\n",texture_match?"MATCH":"NO_MATCH");fflush(stdout);
     if(!texture_match)return fail("GPU_PIXELS",E_FAIL);
     if(FAILED(h=swap->Present(1,0)))return fail("PRESENT",h);
-    if(FAILED(h=comp->Commit()))return fail("COMMIT",h);
+    h=nested?device3->Commit():comp->Commit();
+    if(FAILED(h))return fail("COMMIT",h);
     puts("SWCOMPAT_CHILD_PRESENT=PASS");fflush(stdout);
     ULONGLONG start=GetTickCount64();
     while(GetTickCount64()-start<12000){
@@ -125,8 +150,9 @@ static int child(HWND parent,DWORD expected_pid){
     }
     if(FAILED(h=dev->GetDeviceRemovedReason()))return fail("DEVICE_REMOVED",h);
     puts("SWCOMPAT_CHILD_RESULT=COMPLETE");fflush(stdout);
-    visual->SetContent(nullptr);target->SetRoot(nullptr);comp->Commit();
-    target.Reset();visual.Reset();comp.Reset();DestroyWindow(w);return 0;
+    visual->SetContent(nullptr);target->SetRoot(nullptr);
+    if(nested)device3->Commit();else comp->Commit();
+    target.Reset();visual.Reset();comp.Reset();desktop.Reset();device3.Reset();DestroyWindow(w);return 0;
 }
 static int host(bool nested){
     HBRUSH brush=CreateSolidBrush(RGB(19,83,147));

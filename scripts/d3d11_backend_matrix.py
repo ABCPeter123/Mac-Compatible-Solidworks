@@ -99,7 +99,7 @@ def main():
                 if not matched_observer:
                     print("Native macOS", profile, "CAPTURE_PROCESS_NO_RESULT", observer.returncode)
                 native_verified = observer.returncode == 0 and captured.decode("ascii", "replace").splitlines().count("SWCOMPAT_NATIVE_WINDOW=MATCH") == 1
-            child_marker = re.compile(r"SWCOMPAT_CHILD_(?:OWNER=SEPARATE_PROCESS|TOPOLOGY=(?:DIRECT|NESTED)|PRESENT=PASS|RESULT=COMPLETE|HOST_OWNERSHIP=(?:PASS|FAIL)|HOST_RESULT=COMPLETE|DESKTOP=(?:MATCH|NOT_VERIFIED)|GPU_TEXTURE=(?:MATCH|NO_MATCH)|GDI_CLIP=(?:ERROR|EMPTY|NONEMPTY)|GDI_WRITE=(?:PASS|FAIL)|GDI_READ=(?:MATCH|UNAVAILABLE|NO_MATCH)|GDI_DESKTOP=(?:MATCH|NOT_VERIFIED)|FAILURE=[A-Z_]{1,32}|HRESULT=[0-9A-F]{8})")
+            child_marker = re.compile(r"SWCOMPAT_CHILD_(?:OWNER=SEPARATE_PROCESS|TOPOLOGY=(?:DIRECT|NESTED)|DEVICE3=PASS|DEVICE3_EFFECT=(?:SUPPORTED|NOT_IMPLEMENTED)|PRESENT=PASS|RESULT=COMPLETE|HOST_OWNERSHIP=(?:PASS|FAIL)|HOST_RESULT=COMPLETE|DESKTOP=(?:MATCH|NOT_VERIFIED)|GPU_TEXTURE=(?:MATCH|NO_MATCH)|GDI_CLIP=(?:ERROR|EMPTY|NONEMPTY)|GDI_WRITE=(?:PASS|FAIL)|GDI_READ=(?:MATCH|UNAVAILABLE|NO_MATCH)|GDI_DESKTOP=(?:MATCH|NOT_VERIFIED)|FAILURE=[A-Z_]{1,32}|HRESULT=[0-9A-F]{8})")
             safe = [line for line in raw.decode("ascii", "replace").splitlines() if MARKER.fullmatch(line) or (phase in ("cross_process_child", "cross_process_nested") and child_marker.fullmatch(line))] if len(raw) <= 262144 else []
             decoded = raw.decode("ascii", "replace") if len(raw) <= 262144 else ""
             print("Graphics profile:", profile, phase, "exit:", rc)
@@ -160,6 +160,8 @@ def main():
                     "HOST_OWNERSHIP=PASS", "HOST_RESULT=COMPLETE"))
                 expected = "NESTED" if phase == "cross_process_nested" else "DIRECT"
                 topology = safe.count("SWCOMPAT_CHILD_TOPOLOGY="+expected)==1
+                if phase == "cross_process_nested":
+                    topology = topology and safe.count("SWCOMPAT_CHILD_DEVICE3=PASS")==1
                 complete = lifecycle and topology and native_verified and (transfer or os.environ.get("SWCOMPAT_BUILD_CHILD_TRANSFER") != "1")
                 print("Cross-process child lifecycle:", "PASS" if lifecycle else "FAIL")
                 print("Cross-process native host pixels:", "PASS" if native_verified else "NOT_VERIFIED")

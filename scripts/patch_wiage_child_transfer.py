@@ -2,6 +2,7 @@
 from pathlib import Path
 import sys
 from scripts.patch_wiage_dcomp_surface import once
+from scripts.patch_wiage_device3 import patch_device3
 
 def main(root):
     root = Path(root)
@@ -73,17 +74,25 @@ static void swcompat_api_evidence(LONG *seen, const char *event)
             ("DCompositionCreateDevice","DEVICE1"),("DCompositionCreateDevice2","DEVICE2"),
             ("DCompositionCreateDevice3","DEVICE3"),("device_CreateTargetForHwnd","TARGET"),
             ("device_Commit","COMMIT"),("do_composite","COMPOSITE"),
+            ("device_CreateVisual","CREATE_VISUAL"),("desktop_device_CreateVisual","CREATE_VISUAL"),
+            ("desktop_device_CreateSurfaceFactory","CREATE_SURFACE_FACTORY"),
+            ("desktop_device_CreateSurface","CREATE_SURFACE"),
+            ("desktop_device_CreateVirtualSurface","CREATE_VIRTUAL_SURFACE"),
             ("device_WaitForCommitCompletion","WAIT_COMMIT"),("desktop_device_WaitForCommitCompletion","WAIT_COMMIT"),
             ("device_GetFrameStatistics","FRAME_STATS"),("desktop_device_GetFrameStatistics","FRAME_STATS"),
             ("device_CreateSurfaceFromHandle","SURFACE_HANDLE"),("desktop_device_CreateSurfaceFromHandle","SURFACE_HANDLE"),
             ("device_CreateSurfaceFromHwnd","SURFACE_HWND"),("desktop_device_CreateSurfaceFromHwnd","SURFACE_HWND"),
             ("DCompositionCreateSharedVisualHandle","SHARED_VISUAL"))),
-        (dcomp / "visual.c", (dcomp / "visual.c").read_text(), (("visual_SetContent","SET_CONTENT"),)),
+        (dcomp / "visual.c", (dcomp / "visual.c").read_text(), (("visual_SetContent","SET_CONTENT"),
+            ("visual_AddVisual","ADD_VISUAL"),("visual_SetClip","SET_CLIP"),
+            ("visual_SetTransform","SET_TRANSFORM"),("visual_SetClipObject","SET_CLIP_OBJECT"))),
         (dcomp / "target.c", (dcomp / "target.c").read_text(), (("target_SetRoot","SET_ROOT"),)),
     ):
         source = once(source, "WINE_DEFAULT_DEBUG_CHANNEL(dcomp);", "WINE_DEFAULT_DEBUG_CHANNEL(dcomp);\n" + helper)
         for name, event in functions:
             source = instrument(source, name, event)
+        if p == device:
+            source = patch_device3(root, source)
         p.write_text(source)
     window.write_text(m)
     print("Experimental owner-side child frame transfer installed in pinned source")

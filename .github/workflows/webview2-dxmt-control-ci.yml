@@ -13,6 +13,7 @@ on:
       - 'patches/dxmt-iosurface-unix-bridge.m'
       - 'scripts/patch_wiage_dcomp_surface.py'
       - 'scripts/patch_wiage_child_transfer.py'
+      - 'scripts/patch_wiage_device3.py'
       - 'patches/wiage-child-frame*'
       - 'scripts/build_wiage_dxmt_bridge.sh'
       - 'patches/wiage-dxmt-window-bridge.c'

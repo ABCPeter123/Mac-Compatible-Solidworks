@@ -62,7 +62,9 @@ def native_result(raw: bytes, code: int) -> str:
 # Bounded, fixed diagnostic categories. No raw process data or traces.
 DCOMP_EVENTS = ("DEVICE1", "DEVICE2", "DEVICE3", "TARGET", "COMMIT", "COMPOSITE",
                 "WAIT_COMMIT", "FRAME_STATS", "SURFACE_HANDLE", "SURFACE_HWND",
-                "SHARED_VISUAL", "SET_CONTENT", "SET_ROOT")
+                "SHARED_VISUAL", "SET_CONTENT", "SET_ROOT", "DEVICE3_QI", "DEVICE3_EFFECT_UNSUPPORTED",
+                "CREATE_VISUAL", "CREATE_SURFACE_FACTORY", "CREATE_SURFACE", "CREATE_VIRTUAL_SURFACE",
+                "ADD_VISUAL", "SET_CLIP", "SET_TRANSFORM", "SET_CLIP_OBJECT")
 def compositor_evidence(log: str) -> dict:
     topology = None
     rows = re.findall(r"^SWCOMPAT_WV2_HOST_TOPOLOGY=(\d{1,3}),(\d{1,3}),(\d{1,3}),(\d{1,3}),(\d{1,3}),(\d{1,3}),([01])\r?$", log, re.M)
