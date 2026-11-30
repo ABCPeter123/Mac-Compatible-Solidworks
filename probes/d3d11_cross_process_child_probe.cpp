@@ -45,6 +45,24 @@ static int child(HWND parent,DWORD expected_pid){
         return fail("CHILD_OWNER",E_FAIL);
     puts("SWCOMPAT_CHILD_OWNER=SEPARATE_PROCESS");fflush(stdout);
     ShowWindow(w,SW_SHOW);UpdateWindow(w);pump();
+    // Independently exercise the same child DC used by the compositor's
+    // CPU transfer, before creating any GPU resource. A successful GDI
+    // call alone is not evidence that a foreign parent received the pixels.
+    HDC direct=GetDCEx(w,nullptr,DCX_USESTYLE|DCX_CACHE);
+    RECT clip={},area={0,0,240,160};
+    int region=direct?GetClipBox(direct,&clip):ERROR;
+    HBRUSH magenta=CreateSolidBrush(RGB(211,37,173));
+    BOOL painted=direct&&magenta&&FillRect(direct,&area,magenta);
+    GdiFlush();
+    COLORREF sample=direct?GetPixel(direct,120,80):CLR_INVALID;
+    if(direct)ReleaseDC(w,direct);
+    if(magenta)DeleteObject(magenta);
+    printf("SWCOMPAT_CHILD_GDI_CLIP=%s\n",region==ERROR?"ERROR":region==NULLREGION?"EMPTY":"NONEMPTY");
+    printf("SWCOMPAT_CHILD_GDI_WRITE=%s\n",painted?"PASS":"FAIL");
+    printf("SWCOMPAT_CHILD_GDI_READ=%s\n",sample==RGB(211,37,173)?"MATCH":sample==CLR_INVALID?"UNAVAILABLE":"NO_MATCH");fflush(stdout);
+    // Allow the host to sample the independent GDI phase before GPU drawing.
+    ULONGLONG direct_start=GetTickCount64();
+    while(GetTickCount64()-direct_start<2000){pump();Sleep(15);}
     ComPtr<ID3D11Device> dev;ComPtr<ID3D11DeviceContext> ctx;
     HRESULT h=D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
         nullptr,0,D3D11_SDK_VERSION,&dev,nullptr,&ctx);
@@ -120,14 +138,14 @@ static int host(){
     CloseHandle(in);CloseHandle(out);CloseHandle(err);
     if(!started)return fail("CHILD_START",HRESULT_FROM_WIN32(start_error));
     CloseHandle(pi.hThread);
-    bool seen=false,desktop_match=false;DWORD code=1;ULONGLONG start=GetTickCount64();
+    bool seen=false,desktop_match=false,gdi_match=false;DWORD code=1;ULONGLONG start=GetTickCount64();
     DWORD wait=WAIT_TIMEOUT;
     while(GetTickCount64()-start<35000){
         pump();
         HWND cw=FindWindowExW(w,nullptr,child_class,nullptr);DWORD pid=0;
         if(cw&&GetWindowThreadProcessId(cw,&pid)&&pid==pi.dwProcessId&&GetParent(cw)==w&&IsWindowVisible(cw)){
             seen=true;
-            if(!desktop_match){
+            if(!desktop_match||!gdi_match){
                 POINT origin={0,0};HDC dc=GetDC(nullptr);
                 if(dc&&ClientToScreen(w,&origin)){
                     auto match=[&](int x,int y,int r,int g,int b){
@@ -135,7 +153,9 @@ static int host(){
                         return p!=CLR_INVALID&&std::abs(int(GetRValue(p))-r)<=20&&
                             std::abs(int(GetGValue(p))-g)<=20&&std::abs(int(GetBValue(p))-b)<=20;
                     };
-                    desktop_match=match(240,160,29,205,91)&&match(48,160,19,83,147)&&match(432,160,19,83,147);
+                    bool margins=match(48,160,19,83,147)&&match(432,160,19,83,147);
+                    desktop_match=desktop_match||(margins&&match(240,160,29,205,91));
+                    gdi_match=gdi_match||(margins&&match(240,160,211,37,173));
                 }
                 if(dc)ReleaseDC(nullptr,dc);
             }
@@ -147,7 +167,8 @@ static int host(){
     if(!exited){TerminateProcess(pi.hProcess,1);WaitForSingleObject(pi.hProcess,5000);}
     CloseHandle(pi.hProcess);
     printf("SWCOMPAT_CHILD_HOST_OWNERSHIP=%s\n",seen?"PASS":"FAIL");
-    printf("SWCOMPAT_CHILD_DESKTOP=%s\n",desktop_match?"MATCH":"NOT_VERIFIED");fflush(stdout);
+    printf("SWCOMPAT_CHILD_DESKTOP=%s\n",desktop_match?"MATCH":"NOT_VERIFIED");
+    printf("SWCOMPAT_CHILD_GDI_DESKTOP=%s\n",gdi_match?"MATCH":"NOT_VERIFIED");fflush(stdout);
     DestroyWindow(w);UnregisterClassW(host_class,GetModuleHandleW(nullptr));DeleteObject(brush);
     if(!exited||code||!seen)return fail("CHILD_LIFECYCLE",E_FAIL);
     puts("SWCOMPAT_CHILD_HOST_RESULT=COMPLETE");fflush(stdout);return 0;

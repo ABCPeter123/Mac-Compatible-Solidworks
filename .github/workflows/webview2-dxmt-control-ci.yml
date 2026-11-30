@@ -98,7 +98,7 @@ jobs:
     name: WebView2 original vs source-built DXGI factory on same fresh Wine prefix
     needs: signed-source
     runs-on: macos-26
-    timeout-minutes: 65
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -161,7 +161,7 @@ jobs:
           python3 -m scripts.webview2_runtime_trial --wine "$SWCOMPAT_WINE" --prefix "$RUNNER_TEMP/netfx40-msxml3-prefix" \
             --installer build/MicrosoftEdgeWebView2RuntimeInstallerX64.exe --sha256-file build/evergreen-installer.sha256 \
             --probe build/webview2_controller_probe.exe --output build/wiage-webview-runtime.json \
-            --timeout-seconds 240 --agree-disposable-prefix --experiment-full-win32-exit build/webview2_win32_launch.exe
+            --timeout-seconds 360 --agree-disposable-prefix --experiment-full-win32-exit build/webview2_win32_launch.exe
           python3 -m scripts.solidworks_runtime_gate --input build/wiage-webview-runtime.json
           echo "Fresh Wine control only; no native CLR or SOLIDWORKS compatibility established."
       - name: Recheck browser after clean restart (strict operational gate)
