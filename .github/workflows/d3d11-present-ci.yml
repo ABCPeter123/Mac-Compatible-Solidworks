@@ -4,10 +4,14 @@ on:
   pull_request:
     paths:
       - 'probes/d3d11_present_probe.cpp'
+      - 'compat/dxmt/composition_frame_queue.hpp'
+      - 'compat/dxmt/composition_swapchain.hpp'
       - '.github/workflows/d3d11-present-ci.yml'
       - 'scripts/magevk_backend_trial.py'
       - 'scripts/d3d11_backend_matrix.py'
       - 'scripts/dxmt_macos_trial.py'
+      - 'scripts/build_dxmt_iosurface_bridge.sh'
+      - 'patches/dxmt-iosurface-unix-bridge.m'
       - 'scripts/dxvk_macos_trial.py'
       - 'probes/metal_feature_probe.swift'
       - 'probes/metal_window_capture.swift'
@@ -67,7 +71,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        backend: [dxmt_development, dxmt_development_surface]
+        backend: [dxmt_development_surface, dxmt_development_surface_iosurface]
     needs: windows-control
     runs-on: macos-26
     timeout-minutes: 45
@@ -105,7 +109,7 @@ jobs:
         if: startsWith(matrix.backend, 'dxmt_')
         shell: bash
         env:
-          SWCOMPAT_BUILD_DCOMP_SURFACE: ${{ matrix.backend == 'dxmt_development_surface' && '1' || '0' }}
+          SWCOMPAT_BUILD_DCOMP_SURFACE: ${{ startsWith(matrix.backend, 'dxmt_development_surface') && '1' || '0' }}
         run: bash scripts/build_wiage_dxmt_bridge.sh
       - name: Initialize fresh disposable prefix with same engine and Win11 profile
         shell: bash
@@ -140,6 +144,8 @@ jobs:
           echo "SWCOMPAT_DXMT_DEVELOPMENT=1" >> "$GITHUB_ENV"
       - name: Compare offscreen and window initialization across graphics backends
         shell: bash
+        env:
+          SWCOMPAT_DXMT_IOSURFACE: ${{ matrix.backend == 'dxmt_development_surface_iosurface' && '1' || '0' }}
         run: |
           set -euo pipefail
           python3 -m scripts.d3d11_backend_matrix --profiles vulkan_original dxmt

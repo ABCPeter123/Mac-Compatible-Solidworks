@@ -1,0 +1,84 @@
+#pragma once
+// Experimental building block for a composition swapchain, not a DXGI
+// swapchain implementation. No HWND, dummy window or fake Present success.
+// Drawing and submission use one producer thread. Snapshot retrieval is
+// synchronized; any consumer using the immediate context on another thread
+// must enable D3D11 multithread protection before sharing the object.
+#include <d3d11.h>
+#include <wrl/client.h>
+#include <cstdint>
+#include <utility>
+#include <mutex>
+
+namespace swcompat {
+class CompositionFrameQueue {
+    using Texture = Microsoft::WRL::ComPtr<ID3D11Texture2D>;
+    Microsoft::WRL::ComPtr<ID3D11Device> device_;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
+    Texture drawing_, presented_;
+    // One producer; the compositor may acquire retained frames concurrently.
+    mutable std::mutex snapshot_lock_;
+    D3D11_TEXTURE2D_DESC desc_{};
+    uint64_t sequence_=0;
+public:
+    CompositionFrameQueue()=default;
+    CompositionFrameQueue(const CompositionFrameQueue&)=delete;
+    CompositionFrameQueue& operator=(const CompositionFrameQueue&)=delete;
+
+    HRESULT initialize(ID3D11Device *device, UINT width, UINT height, DXGI_FORMAT format){
+        if(device_ || !device || !width || !height || width>8192 || height>8192 ||
+            (format!=DXGI_FORMAT_B8G8R8A8_UNORM && format!=DXGI_FORMAT_R8G8B8A8_UNORM))
+            return E_INVALIDARG;
+        D3D11_TEXTURE2D_DESC d={};
+        d.Width=width;d.Height=height;d.MipLevels=1;d.ArraySize=1;
+        d.Format=format;d.SampleDesc.Count=1;d.Usage=D3D11_USAGE_DEFAULT;
+        d.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;
+        Texture drawing;
+        HRESULT h=device->CreateTexture2D(&d,nullptr,&drawing);
+        if(FAILED(h))return h;
+        Microsoft::WRL::ComPtr<ID3D11DeviceContext> ctx;
+        device->GetImmediateContext(&ctx);
+        if(!ctx)return E_FAIL;
+        device_=device;context_=std::move(ctx);drawing_=std::move(drawing);desc_=d;
+        return S_OK;
+    }
+    HRESULT drawing_buffer(ID3D11Texture2D **out) const {
+        if(!out)return E_POINTER;
+        *out=nullptr;
+        if(!drawing_)return DXGI_ERROR_INVALID_CALL;
+        return drawing_.CopyTo(out);
+    }
+    HRESULT submit(UINT sync_interval, UINT flags){
+        if(!device_||!drawing_||sync_interval>4)return DXGI_ERROR_INVALID_CALL;
+        // TEST does not submit or increment the sequence. Other flags and
+        // vsync pacing are deliberately unsupported by this prototype.
+        if(flags==DXGI_PRESENT_TEST)return S_OK;
+        if(flags||sync_interval)return DXGI_ERROR_UNSUPPORTED;
+        if(sequence_==UINT64_MAX)return E_FAIL;
+        Texture next;
+        HRESULT h=device_->CreateTexture2D(&desc_,nullptr,&next);
+        if(FAILED(h))return h;
+        context_->CopyResource(next.Get(),drawing_.Get());
+        context_->Flush();
+        // Flush submits work, but is not a CPU completion barrier. GPU
+        // copies/readbacks must be ordered on this same immediate context.
+        h=device_->GetDeviceRemovedReason();
+        if(FAILED(h))return h;
+        {
+            std::lock_guard<std::mutex> lock(snapshot_lock_);
+            presented_=std::move(next);
+            ++sequence_;
+        }
+        return S_OK;
+    }
+    HRESULT acquire(ID3D11Texture2D **out,uint64_t *sequence) const {
+        if(!out||!sequence)return E_POINTER;
+        *out=nullptr;*sequence=0;
+        std::lock_guard<std::mutex> lock(snapshot_lock_);
+        if(!presented_)return DXGI_ERROR_NOT_FOUND;
+        HRESULT h=presented_.CopyTo(out);
+        if(SUCCEEDED(h))*sequence=sequence_;
+        return h;
+    }
+};
+}

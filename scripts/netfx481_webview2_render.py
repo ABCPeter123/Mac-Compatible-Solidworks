@@ -77,7 +77,7 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
     if profile in ("dxmt", "dxmt_software"):
         # Diagnostic only, with the authenticated built-in DXMT files in this prefix.
         env["WINEDLLOVERRIDES"] = "d3d11,dxgi,d3d10core,winemetal=b"
-        env["WINEDEBUG"] = "-all,err+dcomp,err+d2d,err+module"
+        env["WINEDEBUG"] = "-all,err+dcomp,warn+dcomp,err+d2d,err+module"
         env["DXMT_LOG_LEVEL"] = "info"
     with tempfile.TemporaryDirectory(prefix="swcompat-ipd-webview-") as directory:
         scratch = Path(directory)
@@ -115,6 +115,16 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
         if profile in ("dxmt", "dxmt_software"):
             signatures = {"DXMT": ("DXMT:", "dxmt:"), "CROSS_PROCESS_WINDOW": ("cross-process swapchain not supported yet",),
                           "COMPOSITION_UNIMPLEMENTED": ("Not implemented",), "METAL_VIEW_FAILURE": ("Failed to create metal view",)}
+            signatures.update({
+                "IOSURFACE_BRIDGE": ("SWCOMPAT_IOSURFACE_BRIDGE_LOAD=PASS",),
+                "IOSURFACE_EXPORT": ("SWCOMPAT_IOSURFACE_EXPORT=PASS",),
+                "IOSURFACE_IMPORT": ("SWCOMPAT_IOSURFACE_IMPORT=PASS",),
+                "IOSURFACE_EXPORT_DESCRIPTOR_REJECTED": ("SWCOMPAT_IOSURFACE_EXPORT_DESCRIPTOR=FAIL",),
+                "IOSURFACE_IMPORT_DESCRIPTOR_REJECTED": ("SWCOMPAT_IOSURFACE_IMPORT_DESCRIPTOR=FAIL",),
+                "IOSURFACE_TEXTURE_FAILURE": ("SWCOMPAT_IOSURFACE_EXPORT_TEXTURE=FAIL", "SWCOMPAT_IOSURFACE_IMPORT_TEXTURE=FAIL"),
+                "IOSURFACE_PORT_FAILURE": ("SWCOMPAT_IOSURFACE_PORT=FAIL", "SWCOMPAT_IOSURFACE_LOOKUP=FAIL"),
+                "COMPOSITION_CPU_TRANSFER": ("SWCOMPAT composition CPU readback PASS.",),
+            })
             for key, patterns in signatures.items():
                 print("Synthetic DXMT evidence", key, "OBSERVED" if any(p in log for p in patterns) else "NOT_OBSERVED")
         for line in log.splitlines():
