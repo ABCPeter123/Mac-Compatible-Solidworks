@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include "../compat/dxmt/composition_frame_queue.hpp"
+#include "../compat/dxmt/composition_swapchain.hpp"
 using Microsoft::WRL::ComPtr;
 using swcompat::CompositionFrameQueue;
 static bool check(const char *name,bool pass){
@@ -30,6 +31,46 @@ static bool pixels(ID3D11Device *dev,ID3D11DeviceContext *ctx,ID3D11Texture2D *t
     }
     ctx->Unmap(staging.Get(),0);return ok;
 }
+static bool swapchain_control(ID3D11Device *dev,ID3D11DeviceContext *ctx){
+    ComPtr<IDXGIDevice> dxgi;ComPtr<IDXGIAdapter> adapter;ComPtr<IDXGIFactory2> factory;
+    if(!check("SWAP_FACTORY",SUCCEEDED(dev->QueryInterface(IID_PPV_ARGS(&dxgi)))&&
+        SUCCEEDED(dxgi->GetAdapter(&adapter))&&SUCCEEDED(adapter->GetParent(IID_PPV_ARGS(&factory)))))return false;
+    DXGI_SWAP_CHAIN_DESC1 desc={};desc.Width=32;desc.Height=32;desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.SampleDesc.Count=1;desc.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT|DXGI_USAGE_SHADER_INPUT;
+    desc.BufferCount=2;desc.Scaling=DXGI_SCALING_STRETCH;desc.SwapEffect=DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+    desc.AlphaMode=DXGI_ALPHA_MODE_PREMULTIPLIED;
+    ComPtr<IDXGISwapChain1> swap;
+    if(!check("SWAP_CREATE",swcompat::CompositionSwapChain::create(factory.Get(),dev,&desc,nullptr,&swap)==S_OK&&swap))return false;
+    ComPtr<swcompat::ICompositionFrameSource> source;
+    ComPtr<IUnknown> identity,other;
+    if(!check("SWAP_IDENTITY",SUCCEEDED(swap.As(&source))&&SUCCEEDED(swap.As(&identity))&&
+        SUCCEEDED(source.As(&other))&&identity.Get()==other.Get()))return false;
+    ComPtr<ID3D11Device> actual;ComPtr<IDXGIFactory2> actualFactory;
+    DXGI_SWAP_CHAIN_DESC1 actualDesc={};
+    if(!check("SWAP_DESCRIPTOR",SUCCEEDED(swap->GetDevice(IID_PPV_ARGS(&actual)))&&actual.Get()==dev&&
+        SUCCEEDED(swap->GetParent(IID_PPV_ARGS(&actualFactory)))&&actualFactory.Get()==factory.Get()&&
+        SUCCEEDED(swap->GetDesc1(&actualDesc))&&actualDesc.Width==32&&actualDesc.Height==32&&actualDesc.BufferCount==2))return false;
+    ComPtr<ID3D11Texture2D> draw,one,two,empty;
+    uint64_t seq=99;UINT count=99;
+    if(!check("SWAP_EMPTY",source->AcquirePresentedFrame(&empty,&seq)==DXGI_ERROR_NOT_FOUND&&
+        !empty&&seq==0&&swap->GetLastPresentCount(&count)==S_OK&&count==0))return false;
+    if(!check("SWAP_BUFFER",swap->GetBuffer(0,IID_PPV_ARGS(&draw))==S_OK&&draw&&
+        swap->GetBuffer(1,IID_PPV_ARGS(&empty))==DXGI_ERROR_INVALID_CALL&&!empty))return false;
+    const float green[]={29.f/255,205.f/255,91.f/255,1},blue[]={19.f/255,83.f/255,147.f/255,1};
+    if(!check("SWAP_PRESENT",paint(dev,ctx,draw.Get(),green)&&swap->Present(0,0)==S_OK&&
+        source->AcquirePresentedFrame(&one,&seq)==S_OK&&seq==1&&pixels(dev,ctx,one.Get(),29,205,91)))return false;
+    if(!check("SWAP_TEST",paint(dev,ctx,draw.Get(),blue)&&swap->Present(0,DXGI_PRESENT_TEST)==S_OK&&
+        swap->GetLastPresentCount(&count)==S_OK&&count==1&&pixels(dev,ctx,one.Get(),29,205,91)))return false;
+    DXGI_PRESENT_PARAMETERS params={};
+    if(!check("SWAP_PRESENT1",swap->Present1(0,0,&params)==S_OK&&
+        source->AcquirePresentedFrame(&two,&seq)==S_OK&&seq==2&&pixels(dev,ctx,two.Get(),19,83,147)&&
+        pixels(dev,ctx,one.Get(),29,205,91)&&swap->GetLastPresentCount(&count)==S_OK&&count==2))return false;
+    if(!check("SWAP_UNSUPPORTED",swap->ResizeBuffers(2,64,64,desc.Format,0)==DXGI_ERROR_UNSUPPORTED&&
+        swap->Present(1,0)==DXGI_ERROR_UNSUPPORTED&&swap->GetLastPresentCount(&count)==S_OK&&count==2))return false;
+    swap.Reset();identity.Reset();other.Reset();source.Reset();
+    return check("SWAP_RETAINED",pixels(dev,ctx,two.Get(),19,83,147));
+}
+
 int main(int argc,char **argv){
     if(argc!=2||(strcmp(argv[1],"warp")&&strcmp(argv[1],"hardware")))return 2;
     const auto type=strcmp(argv[1],"warp")?D3D_DRIVER_TYPE_HARDWARE:D3D_DRIVER_TYPE_WARP;
@@ -61,5 +102,6 @@ int main(int argc,char **argv){
     if(!check("SECOND_PIXELS",pixels(dev.Get(),ctx.Get(),b.Get(),19,83,147)))return 1;
     if(!check("RETAINED_FRAME",pixels(dev.Get(),ctx.Get(),a.Get(),29,205,91)))return 1;
     if(!check("DEVICE_HEALTH",dev->GetDeviceRemovedReason()==S_OK))return 1;
+    if(!swapchain_control(dev.Get(),ctx.Get()))return 1;
     puts("SWCOMPAT_FRAME_RESULT=COMPLETE");fflush(stdout);return 0;
 }

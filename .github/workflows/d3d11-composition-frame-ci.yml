@@ -5,6 +5,7 @@ on:
     paths:
       - 'probes/d3d11_composition_frame_probe.cpp'
       - 'compat/dxmt/composition_frame_queue.hpp'
+      - 'compat/dxmt/composition_swapchain.hpp'
       - 'scripts/d3d11_composition_frame_trial.py'
       - '.github/workflows/d3d11-composition-frame-ci.yml'
       - 'scripts/dxmt_macos_trial.py'
@@ -41,7 +42,7 @@ jobs:
             $lines = & build\d3d11_composition_frame_probe.exe $driver
             $code = $LASTEXITCODE
             $lines | Write-Output
-            if ($code -eq 0 -and $lines -contains 'SWCOMPAT_FRAME_FIRST_PIXELS=PASS' -and $lines -contains 'SWCOMPAT_FRAME_RETAINED_FRAME=PASS' -and $lines -contains 'SWCOMPAT_FRAME_RESULT=COMPLETE') { $passed = $true }
+            if ($code -eq 0 -and $lines -contains 'SWCOMPAT_FRAME_FIRST_PIXELS=PASS' -and $lines -contains 'SWCOMPAT_FRAME_RETAINED_FRAME=PASS' -and $lines -contains 'SWCOMPAT_FRAME_SWAP_RETAINED=PASS' -and $lines -contains 'SWCOMPAT_FRAME_RESULT=COMPLETE') { $passed = $true }
           }
           if (!$passed) { throw "Native composition frame reference not established" }
       - uses: actions/upload-artifact@v4

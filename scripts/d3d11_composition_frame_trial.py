@@ -9,7 +9,7 @@ from scripts.dxmt_macos_trial import main as install_dxmt
 from scripts.netfx481_trial import validate_prefix, wineboot_restart
 from scripts.netfx40_legacy import _terminate_private_setup_wineserver
 
-MARKER = re.compile(r"SWCOMPAT_FRAME_(?:(?:DEVICE|INITIALIZE|EMPTY|DRAW_BUFFER|FIRST_SUBMIT|FIRST_PIXELS|UNSUBMITTED_ISOLATION|TEST_NO_SUBMISSION|INVALID_NO_SUBMISSION|SECOND_SUBMIT|SECOND_PIXELS|RETAINED_FRAME|DEVICE_HEALTH)=(?:PASS|FAIL)|RESULT=COMPLETE)")
+MARKER = re.compile(r"SWCOMPAT_FRAME_(?:(?:DEVICE|INITIALIZE|EMPTY|DRAW_BUFFER|FIRST_SUBMIT|FIRST_PIXELS|UNSUBMITTED_ISOLATION|TEST_NO_SUBMISSION|INVALID_NO_SUBMISSION|SECOND_SUBMIT|SECOND_PIXELS|RETAINED_FRAME|DEVICE_HEALTH|SWAP_FACTORY|SWAP_CREATE|SWAP_IDENTITY|SWAP_DESCRIPTOR|SWAP_EMPTY|SWAP_BUFFER|SWAP_PRESENT|SWAP_TEST|SWAP_PRESENT1|SWAP_UNSUPPORTED|SWAP_RETAINED)=(?:PASS|FAIL)|RESULT=COMPLETE)")
 
 def main():
     root = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
@@ -44,7 +44,7 @@ def main():
                     raw=log.read(262145)
                 lines=raw.decode("ascii","replace").splitlines() if len(raw)<=262144 else []
                 safe=[line for line in lines if MARKER.fullmatch(line)]
-                complete=code==0 and safe.count("SWCOMPAT_FRAME_RESULT=COMPLETE")==1 and all(safe.count("SWCOMPAT_FRAME_"+x+"=PASS")==1 for x in ("DEVICE","INITIALIZE","EMPTY","DRAW_BUFFER","FIRST_SUBMIT","FIRST_PIXELS","UNSUBMITTED_ISOLATION","TEST_NO_SUBMISSION","INVALID_NO_SUBMISSION","SECOND_SUBMIT","SECOND_PIXELS","RETAINED_FRAME","DEVICE_HEALTH"))
+                complete=code==0 and safe.count("SWCOMPAT_FRAME_RESULT=COMPLETE")==1 and all(safe.count("SWCOMPAT_FRAME_"+x+"=PASS")==1 for x in ("DEVICE","INITIALIZE","EMPTY","DRAW_BUFFER","FIRST_SUBMIT","FIRST_PIXELS","UNSUBMITTED_ISOLATION","TEST_NO_SUBMISSION","INVALID_NO_SUBMISSION","SECOND_SUBMIT","SECOND_PIXELS","RETAINED_FRAME","DEVICE_HEALTH","SWAP_FACTORY","SWAP_CREATE","SWAP_IDENTITY","SWAP_DESCRIPTOR","SWAP_EMPTY","SWAP_BUFFER","SWAP_PRESENT","SWAP_TEST","SWAP_PRESENT1","SWAP_UNSUPPORTED","SWAP_RETAINED"))
                 statuses[profile,driver]=complete
                 print("Composition frame",profile,driver,"exit",code,"verified",complete)
                 for line in safe:
