@@ -152,10 +152,12 @@ def main():
                 complete = rc == 0 and all(safe.count("SWCOMPAT_D3D_DCOMPADAPTER_"+x)==1 for x in ("FIRST=MATCH","UNSUBMITTED=MATCH","SECOND=MATCH","RESULT=COMPLETE"))
                 print("Composition adapter window regression:", "PASS" if complete else "FAIL")
             if phase == "cross_process_child":
+                transfer = "SWCOMPAT foreign child transfer PASS." in decoded
+                print("Owner-side child transfer:", "OBSERVED" if transfer else "NOT_OBSERVED")
                 lifecycle = rc == 0 and all(safe.count("SWCOMPAT_CHILD_"+marker)==1 for marker in (
                     "OWNER=SEPARATE_PROCESS", "GPU_TEXTURE=MATCH", "PRESENT=PASS", "RESULT=COMPLETE",
                     "HOST_OWNERSHIP=PASS", "HOST_RESULT=COMPLETE"))
-                complete = lifecycle and native_verified
+                complete = lifecycle and native_verified and (transfer or os.environ.get("SWCOMPAT_BUILD_CHILD_TRANSFER") != "1")
                 print("Cross-process child lifecycle:", "PASS" if lifecycle else "FAIL")
                 print("Cross-process native host pixels:", "PASS" if native_verified else "NOT_VERIFIED")
                 print("Cross-process child composition gate:", "PASS" if complete else "FAIL")
