@@ -95,7 +95,7 @@ struct message_result
             reply->lparam = alloc_handle_no_access_check( current->process, result->frame_section,
                                                          SECTION_QUERY | SECTION_MAP_READ, 0 );
             /* Allocation failure is delivered as a null handle. */
-            if (!reply->lparam) clear_error();
+            if (!reply->lparam) set_error( 0 );
         }
     }
     reply->x      = msg->x;""")
