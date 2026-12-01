@@ -18,11 +18,11 @@ class SamePrefixRenderTests(unittest.TestCase):
 
     def test_receiver_outcomes_are_fixed_and_deduplicated(self):
         log = ("warn:swcompatframe: SWCOMPAT_DCOMP_API=CHILD_RECV_CLIP.\n"
-               "warn:swcompatframe: SWCOMPAT_DCOMP_API=CHILD_RECV_ACK.\n"
+               "warn:swcompatframe: SWCOMPAT_DCOMP_API=CHILD_RECV_RETURN_OK.\n"
                "warn:swcompatframe: SWCOMPAT_DCOMP_API=CHILD_RECV_CLIP.\n"
                "warn:swcompatframe: SWCOMPAT_DCOMP_API=CHILD_RECV_PRIVATE.\n")
         self.assertEqual(compositor_evidence(log)["dcomp_calls"],
-                         ["CHILD_RECV_CLIP", "CHILD_RECV_ACK"])
+                         ["CHILD_RECV_CLIP", "CHILD_RECV_RETURN_OK"])
 
     def test_compositor_evidence_sanitizes_and_bounds_topology(self):
         log = ("SWCOMPAT_WV2_HOST_TOPOLOGY=3,2,1,3,1,0,0\n"

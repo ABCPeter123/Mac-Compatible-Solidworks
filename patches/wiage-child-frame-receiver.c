@@ -24,7 +24,8 @@ enum swcompat_receive_stage
     SWCOMPAT_RECV_DEST_DC,
     SWCOMPAT_RECV_CLIP,
     SWCOMPAT_RECV_BLEND,
-    SWCOMPAT_RECV_ACK
+    SWCOMPAT_RECV_RETURN_OK,
+    SWCOMPAT_RECV_ENTER
 };
 static void swcompat_receive_evidence(enum swcompat_receive_stage stage)
 {
@@ -47,7 +48,8 @@ static void swcompat_receive_evidence(enum swcompat_receive_stage stage)
         "CHILD_RECV_DEST_DC",
         "CHILD_RECV_CLIP",
         "CHILD_RECV_BLEND",
-        "CHILD_RECV_ACK"
+        "CHILD_RECV_RETURN_OK",
+        "CHILD_RECV_ENTER"
     };
     if (!WARN_ON(swcompatframe)) return;
     if (!(__atomic_fetch_or(&seen, 1u << stage, __ATOMIC_RELAXED) & (1u << stage)))
@@ -89,6 +91,7 @@ static LRESULT swcompat_receive_child_frame(HWND root, HWND child, HANDLE sectio
     BOOL ok = FALSE;
     enum swcompat_receive_stage stage = SWCOMPAT_RECV_ROUTE;
     struct macdrv_win_data *data;
+    swcompat_receive_evidence(SWCOMPAT_RECV_ENTER);
     if (!root || !child || root == child || !section ||
             NtUserGetWindowThread(root, &root_pid) != GetCurrentThreadId() ||
             root_pid != GetCurrentProcessId() ||
@@ -170,15 +173,15 @@ static LRESULT swcompat_receive_child_frame(HWND root, HWND child, HANDLE sectio
     if (ok)
     {
         NtGdiFlush();
-        stage = SWCOMPAT_RECV_ACK;
+        stage = SWCOMPAT_RECV_RETURN_OK;
     }
 done:
-    swcompat_receive_evidence(stage);
     if (dst) NtUserReleaseDC(child, dst);
     if (src && previous && previous != HGDI_ERROR) NtGdiSelectBitmap(src, previous);
     if (bitmap) NtGdiDeleteObjectApp(bitmap);
     if (src) NtGdiDeleteObjectApp(src);
     if (view) NtUnmapViewOfSection(GetCurrentProcess(), view);
+    swcompat_receive_evidence(stage);
     return ok ? SWCOMPAT_CHILD_FRAME_MAGIC : 0;
 }
 
