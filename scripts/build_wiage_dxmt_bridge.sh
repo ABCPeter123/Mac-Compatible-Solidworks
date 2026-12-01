@@ -1,5 +1,5 @@
 #!/bin/bash
-# Rebuild only winemac.so against the exact pinned Wiage source.
+# Rebuild the selected matched components against the exact pinned Wiage source.
 set -euo pipefail
 root="$(cd "$RUNNER_TEMP" && pwd -P)"
 src="$root/wiage-dxmt-source"
@@ -52,67 +52,16 @@ mkdir "$build"
  if [ "${SWCOMPAT_BUILD_DCOMP_SURFACE:-0}" = 1 ]; then targets+=(dlls/dcomp/x86_64-windows/dcomp.dll); fi
  make -j"$(sysctl -n hw.ncpu)" "${targets[@]}" >make.log 2>&1 || { tail -120 make.log; exit 1; }
 )
+# Validate every native build product before replacing any component.
 if [ "${SWCOMPAT_BUILD_CHILD_TRANSFER:-0}" = 1 ]; then
-  server="$build/server/wineserver"
-  original_server="$engine/bin/wineserver"
-  test -x "$server" && test -x "$original_server" && test ! -L "$original_server" && test ! -e "$original_server.swcompat-original"
-  lipo "$server" -verify_arch x86_64
-  mv "$original_server" "$original_server.swcompat-original"
-  cp "$server" "$original_server"
-  client="$build/dlls/win32u/win32u.so"
-  original_client="$engine/lib/wine/x86_64-unix/win32u.so"
-  test -f "$client" && test -f "$original_client" && test ! -L "$original_client" && test ! -e "$original_client.swcompat-original"
-  lipo "$client" -verify_arch x86_64
-  mv "$original_client" "$original_client.swcompat-original"
-  cp "$client" "$original_client"
-  echo "Version-matched experimental frame authorization server and dispatch installed"
+  test -x "$build/server/wineserver"
+  lipo "$build/server/wineserver" -verify_arch x86_64
+  lipo "$build/dlls/win32u/win32u.so" -verify_arch x86_64
 fi
 driver="$build/dlls/winemac.drv/winemac.so"
 test -f "$driver"
 lipo "$driver" -verify_arch x86_64
 nm -gU "$driver" | grep ' _macdrv_functions$'
-# Installation is performed only on the disposable engine before Wine starts.
-original="$engine/lib/wine/x86_64-unix/winemac.so"
-test -f "$original" && test ! -e "$original.swcompat-original"
-mv "$original" "$original.swcompat-original"
-cp "$driver" "$original"
-echo "Version-matched experimental Wine Metal bridge installed"
-
-if [ "${SWCOMPAT_BUILD_DCOMP_SURFACE:-0}" = 1 ]; then
-  dll="$build/dlls/dcomp/x86_64-windows/dcomp.dll"
-  original="$engine/lib/wine/x86_64-windows/dcomp.dll"
-  test -f "$dll" && test -f "$original" && test ! -e "$original.swcompat-original"
-  mv "$original" "$original.swcompat-original"
-  cp "$dll" "$original"
-  # Browser differential modifies an already initialized disposable prefix.
-  # Replace its actual x64 built-in copy as well, without following a symlink.
-  python3 - "$original" <<'PY'
-import os, sys, shutil, hashlib
-from pathlib import Path
-from scripts.netfx481_trial import validate_prefix
-root = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
-prefix = root/"netfx40-msxml3-prefix"
-if prefix.exists():
-    validate_prefix(prefix)
-    source = Path(sys.argv[1])
-    dest = prefix/"drive_c/windows/system32/dcomp.dll"
-    backup = dest.with_name(dest.name+".swcompat-original")
-    if not dest.parent.resolve().is_relative_to(prefix) or backup.exists() or backup.is_symlink():
-        raise ValueError("Unsafe private DirectComposition destination")
-    if dest.exists() or dest.is_symlink():
-        dest.rename(backup)
-    try:
-        with source.open("rb") as i, dest.open("xb") as o:
-            shutil.copyfileobj(i,o)
-        with source.open("rb") as i, dest.open("rb") as o:
-            if hashlib.file_digest(i,"sha256").digest() != hashlib.file_digest(o,"sha256").digest():
-                raise ValueError("DirectComposition prefix digest mismatch")
-    except BaseException:
-        dest.unlink(missing_ok=True)
-        if backup.exists() or backup.is_symlink():
-            backup.rename(dest)
-        raise
-    print("Patched x64 DirectComposition prefix copy verified")
-PY
-  echo "Version-matched experimental DirectComposition surface implementation installed"
-fi
+# Caller has quiesced its private prefix. Stage all matched components,
+# including the prefix DComp copy when present, before moving originals.
+python3 -m scripts.install_wiage_matched_components
