@@ -1,8 +1,8 @@
 /* Transfer only a visible descendant owned by this process. The
  * receiving root owner resolves its own clipped child DC. It never paints
  * the root DC directly. The kernel section is read-only in the receiver. */
-/* Bound ancestry and restrict intermediate ownership to either endpoint.
- * No unrelated process may participate in the experimental route. */
+/* Client-side preflight only. The patched server authenticates producer,
+ * receiver, actual ancestry and section before delivery. */
 static BOOL swcompat_child_ancestry(HWND child, HWND root, DWORD child_pid, DWORD root_pid)
 {
     HWND parent = child;
@@ -16,7 +16,7 @@ static BOOL swcompat_child_ancestry(HWND child, HWND root, DWORD child_pid, DWOR
         if (!GetWindowThreadProcessId(parent, &pid))
         { SWCOMPAT_API("CHILD_ANCESTOR_MISSING"); return FALSE; }
         if (pid != child_pid && pid != root_pid)
-        { SWCOMPAT_API("CHILD_THIRD_PROCESS"); return FALSE; }
+            SWCOMPAT_API("CHILD_THIRD_PROCESS");
         if (!IsWindowVisible(parent))
         { SWCOMPAT_API("CHILD_ANCESTOR_HIDDEN"); return FALSE; }
     }
@@ -107,9 +107,8 @@ static BOOL swcompat_send_child_frame(HWND child, HWND root, const D3D11_TEXTURE
     for (y = 0; y < desc->Height; ++y)
         swcompat_copy_bgra_row((BYTE *)(frame + 1) + y * row, (const BYTE *)map->pData + (SIZE_T)y * map->RowPitch, desc->Width, desc->Format, opaque);
     UnmapViewOfFile(frame);
-    /* The receiver duplicates its own read-only handle using normal process
-     * access checks. Never close a remote handle on timeout. No raw pointers
-     * or mapping names are sent. Keep the section alive through the reply. */
+    /* The server retains the actual section and issues a read-only local
+     * handle on dequeue. The sender never opens the receiver process. */
     ok = SendMessageTimeoutW(root, SWCOMPAT_CHILD_FRAME_MESSAGE, (WPARAM)child, (LPARAM)section,
             SMTO_ABORTIFHUNG | SMTO_BLOCK, 100, &reply) && reply == SWCOMPAT_CHILD_FRAME_MAGIC;
     CloseHandle(section);

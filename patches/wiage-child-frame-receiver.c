@@ -1,8 +1,7 @@
 /* Root owner-side transfer. A sender may request a frame only for a
  * visible descendant of this root. No global or arbitrary root drawing.
- * Duplicate a section with normal PROCESS_DUP_HANDLE / SECTION_MAP_READ
- * checks. The copied header and bounds are untrusted; do not dereference
- * sender addresses or close handles in the sender's process. */
+ * The patched server supplies a local read-only section handle, never a
+ * remote handle. The copied header and bounds remain untrusted. */
 static BOOL swcompat_child_ancestry(HWND child, HWND root, DWORD child_pid, DWORD root_pid)
 {
     HWND parent = child;
@@ -14,19 +13,16 @@ static BOOL swcompat_child_ancestry(HWND child, HWND root, DWORD child_pid, DWOR
         if (!parent) return FALSE;
         if (parent == root) return TRUE;
         if (!NtUserGetWindowThread(parent, &pid) ||
-                (pid != child_pid && pid != root_pid) || !NtUserIsWindowVisible(parent)) return FALSE;
+                !NtUserIsWindowVisible(parent)) return FALSE;
     }
     return FALSE;
 }
 
-static LRESULT swcompat_receive_child_frame(HWND root, HWND child, HANDLE remote)
+static LRESULT swcompat_receive_child_frame(HWND root, HWND child, HANDLE section)
 {
     struct swcompat_child_frame frame;
     DWORD root_pid = 0, child_pid = 0;
-    CLIENT_ID id;
-    OBJECT_ATTRIBUTES attr;
     SECTION_BASIC_INFORMATION basic;
-    HANDLE process = NULL, section = NULL;
     void *view = NULL, *bits = NULL;
     SIZE_T view_size = 0, bytes, max_size;
     RECT rect;
@@ -40,24 +36,18 @@ static LRESULT swcompat_receive_child_frame(HWND root, HWND child, HANDLE remote
     DWORD packed_blend;
     BOOL ok = FALSE;
     struct macdrv_win_data *data;
-    if (!root || !child || root == child || !remote ||
+    if (!root || !child || root == child || !section ||
             NtUserGetWindowThread(root, &root_pid) != GetCurrentThreadId() ||
             root_pid != GetCurrentProcessId() ||
             !NtUserGetWindowThread(child, &child_pid) || !child_pid || child_pid == root_pid ||
             NtUserGetAncestor(child, GA_ROOT) != root ||
             !swcompat_child_ancestry(child, root, child_pid, root_pid) ||
-            !NtUserIsWindowVisible(child) || !NtUserIsWindowVisible(root)) return 0;
-    if (!(data = get_win_data(root))) return 0;
+            !NtUserIsWindowVisible(child) || !NtUserIsWindowVisible(root)) goto done;
+    if (!(data = get_win_data(root))) goto done;
     ok = data->cocoa_window != NULL;
     release_win_data(data);
-    if (!ok) return 0;
+    if (!ok) goto done;
     ok = FALSE;
-    InitializeObjectAttributes(&attr, NULL, 0, NULL, NULL);
-    id.UniqueProcess = ULongToHandle(child_pid);
-    id.UniqueThread = NULL;
-    if (NtOpenProcess(&process, PROCESS_DUP_HANDLE, &attr, &id)) goto done;
-    if (NtDuplicateObject(process, remote, GetCurrentProcess(), &section,
-            SECTION_QUERY | SECTION_MAP_READ, 0, 0)) goto done;
     max_size = sizeof(frame) + (SIZE_T)SWCOMPAT_CHILD_FRAME_LIMIT * SWCOMPAT_CHILD_FRAME_LIMIT * 4;
     if (NtQuerySection(section, SectionBasicInformation, &basic, sizeof(basic), NULL) ||
             basic.Size.QuadPart < sizeof(frame) ||
@@ -109,7 +99,6 @@ done:
     if (src) NtGdiDeleteObjectApp(src);
     if (view) NtUnmapViewOfSection(GetCurrentProcess(), view);
     if (section) NtClose(section);
-    if (process) NtClose(process);
     return ok ? SWCOMPAT_CHILD_FRAME_MAGIC : 0;
 }
 
