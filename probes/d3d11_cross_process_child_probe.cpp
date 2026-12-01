@@ -130,16 +130,19 @@ static int child(HWND parent,DWORD expected_pid,bool copy_only){
     if(copy_only){
         if(FAILED(h=visual->SetTransform(static_cast<IDCompositionTransform*>(nullptr))))return fail("TRANSFORM_CLEAR",h);
         puts("SWCOMPAT_CHILD_TRANSFORM_CLEAR=PASS");fflush(stdout);
+        if(FAILED(h=visual->SetOffsetX(12.f))||FAILED(h=visual->SetOffsetY(12.f)))return fail("VISUAL_OFFSET",h);
     }
     if(copy_only){
         // Exercise the actual tree's ownership, not just a root visual.
         // The caller relinquishes its reference before the first Commit.
         ComPtr<IDCompositionVisual2> v2;
         if(FAILED(h=device3->CreateVisual(&v2))||FAILED(h=v2.As(&container))||
+            FAILED(h=container->SetOffsetX(8.f))||FAILED(h=container->SetOffsetY(8.f))||
             FAILED(h=container->AddVisual(visual.Get(),TRUE,nullptr))||
             FAILED(h=target->SetRoot(container.Get())))return fail("TREE",h);
         visual.Reset();
-        puts("SWCOMPAT_CHILD_TREE_CALLER_RELEASED=YES");fflush(stdout);
+        puts("SWCOMPAT_CHILD_TREE_CALLER_RELEASED=YES");
+        puts("SWCOMPAT_CHILD_TRANSLATION=PASS");fflush(stdout);
     }else if(FAILED(h=target->SetRoot(visual.Get())))return fail("VISUAL",h);
     if(FAILED(h=swap->GetBuffer(0,IID_PPV_ARGS(&back))))return fail("BUFFER",h);
     if(copy_only){

@@ -68,7 +68,8 @@ static LRESULT swcompat_receive_child_frame(HWND root, HWND child, HANDLE remote
     memcpy(&frame, view, sizeof(frame));
     if (frame.magic != SWCOMPAT_CHILD_FRAME_MAGIC || frame.child != HandleToUlong(child) ||
             frame.root != HandleToUlong(root) || frame.producer != child_pid ||
-            !frame.width || !frame.height || frame.width > frame.client_width || frame.height > frame.client_height ||
+            !frame.width || !frame.height || frame.x > frame.client_width || frame.y > frame.client_height ||
+            frame.width > frame.client_width - frame.x || frame.height > frame.client_height - frame.y ||
             frame.client_width > SWCOMPAT_CHILD_FRAME_LIMIT || frame.client_height > SWCOMPAT_CHILD_FRAME_LIMIT) goto done;
     bytes = (SIZE_T)frame.width * frame.height * 4;
     if (bytes > view_size - sizeof(frame)) goto done;
@@ -99,7 +100,7 @@ static LRESULT swcompat_receive_child_frame(HWND root, HWND child, HANDLE remote
     dst = NtUserGetDCEx(child, NULL, DCX_CACHE | DCX_USESTYLE | DCX_CLIPSIBLINGS | DCX_CLIPCHILDREN);
     if (!dst) goto done;
     memcpy(&packed_blend, &blend, sizeof(packed_blend));
-    ok = NtGdiAlphaBlend(dst, 0, 0, frame.width, frame.height, src, 0, 0,
+    ok = NtGdiAlphaBlend(dst, frame.x, frame.y, frame.width, frame.height, src, 0, 0,
             frame.width, frame.height, packed_blend, 0);
     if (ok) NtGdiFlush();
 done:

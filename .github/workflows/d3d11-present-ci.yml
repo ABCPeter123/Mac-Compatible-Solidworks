@@ -94,7 +94,7 @@ jobs:
             $lines | Write-Output
             if ($rc -ne 0) { throw "Native child lifecycle failed" }
             if ($mode -eq 'NESTED_COPY') {
-              foreach ($marker in @('TREE_CALLER_RELEASED=YES','TREE_REMOVED=PASS','TRANSFORM_CLEAR=PASS')) {
+              foreach ($marker in @('TREE_CALLER_RELEASED=YES','TREE_REMOVED=PASS','TRANSFORM_CLEAR=PASS','TRANSLATION=PASS')) {
                 if (@($lines | Where-Object { $_ -eq "SWCOMPAT_CHILD_$marker" }).Count -ne 1) { throw "Missing tree lifetime marker" }
               }
             }

@@ -44,7 +44,7 @@ static void swcompat_copy_bgra_row(BYTE *dst, const BYTE *src, UINT width, DXGI_
 }
 
 static BOOL swcompat_send_child_frame(HWND child, HWND root, const D3D11_TEXTURE2D_DESC *desc,
-        const D3D11_MAPPED_SUBRESOURCE *map, BOOL opaque)
+        const D3D11_MAPPED_SUBRESOURCE *map, BOOL opaque, UINT x, UINT dy)
 {
     struct swcompat_child_frame *frame;
     HANDLE section;
@@ -81,7 +81,8 @@ static BOOL swcompat_send_child_frame(HWND child, HWND root, const D3D11_TEXTURE
     if (!GetClientRect(child, &rect) || rect.left || rect.top || rect.right <= 0 || rect.bottom <= 0 ||
             !desc->Width || !desc->Height || desc->Width > SWCOMPAT_CHILD_FRAME_LIMIT ||
             desc->Height > SWCOMPAT_CHILD_FRAME_LIMIT ||
-            desc->Width > (UINT)rect.right || desc->Height > (UINT)rect.bottom ||
+            x > (UINT)rect.right || dy > (UINT)rect.bottom ||
+            desc->Width > (UINT)rect.right - x || desc->Height > (UINT)rect.bottom - dy ||
             rect.right > SWCOMPAT_CHILD_FRAME_LIMIT || rect.bottom > SWCOMPAT_CHILD_FRAME_LIMIT)
     {
         SWCOMPAT_API("CHILD_GEOMETRY_REJECTED");
@@ -104,6 +105,8 @@ static BOOL swcompat_send_child_frame(HWND child, HWND root, const D3D11_TEXTURE
     frame->height = desc->Height;
     frame->client_width = rect.right;
     frame->client_height = rect.bottom;
+    frame->x = x;
+    frame->y = dy;
     for (y = 0; y < desc->Height; ++y)
         swcompat_copy_bgra_row((BYTE *)(frame + 1) + y * row, (const BYTE *)map->pData + (SIZE_T)y * map->RowPitch, desc->Width, desc->Format, opaque);
     UnmapViewOfFile(frame);

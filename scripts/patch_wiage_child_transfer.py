@@ -15,6 +15,8 @@ def main(root):
         (directory / "swcompat_child_frame.h").write_text(common)
     device = dcomp / "device.c"
     window = mac / "window.c"
+    private = dcomp / "dcomp_private.h"
+    private.write_text(once(private.read_text(), "    float offset_x;", "    float offset_x, offset_y;"))
     c = device.read_text()
     m = window.read_text()
     c = once(c, "static BOOL swcompat_composite_readback(", '#include "swcompat_child_frame.h"\n\n' +
@@ -41,15 +43,15 @@ def main(root):
     # CreateSharedBitmap / context-state conversion is unnecessary and may
     # fail before reaching the existing CPU readback fallback.
     c = once(c, "IDXGISurface *surface, ID3D11Device1 *device, ID3D11DeviceContext *context)",
-             "IDXGISurface *surface, ID3D11Device1 *device, ID3D11DeviceContext *context, BOOL opaque)")
+             "IDXGISurface *surface, ID3D11Device1 *device, ID3D11DeviceContext *context, BOOL opaque, UINT x, UINT dy)")
     if c.count("swcompat_composite_readback(target, dxgi_surface, d3d11_device, d3d11_device_context);") != 2:
         raise ValueError("Unexpected legacy readback callers")
     c = c.replace("swcompat_composite_readback(target, dxgi_surface, d3d11_device, d3d11_device_context);",
-                  "swcompat_composite_readback(target, dxgi_surface, d3d11_device, d3d11_device_context, FALSE);")
+                  "swcompat_composite_readback(target, dxgi_surface, d3d11_device, d3d11_device_context, FALSE, 0, 0);")
     c = once(c, "if (desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM || desc.SampleDesc.Count != 1 ||",
              "if ((desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM && desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM) || desc.SampleDesc.Count != 1 ||")
     c = once(c, "swcompat_send_child_frame(target->hwnd, root, &desc, &map);",
-             "swcompat_send_child_frame(target->hwnd, root, &desc, &map, opaque);")
+             "swcompat_send_child_frame(target->hwnd, root, &desc, &map, opaque, x, dy);")
     c = once(c, "memcpy((BYTE *)bits + y * row, (const BYTE *)map.pData + (SIZE_T)y * map.RowPitch, row);",
              "swcompat_copy_bgra_row((BYTE *)bits + y * row, (const BYTE *)map.pData + (SIZE_T)y * map.RowPitch, desc.Width, desc.Format, opaque);")
     c = once(c, "    dst = GetDCEx(target->hwnd, 0, style);\n    if (dst) result = GdiAlphaBlend",
@@ -71,6 +73,8 @@ def main(root):
     }
     else SWCOMPAT_API("READBACK_DC_FAILED");
     if (dst) result = GdiAlphaBlend""")
+    c = once(c, "GdiAlphaBlend(dst, 0, 0, desc.Width, desc.Height,",
+             "GdiAlphaBlend(dst, x, dy, desc.Width, desc.Height,")
     c = once(c, "src, 0, 0, desc.Width, desc.Height, blend);\ndone:",
              "src, 0, 0, desc.Width, desc.Height, blend);\n    if (result) GdiFlush();\ndone:")
     c = once(c, "static HRESULT do_composite(const struct composition_target *target, struct composition_visual *visual)",
@@ -78,7 +82,7 @@ def main(root):
  * snapshots. Use the same checked staging and owner-side transfer path.
  * No drawing buffer is sampled, and the actual transfer result is reported. */
 static BOOL swcompat_composite_copy_only(const struct composition_target *target,
-        IDXGISurface *surface, BOOL opaque)
+        IDXGISurface *surface, BOOL opaque, UINT x, UINT dy)
 {
     ID3D11Device1 *device = NULL;
     ID3D11DeviceContext *context = NULL;
@@ -90,7 +94,7 @@ static BOOL swcompat_composite_copy_only(const struct composition_target *target
     ID3D11Multithread_SetMultithreadProtected(thread, TRUE);
     if (!ID3D11Multithread_GetMultithreadProtected(thread)) goto done;
     ID3D11Multithread_Enter(thread);
-    result = swcompat_composite_readback(target, surface, device, context, opaque);
+    result = swcompat_composite_readback(target, surface, device, context, opaque, x, dy);
     ID3D11Multithread_Leave(thread);
 done:
     if (thread) ID3D11Multithread_Release(thread);
@@ -116,7 +120,28 @@ static HRESULT do_composite(const struct composition_target *target, struct comp
     c = once(c, "                        if (!frame || !sequence) hr = E_FAIL;",
              "                        SWCOMPAT_API(\"PUBLISHED_FRAME_ACQUIRED\");\n                        if (!frame || !sequence) hr = E_FAIL;")
     c = once(c, "        do_composite_dxgi_surface(target, visual, dxgi_surface);",
-             "        if (copy_only) swcompat_composite_copy_only(target, dxgi_surface, opaque);\n        else do_composite_dxgi_surface(target, visual, dxgi_surface);")
+             """        if (copy_only)
+        {
+            /* The compositor lock protects parent links and offsets.
+             * Bounded integral translation only: no scaling or fractional
+             * sampling, no unrelated root painting. */
+            struct composition_visual *ancestor;
+            double x = 0, y = 0;
+            unsigned int depth = 0;
+            for (ancestor = visual; ancestor && depth < 128; ancestor = ancestor->parent, ++depth)
+            {
+                x += ancestor->offset_x;
+                y += ancestor->offset_y;
+            }
+            if (!ancestor && x >= 0 && y >= 0 && x <= 4096 && y <= 4096 &&
+                    x == (UINT)x && y == (UINT)y)
+            {
+                if (x || y) SWCOMPAT_API("COPY_ONLY_TRANSLATED");
+                swcompat_composite_copy_only(target, dxgi_surface, opaque, (UINT)x, (UINT)y);
+            }
+            else SWCOMPAT_API("COPY_ONLY_TRANSLATION_UNSUPPORTED");
+        }
+        else do_composite_dxgi_surface(target, visual, dxgi_surface);""")
     m = once(m, "LRESULT macdrv_WindowMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)",
              '#include "winternl.h"\n#include "swcompat_child_frame.h"\n\n' +
              (patches / "wiage-child-frame-receiver.c").read_text() +
@@ -255,6 +280,26 @@ static void swcompat_api_evidence(LONG *seen, const char *event)
         child_visual_impl->parent = NULL;
         IUnknown_Release(&child_visual_impl->IDCompositionVisualUnknown_iface);
     }""")
+            # Retain finite bounded integral offsets; the private copy-only
+            # renderer composes inherited translation. Other rendering
+            # paths retain their previous limitations.
+            source = once(source,
+                "    visual->offset_x = offset_x;\n    return S_OK;",
+                """    if (!(offset_x >= 0 && offset_x <= 4096) || offset_x != (UINT)offset_x)
+        return E_NOTIMPL;
+    dcomp_lock();
+    visual->offset_x = offset_x;
+    dcomp_unlock();
+    return S_OK;""")
+            source = once(source,
+                '    FIXME("iface %p, offset_y %f stub!\\n", iface, offset_y);\n    return E_NOTIMPL;',
+                """    struct composition_visual *visual = impl_from_IDCompositionVisualUnknown(iface);
+    if (!(offset_y >= 0 && offset_y <= 4096) || offset_y != (UINT)offset_y)
+        return E_NOTIMPL;
+    dcomp_lock();
+    visual->offset_y = offset_y;
+    dcomp_unlock();
+    return S_OK;""")
             # Null restores the only representable transform: identity.
             source = once(source,
                 '    FIXME("iface %p, transform %p stub!\\n", iface, transform);\n    return E_NOTIMPL;',
