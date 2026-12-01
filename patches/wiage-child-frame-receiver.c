@@ -1,7 +1,8 @@
 /* Root owner-side transfer. A sender may request a frame only for a
  * visible descendant of this root. No global or arbitrary root drawing.
  * The patched server supplies a local read-only section handle, never a
- * remote handle. The copied header and bounds remain untrusted. */
+ * remote handle. The dispatch path owns the local handle; this driver
+ * only borrows it. The copied header and bounds remain untrusted. */
 static BOOL swcompat_child_ancestry(HWND child, HWND root, DWORD child_pid, DWORD root_pid)
 {
     HWND parent = child;
@@ -98,7 +99,6 @@ done:
     if (bitmap) NtGdiDeleteObjectApp(bitmap);
     if (src) NtGdiDeleteObjectApp(src);
     if (view) NtUnmapViewOfSection(GetCurrentProcess(), view);
-    if (section) NtClose(section);
     return ok ? SWCOMPAT_CHILD_FRAME_MAGIC : 0;
 }
 

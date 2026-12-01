@@ -9,7 +9,8 @@ import sys
 from scripts.patch_wiage_dcomp_surface import once
 
 def main(root):
-    root = Path(root) / "server"
+    source = Path(root)
+    root = source / "server"
     p = root / "user.h"
     p.write_text(once(p.read_text(), "extern struct thread *get_window_thread( user_handle_t handle );",
         """extern struct thread *get_window_thread( user_handle_t handle );
@@ -143,6 +144,44 @@ struct message_result
         i = block.rindex("    release_object( thread );")
         block = block[:i] + "    if (frame_section) release_object( frame_section );\n" + block[i:]
         s = s[:start] + block + s[end:]
+    p.write_text(s)
+    # Treat local section handles as borrowed only for the authenticated
+    # server-received synchronous message. All other internal dispatch
+    # paths must ignore this message without interpreting its arguments.
+    p = source / "dlls/win32u/message.c"
+    s = p.read_text()
+    s = once(s, "static LRESULT handle_internal_message( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam )\n{",
+        """#define SWCOMPAT_CHILD_FRAME_MESSAGE 0x80001004u
+
+static LRESULT handle_internal_message( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam )
+{
+    if (msg == SWCOMPAT_CHILD_FRAME_MESSAGE) return 0;""")
+    s = once(s, "        case MSG_OTHER_PROCESS:\n            info.flags = ISMEX_SEND;\n            /* unpack_message may have to reallocate */",
+        """        case MSG_OTHER_PROCESS:
+            info.flags = ISMEX_SEND;
+            if (info.msg.message == SWCOMPAT_CHILD_FRAME_MESSAGE)
+            {
+                /* The server allocated this handle only after authenticating
+                 * the real sender and route at dequeue. Bypass general
+                 * user-message unpacking and dispatch; driver borrows the
+                 * handle only for this call, even on malformed content. */
+                HANDLE section = (HANDLE)info.msg.lParam;
+                result = 0;
+                info.prev = thread_info->receive_info;
+                thread_info->receive_info = &info;
+                if (section)
+                {
+                    if (is_current_thread_window( info.msg.hwnd ))
+                        result = user_driver->pWindowMessage( info.msg.hwnd, info.msg.message,
+                                                              info.msg.wParam, info.msg.lParam );
+                    NtClose( section );
+                }
+                if (thread_info->receive_info == &info)
+                    reply_winproc_result( result, info.msg.hwnd, info.msg.message,
+                                          info.msg.wParam, info.msg.lParam );
+                continue;
+            }
+            /* unpack_message may have to reallocate */""")
     p.write_text(s)
 
 if __name__ == "__main__":

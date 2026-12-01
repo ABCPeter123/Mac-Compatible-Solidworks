@@ -285,6 +285,21 @@ static int host(bool nested,bool copy_only=false,bool three=false){
         nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
     if(!w)return fail("HOST_WINDOW",HRESULT_FROM_WIN32(GetLastError()));
     ShowWindow(w,SW_SHOWNORMAL);UpdateWindow(w);pump();
+    wchar_t auth_flag[4]={};
+    if(three&&GetEnvironmentVariableW(L"SWCOMPAT_FRAME_AUTH_CONTROL",auth_flag,4)==1&&auth_flag[0]==L'1'){
+        // Self-owned event must survive an unauthenticated same-thread
+        // private message. Never use a handle belonging to another process.
+        HANDLE sentinel=CreateEventW(nullptr,TRUE,FALSE,nullptr);
+        if(!sentinel)return fail("LOCAL_HANDLE_CREATE",E_FAIL);
+        DWORD_PTR reply=0;
+        SendMessageTimeoutW(w,0x80001004u,reinterpret_cast<WPARAM>(w),
+            reinterpret_cast<LPARAM>(sentinel),SMTO_ABORTIFHUNG|SMTO_BLOCK,1000,&reply);
+        bool intact=reply==0&&SetEvent(sentinel)&&WaitForSingleObject(sentinel,0)==WAIT_OBJECT_0;
+        if(intact)CloseHandle(sentinel);
+        puts(intact?"SWCOMPAT_CHILD_AUTH_LOCAL_HANDLE=PASS":"SWCOMPAT_CHILD_AUTH_LOCAL_HANDLE=FAIL");
+        fflush(stdout);
+        if(!intact)return fail("LOCAL_HANDLE",E_FAIL);
+    }
     HWND parent=w;
     if(nested&&!three){
         parent=CreateWindowExW(0,host_class,L"",WS_CHILD|WS_VISIBLE|WS_CLIPCHILDREN,

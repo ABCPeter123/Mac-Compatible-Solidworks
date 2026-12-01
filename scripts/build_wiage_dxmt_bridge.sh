@@ -48,7 +48,7 @@ mkdir "$build"
   --without-inotify --without-capi --without-v4l2 \
   ac_cv_func_pipe2=no >configure.log 2>&1 || { tail -80 configure.log; exit 1; }
  targets=(dlls/winemac.drv/winemac.so)
- if [ "${SWCOMPAT_BUILD_CHILD_TRANSFER:-0}" = 1 ]; then targets+=(server/wineserver); fi
+ if [ "${SWCOMPAT_BUILD_CHILD_TRANSFER:-0}" = 1 ]; then targets+=(server/wineserver dlls/win32u/win32u.so); fi
  if [ "${SWCOMPAT_BUILD_DCOMP_SURFACE:-0}" = 1 ]; then targets+=(dlls/dcomp/x86_64-windows/dcomp.dll); fi
  make -j"$(sysctl -n hw.ncpu)" "${targets[@]}" >make.log 2>&1 || { tail -120 make.log; exit 1; }
 )
@@ -59,7 +59,13 @@ if [ "${SWCOMPAT_BUILD_CHILD_TRANSFER:-0}" = 1 ]; then
   lipo "$server" -verify_arch x86_64
   mv "$original_server" "$original_server.swcompat-original"
   cp "$server" "$original_server"
-  echo "Version-matched experimental frame authorization server installed"
+  client="$build/dlls/win32u/win32u.so"
+  original_client="$engine/lib/wine/x86_64-unix/win32u.so"
+  test -f "$client" && test -f "$original_client" && test ! -L "$original_client" && test ! -e "$original_client.swcompat-original"
+  lipo "$client" -verify_arch x86_64
+  mv "$original_client" "$original_client.swcompat-original"
+  cp "$client" "$original_client"
+  echo "Version-matched experimental frame authorization server and dispatch installed"
 fi
 driver="$build/dlls/winemac.drv/winemac.so"
 test -f "$driver"
