@@ -556,6 +556,15 @@ int main() {
         pump_for(20000);
     }
 
+    wchar_t phase_flag[4]={};
+    const bool phase_trial=native_trial &&
+        GetEnvironmentVariableW(L"SWCOMPAT_SYNTHETIC_PRESENT_PHASES",phase_flag,4)==1 && phase_flag[0]==L'1';
+    if(phase_trial){
+        // Sample the original armed rAF after the untouched early capture.
+        printf("SWCOMPAT_WV2_HOST_PRE_CANVAS_RAF=%s\n",sample_animation_frames(result->webview.Get()));
+        fflush(stdout);
+    }
+
     // These checks deliberately precede *all* screenshot or GDI readbacks.
     // Explicit separate CPU Canvas profile; the default test remains strict.
     wchar_t cpu_flag[4]={};
@@ -619,8 +628,16 @@ int main() {
     puts("SWCOMPAT_WV2_LAYOUT_PROBE=COMPLETE");
     std::fflush(stdout);
 
+    if(phase_trial){
+        puts("SWCOMPAT_WV2_HOST_NATIVE_PRE_GDI_READY=YES");fflush(stdout);
+        pump_for(20000);
+    }
     // Read the synthetic window only after browser-internal layout diagnostics.
     capture_gdi_diagnostic(window);
+    if(phase_trial){
+        puts("SWCOMPAT_WV2_HOST_NATIVE_POST_GDI_READY=YES");fflush(stdout);
+        pump_for(20000);
+    }
     ComPtr<IStream> png;
     hr = CreateStreamOnHGlobal(nullptr, TRUE, &png);
     if (FAILED(hr) || !png) return fail("PREVIEW_STREAM", FAILED(hr) ? hr : E_POINTER);

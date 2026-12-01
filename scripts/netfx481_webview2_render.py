@@ -125,6 +125,28 @@ def native_late_ready(raw: bytes) -> bool:
     late = b"SWCOMPAT_WV2_HOST_NATIVE_LATE_READY=YES"
     return lines.count(late) == 1 and lines.index(NATIVE_READY) < lines.index(late)
 
+PRESENT_PHASES = (
+    ("early", NATIVE_READY),
+    ("pre_gdi", b"SWCOMPAT_WV2_HOST_NATIVE_PRE_GDI_READY=YES"),
+    ("post_gdi", b"SWCOMPAT_WV2_HOST_NATIVE_POST_GDI_READY=YES"),
+    ("late", b"SWCOMPAT_WV2_HOST_NATIVE_LATE_READY=YES"),
+)
+
+def presentation_phase_ready(raw: bytes, phase: str) -> bool:
+    """Reject missing, duplicate, out-of-order, and superseded phases."""
+    if len(raw) > render.MAX_LOG_BYTES:
+        return False
+    lines = raw.splitlines()
+    positions = []
+    for name, marker in PRESENT_PHASES:
+        if lines.count(marker) != 1:
+            return False
+        positions.append(lines.index(marker))
+        if name == phase:
+            return (positions == sorted(positions)
+                    and not any(m in lines for _, m in PRESENT_PHASES[len(positions):]))
+    return False
+
 def native_stages(raw: bytes) -> list[str]:
     if len(raw) > 65536:
         return []
@@ -158,6 +180,10 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
     env.pop("SWCOMPAT_SYNTHETIC_CPU_CANVAS", None)
     env.pop("SWCOMPAT_SYNTHETIC_NATIVE_CAPTURE", None)
     env.pop("SWCOMPAT_SYNTHETIC_DCOMP_EVIDENCE", None)
+    env.pop("SWCOMPAT_SYNTHETIC_PRESENT_PHASES", None)
+    phase_trial = native_capture is not None and profile in ("dxmt", "dxmt_cpu_canvas")
+    if phase_trial:
+        env["SWCOMPAT_SYNTHETIC_PRESENT_PHASES"] = "1"
     if native_capture is not None:
         if (sys.platform != "darwin" or native_capture.is_symlink() or not native_capture.is_file()
                 or native_capture.name != "metal_window_capture" or not os.access(native_capture, os.X_OK)
@@ -183,12 +209,14 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
     with tempfile.TemporaryDirectory(prefix="swcompat-ipd-webview-") as directory:
         scratch = Path(directory)
         observers = {}
-        statuses = {"early": "NOT_REQUESTED", "late": "NOT_REQUESTED"}
-        capture_stages = {"early": [], "late": []}
+        phases = ("early", "pre_gdi", "post_gdi", "late") if phase_trial else ("early", "late")
+        statuses = dict.fromkeys(phases, "NOT_REQUESTED")
+        capture_stages = {phase: [] for phase in phases}
         # Use a runner-local temporary file with independent read handles for
         # readiness polling, so reads cannot move the writer's file offset.
-        with tempfile.TemporaryFile() as early_log, tempfile.TemporaryFile() as late_log, (scratch / "probe-private.log").open("w+b") as output:
-            capture_logs = {"early": early_log, "late": late_log}
+        with tempfile.TemporaryFile() as early_log, tempfile.TemporaryFile() as pre_gdi_log, tempfile.TemporaryFile() as post_gdi_log, tempfile.TemporaryFile() as late_log, (scratch / "probe-private.log").open("w+b") as output:
+            capture_logs = {"early": early_log, "pre_gdi": pre_gdi_log,
+                            "post_gdi": post_gdi_log, "late": late_log}
             try:
                 command = [str(wine.resolve()), str(probe.resolve())]
                 if native_capture is None:
@@ -202,15 +230,28 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
                     with subprocess.Popen(command, cwd=scratch, env=env, stdin=subprocess.DEVNULL,
                                           stdout=output, stderr=subprocess.STDOUT) as process:
                         try:
-                            # Keep the original overall process deadline. The
-                            # late window does not extend a failed navigation.
-                            while process.poll() is None and time.monotonic()-start < 270:
+                            # Two extra 20-second synthetic capture windows.
+                            # Navigation and callback deadlines are unchanged.
+                            budget = 310 if phase_trial else 270
+                            while process.poll() is None and time.monotonic()-start < budget:
                                 with (scratch / "probe-private.log").open("rb") as reader:
                                     partial = reader.read(render.MAX_LOG_BYTES + 1)
                                 if len(partial) > render.MAX_LOG_BYTES:
                                     break
-                                for phase, ready in (("early", native_ready), ("late", native_late_ready)):
-                                    if statuses[phase] == "READY_NOT_OBSERVED" and ready(partial):
+                                if phase_trial:
+                                    lines = partial.splitlines()
+                                    for index, (phase, marker) in enumerate(PRESENT_PHASES):
+                                        if any(m in lines for _, m in PRESENT_PHASES[index+1:]):
+                                            if statuses[phase] == "READY_NOT_OBSERVED":
+                                                statuses[phase] = "PHASE_MISSED"
+                                            elif statuses[phase] == "STARTED" and observers[phase].poll() is None:
+                                                observers[phase].kill()
+                                                observers[phase].wait()
+                                                statuses[phase] = "PHASE_OVERLAP"
+                                for phase in phases:
+                                    ready = (presentation_phase_ready(partial, phase) if phase_trial else
+                                             (native_ready(partial) if phase == "early" else native_late_ready(partial)))
+                                    if statuses[phase] == "READY_NOT_OBSERVED" and ready:
                                         try:
                                             observers[phase] = subprocess.Popen([str(native_capture.resolve()), "--browser-control"],
                                                 stdin=subprocess.DEVNULL, stdout=capture_logs[phase], stderr=subprocess.DEVNULL)
@@ -220,7 +261,7 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
                                 if all(v != "READY_NOT_OBSERVED" for v in statuses.values()):
                                     break
                                 time.sleep(0.25)
-                            code = process.wait(timeout=max(0.1, 270-(time.monotonic()-start)))
+                            code = process.wait(timeout=max(0.1, budget-(time.monotonic()-start)))
                         except (OSError, subprocess.TimeoutExpired):
                             process.kill()
                             process.wait()
@@ -229,6 +270,8 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
                 code = 124
             finally:
                 for phase, observer in observers.items():
+                    if statuses[phase] == "PHASE_OVERLAP":
+                        continue
                     try:
                         native_code = observer.wait(timeout=5)
                         capture_logs[phase].seek(0)
@@ -304,6 +347,16 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
             result["late_native_window_pixels"] = ("VERIFIED" if code==0 and native_late_ready(raw)
                 and result["browser_screenshot_api"]=="VERIFIED" and statuses["late"]=="MATCH" else "NOT_VERIFIED")
             result["late_request_animation_frame"] = late_raf[0] if len(late_raf)==1 else "UNKNOWN"
+            if phase_trial:
+                pre_raf = re.findall(r"^SWCOMPAT_WV2_HOST_PRE_CANVAS_RAF=(TICKED|STALLED|UNKNOWN)\r?$", log, re.M)
+                result["pre_canvas_request_animation_frame"] = pre_raf[0] if len(pre_raf)==1 and code!=124 else "UNKNOWN"
+                result["presentation_phase_diagnostics"] = {
+                    phase: {"status": statuses[phase], "stages": capture_stages[phase]}
+                    for phase in ("pre_gdi", "post_gdi")
+                }
+                print("Synthetic presentation phases", profile,
+                      result["pre_canvas_request_animation_frame"],
+                      json.dumps(result["presentation_phase_diagnostics"], sort_keys=True))
             result["compositor_evidence"] = compositor_evidence(log)
             print("Synthetic compositor evidence", profile, json.dumps(result["compositor_evidence"], sort_keys=True))
             print("Synthetic native observer stages", profile, ",".join(stages) or "NONE")

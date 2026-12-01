@@ -7,6 +7,9 @@ on:
       - 'patches/wiage-child-frame-sender.c'
       - 'patches/wiage-child-frame-receiver.c'
       - 'scripts/patch_wiage_child_transfer.py'
+      - 'probes/webview2_render_probe.cpp'
+      - 'scripts/netfx481_webview2_render.py'
+      - 'tests/test_netfx481_webview2_render.py'
   workflow_dispatch:
   pull_request:
     paths:
@@ -116,6 +119,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Test fixed-marker presentation phase classification
+        run: python3 -m unittest discover -s tests -p test_netfx481_webview2_render.py
       - uses: actions/download-artifact@v4
         with:
           name: wiage-webview2-self-authored-and-digest

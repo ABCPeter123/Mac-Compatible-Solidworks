@@ -1,7 +1,7 @@
 from pathlib import Path
 import unittest
 
-from scripts.netfx481_webview2_render import measure, PROFILES, native_result, native_ready, native_stages, compositor_evidence, native_late_ready
+from scripts.netfx481_webview2_render import measure, PROFILES, native_result, native_ready, native_stages, compositor_evidence, native_late_ready, presentation_phase_ready, PRESENT_PHASES
 
 
 class SamePrefixRenderTests(unittest.TestCase):
@@ -44,6 +44,19 @@ class SamePrefixRenderTests(unittest.TestCase):
         self.assertTrue(native_late_ready(early + late))
         for raw in (late, late + early, early + early + late, early + late + late, early + b"prefix:" + late):
             self.assertFalse(native_late_ready(raw))
+
+    def test_presentation_phases_require_unique_ordered_unsuperseded_markers(self):
+        markers = [marker + b"\n" for _, marker in PRESENT_PHASES]
+        for i, (phase, _) in enumerate(PRESENT_PHASES):
+            self.assertTrue(presentation_phase_ready(b"".join(markers[:i+1]), phase))
+            self.assertFalse(presentation_phase_ready(b"".join(markers[:i]), phase))
+            self.assertFalse(presentation_phase_ready(b"".join(markers[:i+1]) + markers[i], phase))
+            if i < len(markers)-1:
+                self.assertFalse(presentation_phase_ready(b"".join(markers[:i+2]), phase))
+            if i:
+                self.assertFalse(presentation_phase_ready(markers[i] + b"".join(markers[:i]), phase))
+        self.assertFalse(presentation_phase_ready(b"prefix:" + markers[0], "early"))
+        self.assertFalse(presentation_phase_ready(b"".join(markers), "unknown"))
 
     def test_native_capture_requires_single_successful_fixed_marker(self):
         valid = b'SWCOMPAT_CAPTURE_STAGE=PIXEL_READBACK\nSWCOMPAT_NATIVE_WINDOW=MATCH\n'
