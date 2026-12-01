@@ -31,6 +31,7 @@ static LRESULT swcompat_receive_child_frame(HWND root, HWND child, HANDLE remote
     SIZE_T view_size = 0, bytes, max_size;
     RECT rect;
     UINT dpi;
+    DWORD current_pid;
     BITMAPINFO info = {0};
     HDC src = NULL, dst = NULL;
     HBITMAP bitmap = NULL;
@@ -67,13 +68,13 @@ static LRESULT swcompat_receive_child_frame(HWND root, HWND child, HANDLE remote
     memcpy(&frame, view, sizeof(frame));
     if (frame.magic != SWCOMPAT_CHILD_FRAME_MAGIC || frame.child != HandleToUlong(child) ||
             frame.root != HandleToUlong(root) || frame.producer != child_pid ||
-            !frame.width || !frame.height || frame.width > SWCOMPAT_CHILD_FRAME_LIMIT ||
-            frame.height > SWCOMPAT_CHILD_FRAME_LIMIT) goto done;
+            !frame.width || !frame.height || frame.width > frame.client_width || frame.height > frame.client_height ||
+            frame.client_width > SWCOMPAT_CHILD_FRAME_LIMIT || frame.client_height > SWCOMPAT_CHILD_FRAME_LIMIT) goto done;
     bytes = (SIZE_T)frame.width * frame.height * 4;
     if (bytes > view_size - sizeof(frame)) goto done;
     dpi = NtUserGetDpiForWindow(child);
     if (!dpi || !NtUserGetClientRect(child, &rect, dpi) || rect.left || rect.top ||
-            rect.right != frame.width || rect.bottom != frame.height) goto done;
+            rect.right != frame.client_width || rect.bottom != frame.client_height) goto done;
     info.bmiHeader.biSize = sizeof(info.bmiHeader);
     info.bmiHeader.biWidth = frame.width;
     info.bmiHeader.biHeight = -(LONG)frame.height;
@@ -89,10 +90,12 @@ static LRESULT swcompat_receive_child_frame(HWND root, HWND child, HANDLE remote
     /* Revalidate immediately before drawing. The server computes the
      * child's visible region, origin and clipping, while the actual root
      * backing surface now belongs to this process. Never use a root DC. */
-    if (!NtUserGetWindowThread(child, &dpi) || dpi != child_pid ||
+    if (!NtUserGetWindowThread(child, &current_pid) || current_pid != child_pid ||
             NtUserGetAncestor(child, GA_ROOT) != root ||
             !swcompat_child_ancestry(child, root, child_pid, root_pid) ||
-            !NtUserIsWindowVisible(child)) goto done;
+            !NtUserIsWindowVisible(child) || NtUserGetDpiForWindow(child) != dpi ||
+            !NtUserGetClientRect(child, &rect, dpi) ||
+            rect.left || rect.top || rect.right != frame.client_width || rect.bottom != frame.client_height) goto done;
     dst = NtUserGetDCEx(child, NULL, DCX_CACHE | DCX_USESTYLE | DCX_CLIPSIBLINGS | DCX_CLIPCHILDREN);
     if (!dst) goto done;
     memcpy(&packed_blend, &blend, sizeof(packed_blend));

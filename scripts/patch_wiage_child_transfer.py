@@ -30,10 +30,12 @@ def main(root):
         if (root && root != target->hwnd && GetWindowThreadProcessId(root, &pid) &&
                 pid != GetCurrentProcessId())
         {
+            SWCOMPAT_API("READBACK_FOREIGN_ROOT");
             result = swcompat_send_child_frame(target->hwnd, root, &desc, &map);
             goto done;
         }
     }
+    SWCOMPAT_API("READBACK_LOCAL_ROOT");
     info.bmiHeader.biSize = sizeof(info.bmiHeader);""")
     # The copy-only composition frames are not shader resources. A D2D
     # CreateSharedBitmap / context-state conversion is unnecessary and may
@@ -50,6 +52,25 @@ def main(root):
              "swcompat_send_child_frame(target->hwnd, root, &desc, &map, opaque);")
     c = once(c, "memcpy((BYTE *)bits + y * row, (const BYTE *)map.pData + (SIZE_T)y * map.RowPitch, row);",
              "swcompat_copy_bgra_row((BYTE *)bits + y * row, (const BYTE *)map.pData + (SIZE_T)y * map.RowPitch, desc.Width, desc.Format, opaque);")
+    c = once(c, "    dst = GetDCEx(target->hwnd, 0, style);\n    if (dst) result = GdiAlphaBlend",
+             """    if (!target->hwnd || !IsWindowVisible(target->hwnd))
+    {
+        SWCOMPAT_API("READBACK_TARGET_HIDDEN");
+        goto done;
+    }
+    dst = GetDCEx(target->hwnd, 0, style);
+    if (dst)
+    {
+        RECT clip;
+        int kind = GetClipBox(dst, &clip);
+        if (kind == ERROR || kind == NULLREGION)
+        {
+            SWCOMPAT_API("READBACK_CLIP_EMPTY");
+            goto done;
+        }
+    }
+    else SWCOMPAT_API("READBACK_DC_FAILED");
+    if (dst) result = GdiAlphaBlend""")
     c = once(c, "src, 0, 0, desc.Width, desc.Height, blend);\ndone:",
              "src, 0, 0, desc.Width, desc.Height, blend);\n    if (result) GdiFlush();\ndone:")
     c = once(c, "static HRESULT do_composite(const struct composition_target *target, struct composition_visual *visual)",
@@ -234,6 +255,12 @@ static void swcompat_api_evidence(LONG *seen, const char *event)
         child_visual_impl->parent = NULL;
         IUnknown_Release(&child_visual_impl->IDCompositionVisualUnknown_iface);
     }""")
+            # Null restores the only representable transform: identity.
+            source = once(source,
+                '    FIXME("iface %p, transform %p stub!\\n", iface, transform);\n    return E_NOTIMPL;',
+                '    if (!transform)\n    {\n        SWCOMPAT_API("TRANSFORM_CLEAR");\n        return S_OK;\n    }\n'
+                '    SWCOMPAT_API("TRANSFORM_OBJECT_UNSUPPORTED");\n'
+                '    FIXME("iface %p, transform %p stub!\\n", iface, transform);\n    return E_NOTIMPL;')
             # The pinned compositor has no supported non-null clip setter.
             # NULL restores the only representable state: no clipping.
             # Never accept a non-null clip that would not actually be applied.

@@ -41,7 +41,7 @@ static int child(HWND parent,DWORD expected_pid,bool copy_only){
     HWND root=GetAncestor(parent,GA_ROOT);
     bool nested=root!=parent;
     if(!root||!IsWindow(root))return fail("ROOT",E_FAIL);
-    HWND w=CreateWindowExW(0,child_class,L"",WS_CHILD|WS_VISIBLE,nested?80:120,nested?50:80,240,160,
+    HWND w=CreateWindowExW(0,child_class,L"",WS_CHILD|WS_VISIBLE,nested?80:120,nested?50:80,copy_only?260:240,copy_only?180:160,
                            parent,nullptr,GetModuleHandleW(nullptr),nullptr);
     if(!w)return fail("CHILD_CREATE",HRESULT_FROM_WIN32(GetLastError()));
     DWORD child_owner=0;GetWindowThreadProcessId(w,&child_owner);
@@ -127,6 +127,10 @@ static int child(HWND parent,DWORD expected_pid,bool copy_only){
     }else if(FAILED(h=comp->CreateVisual(&visual)))return fail("VISUAL_CREATE",h);
     ComPtr<IDCompositionVisual> container;
     if(FAILED(h=visual->SetContent(swap.Get())))return fail("VISUAL_CONTENT",h);
+    if(copy_only){
+        if(FAILED(h=visual->SetTransform(static_cast<IDCompositionTransform*>(nullptr))))return fail("TRANSFORM_CLEAR",h);
+        puts("SWCOMPAT_CHILD_TRANSFORM_CLEAR=PASS");fflush(stdout);
+    }
     if(copy_only){
         // Exercise the actual tree's ownership, not just a root visual.
         // The caller relinquishes its reference before the first Commit.

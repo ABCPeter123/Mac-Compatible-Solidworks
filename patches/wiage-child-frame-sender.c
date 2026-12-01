@@ -53,24 +53,37 @@ static BOOL swcompat_send_child_frame(HWND child, HWND root, const D3D11_TEXTURE
             GetAncestor(child, GA_ROOT) != root || !IsWindowVisible(child) ||
             !GetWindowThreadProcessId(child, &child_pid) || child_pid != GetCurrentProcessId() ||
             !GetWindowThreadProcessId(root, &root_pid) || root_pid == child_pid ||
-            !swcompat_child_ancestry(child, root, child_pid, root_pid) ||
-            !GetClientRect(child, &rect) || rect.left || rect.top ||
-            desc->Width != (UINT)rect.right || desc->Height != (UINT)rect.bottom ||
+            !swcompat_child_ancestry(child, root, child_pid, root_pid))
+    {
+        SWCOMPAT_API("CHILD_ROUTE_REJECTED");
+        return FALSE;
+    }
+    if (!GetClientRect(child, &rect) || rect.left || rect.top || rect.right <= 0 || rect.bottom <= 0 ||
             !desc->Width || !desc->Height || desc->Width > SWCOMPAT_CHILD_FRAME_LIMIT ||
-            desc->Height > SWCOMPAT_CHILD_FRAME_LIMIT) return FALSE;
+            desc->Height > SWCOMPAT_CHILD_FRAME_LIMIT ||
+            desc->Width > (UINT)rect.right || desc->Height > (UINT)rect.bottom ||
+            rect.right > SWCOMPAT_CHILD_FRAME_LIMIT || rect.bottom > SWCOMPAT_CHILD_FRAME_LIMIT)
+    {
+        SWCOMPAT_API("CHILD_GEOMETRY_REJECTED");
+        return FALSE;
+    }
+    if (desc->Width != (UINT)rect.right || desc->Height != (UINT)rect.bottom)
+        SWCOMPAT_API("CHILD_SUBSIZE_FRAME");
     row = (SIZE_T)desc->Width * 4;
     if (!map->pData || map->RowPitch < row) return FALSE;
     total = sizeof(*frame) + row * desc->Height;
     section = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, (DWORD)total, NULL);
-    if (!section) return FALSE;
+    if (!section) { SWCOMPAT_API("CHILD_SECTION_FAILED"); return FALSE; }
     frame = MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, total);
-    if (!frame) { CloseHandle(section); return FALSE; }
+    if (!frame) { SWCOMPAT_API("CHILD_SECTION_FAILED"); CloseHandle(section); return FALSE; }
     frame->magic = SWCOMPAT_CHILD_FRAME_MAGIC;
     frame->child = HandleToUlong(child);
     frame->root = HandleToUlong(root);
     frame->producer = child_pid;
     frame->width = desc->Width;
     frame->height = desc->Height;
+    frame->client_width = rect.right;
+    frame->client_height = rect.bottom;
     for (y = 0; y < desc->Height; ++y)
         swcompat_copy_bgra_row((BYTE *)(frame + 1) + y * row, (const BYTE *)map->pData + (SIZE_T)y * map->RowPitch, desc->Width, desc->Format, opaque);
     UnmapViewOfFile(frame);
@@ -80,6 +93,7 @@ static BOOL swcompat_send_child_frame(HWND child, HWND root, const D3D11_TEXTURE
     ok = SendMessageTimeoutW(root, SWCOMPAT_CHILD_FRAME_MESSAGE, (WPARAM)child, (LPARAM)section,
             SMTO_ABORTIFHUNG | SMTO_BLOCK, 100, &reply) && reply == SWCOMPAT_CHILD_FRAME_MAGIC;
     CloseHandle(section);
+    if (!ok) SWCOMPAT_API("CHILD_RECEIVER_FAILED");
     WARN("SWCOMPAT foreign child transfer %s.\n", ok ? "PASS" : "FAIL");
     return ok;
 }
