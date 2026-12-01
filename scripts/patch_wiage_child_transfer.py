@@ -42,7 +42,17 @@ def main(root):
                     *release_lock = NULL;
                     SWCOMPAT_API("READBACK_UNLOCK_BEFORE_DELIVERY");
                 }
-                result = swcompat_deliver_child_frame(target->hwnd, root, section);
+                if (batch && swcompat_queue_child_frame(batch, target->hwnd, root, section,
+                        sizeof(struct swcompat_child_frame) + row * desc.Height))
+                {
+                    *deferred = TRUE;
+                    result = TRUE; /* queued, not yet acknowledged */
+                }
+                else
+                {
+                    if (batch) SWCOMPAT_API("CHILD_DELIVERY_BATCH_FULL");
+                    result = swcompat_deliver_child_frame(target->hwnd, root, section);
+                }
             }
             goto done;
         }
@@ -53,11 +63,11 @@ def main(root):
     # CreateSharedBitmap / context-state conversion is unnecessary and may
     # fail before reaching the existing CPU readback fallback.
     c = once(c, "IDXGISurface *surface, ID3D11Device1 *device, ID3D11DeviceContext *context)",
-             "IDXGISurface *surface, ID3D11Device1 *device, ID3D11DeviceContext *context, BOOL opaque, ID3D11Multithread **release_lock)")
+             "IDXGISurface *surface, ID3D11Device1 *device, ID3D11DeviceContext *context, BOOL opaque, ID3D11Multithread **release_lock, struct swcompat_delivery_batch *batch, BOOL *deferred)")
     if c.count("swcompat_composite_readback(target, dxgi_surface, d3d11_device, d3d11_device_context);") != 2:
         raise ValueError("Unexpected legacy readback callers")
     c = c.replace("swcompat_composite_readback(target, dxgi_surface, d3d11_device, d3d11_device_context);",
-                  "swcompat_composite_readback(target, dxgi_surface, d3d11_device, d3d11_device_context, FALSE, NULL);")
+                  "swcompat_composite_readback(target, dxgi_surface, d3d11_device, d3d11_device_context, FALSE, NULL, NULL, NULL);")
     c = once(c, "if (desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM || desc.SampleDesc.Count != 1 ||",
              "if ((desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM && desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM) || desc.SampleDesc.Count != 1 ||")
     # The section owns copied bytes; the GPU map is closed before delivery.
@@ -98,12 +108,12 @@ def main(root):
  * snapshots. Use the same checked staging and owner-side transfer path.
  * No drawing buffer is sampled, and the actual transfer result is reported. */
 static BOOL swcompat_composite_copy_only(const struct composition_target *target,
-        IDXGISurface *surface, BOOL opaque)
+        IDXGISurface *surface, BOOL opaque, struct swcompat_delivery_batch *batch)
 {
     ID3D11Device1 *device = NULL;
     ID3D11DeviceContext *context = NULL;
     ID3D11Multithread *thread = NULL, *held = NULL;
-    BOOL result = FALSE;
+    BOOL result = FALSE, deferred = FALSE;
     if (FAILED(IDXGISurface_GetDevice(surface, &IID_ID3D11Device1, (void **)&device))) goto done;
     ID3D11Device1_GetImmediateContext(device, &context);
     if (!context || FAILED(ID3D11DeviceContext_QueryInterface(context, &IID_ID3D11Multithread, (void **)&thread))) goto done;
@@ -111,7 +121,7 @@ static BOOL swcompat_composite_copy_only(const struct composition_target *target
     if (!ID3D11Multithread_GetMultithreadProtected(thread)) goto done;
     ID3D11Multithread_Enter(thread);
     held = thread;
-    result = swcompat_composite_readback(target, surface, device, context, opaque, &held);
+    result = swcompat_composite_readback(target, surface, device, context, opaque, &held, batch, &deferred);
     /* Failed preparation still owns the lock. Successful preparation has
      * already unmapped and released it before any blocking window delivery. */
     if (held) ID3D11Multithread_Leave(held);
@@ -119,8 +129,11 @@ done:
     if (thread) ID3D11Multithread_Release(thread);
     if (context) ID3D11DeviceContext_Release(context);
     if (device) ID3D11Device1_Release(device);
-    if (result) SWCOMPAT_API("COPY_ONLY_TRANSFER_OK");
-    else SWCOMPAT_API("COPY_ONLY_TRANSFER_FAILED");
+    if (!deferred)
+    {
+        if (result) SWCOMPAT_API("COPY_ONLY_TRANSFER_OK");
+        else SWCOMPAT_API("COPY_ONLY_TRANSFER_FAILED");
+    }
     return result;
 }
 
@@ -139,7 +152,25 @@ static HRESULT do_composite(const struct composition_target *target, struct comp
     c = once(c, "                        if (!frame || !sequence) hr = E_FAIL;",
              "                        SWCOMPAT_API(\"PUBLISHED_FRAME_ACQUIRED\");\n                        if (!frame || !sequence) hr = E_FAIL;")
     c = once(c, "        do_composite_dxgi_surface(target, visual, dxgi_surface);",
-             "        if (copy_only) swcompat_composite_copy_only(target, dxgi_surface, opaque);\n        else do_composite_dxgi_surface(target, visual, dxgi_surface);")
+             "        if (copy_only) swcompat_composite_copy_only(target, dxgi_surface, opaque, batch);\n        else do_composite_dxgi_surface(target, visual, dxgi_surface);")
+    # Only the compositor's bounded, single-content trees defer delivery.
+    # All mixed/shared trees and legacy paths retain their original ordering.
+    c = once(c, "static HRESULT do_composite(const struct composition_target *target, struct composition_visual *visual)",
+             "static HRESULT do_composite(const struct composition_target *target, struct composition_visual *visual, struct swcompat_delivery_batch *batch)")
+    c = once(c, "do_composite(target, root);", "do_composite(target, root, batch);")
+    c = once(c, "do_composite(target, child_visual);", "do_composite(target, child_visual, batch);")
+    c = once(c, "    while (TRUE)\n    {\n        dcomp_lock();\n\n        count = 0;",
+             "    while (TRUE)\n    {\n        struct swcompat_delivery_batch batch = {0};\n        dcomp_lock();\n\n        count = 0;")
+    c = once(c, "            visual = impl_from_IDCompositionVisual(target->root);\n            if (SUCCEEDED(do_composite(target, visual)))",
+             """            UINT budget = 128, contents = 0;
+            BOOL defer;
+            visual = impl_from_IDCompositionVisual(target->root);
+            defer = swcompat_single_content_tree(visual, &budget, &contents, 0) && contents == 1;
+            if (SUCCEEDED(do_composite(target, visual, defer ? &batch : NULL)))""")
+    c = once(c, "            device->thread_exited = TRUE;\n            dcomp_unlock();\n            break;",
+             "            device->thread_exited = TRUE;\n            dcomp_unlock();\n            while (batch.count) CloseHandle(batch.frames[--batch.count].section);\n            break;")
+    c = once(c, "        dcomp_unlock();\n\n        if (device->exit_thread)",
+             "        dcomp_unlock();\n        swcompat_drain_child_frames(&batch);\n\n        if (device->exit_thread)")
     m = once(m, "LRESULT macdrv_WindowMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)",
              '#include "winternl.h"\n#include "swcompat_child_frame.h"\n\n' +
              (patches / "wiage-child-frame-receiver.c").read_text() +

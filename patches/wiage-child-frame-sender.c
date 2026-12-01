@@ -136,3 +136,61 @@ static BOOL swcompat_deliver_child_frame(HWND child, HWND root, HANDLE section)
     return ok;
 }
 
+
+/* One bounded batch per compositor iteration. Only independent section
+ * handles and canonical HWNDs survive the tree lock; no visual or target
+ * pointers escape it. The server revalidates the live window route. */
+#define SWCOMPAT_DELIVERY_BATCH_LIMIT 8
+#define SWCOMPAT_DELIVERY_BYTE_LIMIT ((SIZE_T)4096 * 4096 * 4 + 32)
+struct swcompat_delivery_batch
+{
+    UINT count;
+    SIZE_T bytes;
+    struct { HWND child, root; HANDLE section; } frames[SWCOMPAT_DELIVERY_BATCH_LIMIT];
+};
+
+static BOOL swcompat_queue_child_frame(struct swcompat_delivery_batch *batch,
+        HWND child, HWND root, HANDLE section, SIZE_T bytes)
+{
+    UINT i;
+    if (!batch || batch->count >= SWCOMPAT_DELIVERY_BATCH_LIMIT ||
+            bytes > SWCOMPAT_DELIVERY_BYTE_LIMIT - batch->bytes) return FALSE;
+    i = batch->count++;
+    batch->bytes += bytes;
+    batch->frames[i].child = child;
+    batch->frames[i].root = root;
+    batch->frames[i].section = section;
+    return TRUE;
+}
+
+static void swcompat_drain_child_frames(struct swcompat_delivery_batch *batch)
+{
+    UINT i;
+    for (i = 0; i < batch->count; ++i)
+    {
+        BOOL ok;
+        SWCOMPAT_API("READBACK_TREE_UNLOCK_BEFORE_DELIVERY");
+        ok = swcompat_deliver_child_frame(batch->frames[i].child, batch->frames[i].root,
+                batch->frames[i].section);
+        if (ok) SWCOMPAT_API("COPY_ONLY_TRANSFER_OK");
+        else SWCOMPAT_API("COPY_ONLY_TRANSFER_FAILED");
+    }
+    batch->count = 0;
+    batch->bytes = 0;
+}
+
+/* Do not reorder a mixed-content or shared visual tree. Only a bounded
+ * tree containing exactly one content visual may defer delivery. */
+static BOOL swcompat_single_content_tree(struct composition_visual *visual,
+        UINT *budget, UINT *contents, UINT depth)
+{
+    struct composition_visual *child;
+    if (!*budget || depth >= 128 || visual->shared_visual_handle) return FALSE;
+    --*budget;
+    if (visual->content && ++*contents > 1) return FALSE;
+    LIST_FOR_EACH_ENTRY(child, &visual->child_visuals, struct composition_visual, entry)
+    {
+        if (!swcompat_single_content_tree(child, budget, contents, depth + 1)) return FALSE;
+    }
+    return TRUE;
+}

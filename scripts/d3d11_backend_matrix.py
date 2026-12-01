@@ -188,7 +188,9 @@ def main():
                     print("Subsize native transfer and identity transform:", "PASS" if subsize else "FAIL")
                     lock_scope = "SWCOMPAT_DCOMP_API=READBACK_UNLOCK_BEFORE_DELIVERY." in decoded
                     print("GPU lock released before child delivery:", "PASS" if lock_scope else "FAIL")
-                    complete = complete and direct_copy and retained and subsize and lock_scope
+                    tree_scope = "SWCOMPAT_DCOMP_API=READBACK_TREE_UNLOCK_BEFORE_DELIVERY." in decoded
+                    print("Composition tree lock released before child delivery:", "PASS" if tree_scope else "FAIL")
+                    complete = complete and direct_copy and retained and subsize and lock_scope and tree_scope
                 if phase == "cross_process_three":
                     three = safe.count("SWCOMPAT_CHILD_MIDDLE_RESULT=COMPLETE")==1 and "SWCOMPAT_DCOMP_API=CHILD_THIRD_PROCESS." in decoded
                     print("Three-process authenticated composition:", "PASS" if complete and three else "FAIL")
