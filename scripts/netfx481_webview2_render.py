@@ -78,7 +78,24 @@ DCOMP_EVENTS = ("DEVICE1", "DEVICE2", "DEVICE3", "TARGET", "COMMIT", "COMPOSITE"
                 "READBACK_UNLOCK_BEFORE_DELIVERY", "READBACK_UNLOCK_BEFORE_GDI",
                 "CHILD_DELIVERY_TIMEOUT", "CHILD_DELIVERY_DENIED", "CHILD_DELIVERY_FAILED",
                 "CHILD_DELIVERY_UNACKNOWLEDGED", "READBACK_TREE_UNLOCK_BEFORE_DELIVERY",
-                "CHILD_DELIVERY_BATCH_FULL")
+                "CHILD_DELIVERY_BATCH_FULL",
+                "CHILD_RECV_ROUTE",
+                "CHILD_RECV_ROOT_DATA",
+                "CHILD_RECV_ROOT_SURFACE",
+                "CHILD_RECV_SECTION_QUERY",
+                "CHILD_RECV_SECTION_MAP",
+                "CHILD_RECV_SECTION_SIZE",
+                "CHILD_RECV_HEADER",
+                "CHILD_RECV_BOUNDS",
+                "CHILD_RECV_GEOMETRY",
+                "CHILD_RECV_SOURCE_DC",
+                "CHILD_RECV_BITMAP",
+                "CHILD_RECV_SELECT",
+                "CHILD_RECV_REVALIDATE",
+                "CHILD_RECV_DEST_DC",
+                "CHILD_RECV_CLIP",
+                "CHILD_RECV_BLEND",
+                "CHILD_RECV_ACK")
 DXGI_EVENTS = ("FACTORY_ENTRY", "FACTORY_QI_UNSUPPORTED", "HWND_DEVICE_UNSUPPORTED", "COMPOSITION_CREATE", "COMPOSITION_NONZERO_FLAGS",
                "COMPOSITION_BUFFER_COUNT", "COMPOSITION_SWAP_EFFECT", "COMPOSITION_SCALING",
                "COMPOSITION_ZERO_SIZE", "COMPOSITION_ALPHA", "COMPOSITION_CREATE_OK",
@@ -206,6 +223,7 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
         env["DXMT_LOG_LEVEL"] = "info"
         if native_capture is not None:
             env["SWCOMPAT_SYNTHETIC_DCOMP_EVIDENCE"] = "1"
+            env["WINEDEBUG"] += ",warn+swcompatframe"
     with tempfile.TemporaryDirectory(prefix="swcompat-ipd-webview-") as directory:
         scratch = Path(directory)
         observers = {}
