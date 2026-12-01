@@ -146,7 +146,10 @@ static void swcompat_api_evidence(LONG *seen, const char *event)
             ("DCompositionCreateSharedVisualHandle","SHARED_VISUAL"))),
         (dcomp / "visual.c", (dcomp / "visual.c").read_text(), (("visual_SetContent","SET_CONTENT"),
             ("visual_AddVisual","ADD_VISUAL"),("visual_SetClip","SET_CLIP"),
-            ("visual_SetTransform","SET_TRANSFORM"),("visual_SetClipObject","SET_CLIP_OBJECT"))),
+            ("visual_SetTransform","SET_TRANSFORM"),("visual_SetClipObject","SET_CLIP_OBJECT"),
+            ("visual_SetOffsetX","SET_OFFSET_X"),("visual_SetOffsetY","SET_OFFSET_Y"),
+            ("visual_SetTransformObject","SET_TRANSFORM_OBJECT"),("visual_SetCompositeMode","SET_COMPOSITE_MODE"),
+            ("visual_SetOpacityMode","SET_OPACITY_MODE"),("visual_SetEffect","SET_EFFECT"))),
         (dcomp / "target.c", (dcomp / "target.c").read_text(), (("target_SetRoot","SET_ROOT"),)),
     ):
         source = once(source, "WINE_DEFAULT_DEBUG_CHANNEL(dcomp);", "WINE_DEFAULT_DEBUG_CHANNEL(dcomp);\n" + helper)
@@ -155,6 +158,82 @@ static void swcompat_api_evidence(LONG *seen, const char *event)
         if p == device:
             source = patch_device3(root, source)
         if p.name == "visual.c":
+            # A DComp parent owns attached child references until removal.
+            # Otherwise releasing a caller's COM reference destroys content
+            # still in the visual tree. Detach before releasing; the existing
+            # DComp lock is recursive (target_SetRoot already releases under it).
+            source = once(source,
+                """        LIST_FOR_EACH_ENTRY(child, &visual->child_visuals, struct composition_visual, entry)
+        {
+            list_remove(&child->entry);
+            child->is_child = FALSE;
+            child->parent = NULL;
+        }""",
+                """        while (!list_empty(&visual->child_visuals))
+        {
+            child = LIST_ENTRY(list_head(&visual->child_visuals), struct composition_visual, entry);
+            list_remove(&child->entry);
+            child->is_child = FALSE;
+            child->parent = NULL;
+            IUnknown_Release(&child->IDCompositionVisualUnknown_iface);
+        }""")
+            source = once(source,
+                "    struct composition_visual *child_visual_impl, *ref_visual_impl = NULL;",
+                "    struct composition_visual *child_visual_impl, *ref_visual_impl = NULL, *ancestor;")
+            source = once(source,
+                """    if (child_visual_impl->is_root || child_visual_impl->is_child)
+        return E_INVALIDARG;
+
+    dcomp_lock();
+    if (reference_visual)""",
+                """    dcomp_lock();
+    if (child_visual_impl->is_root || child_visual_impl->is_child)
+    {
+        dcomp_unlock();
+        return E_INVALIDARG;
+    }
+    /* Prevent self-parenting and cycles before acquiring the tree ref. */
+    for (ancestor = parent_visual_impl; ancestor; ancestor = ancestor->parent)
+    {
+        if (ancestor == child_visual_impl)
+        {
+            dcomp_unlock();
+            return E_INVALIDARG;
+        }
+    }
+    if (reference_visual)""")
+            source = once(source,
+                """    child_visual_impl->is_child = TRUE;
+    child_visual_impl->parent = parent_visual_impl;""",
+                """    IUnknown_AddRef(&child_visual_impl->IDCompositionVisualUnknown_iface);
+    child_visual_impl->is_child = TRUE;
+    child_visual_impl->parent = parent_visual_impl;
+    SWCOMPAT_API("VISUAL_TREE_RETAIN");""")
+            source = once(source,
+                """    list_remove(&child_visual_impl->entry);
+    child_visual_impl->is_child = FALSE;
+    child_visual_impl->parent = NULL;
+    dcomp_unlock();""",
+                """    list_remove(&child_visual_impl->entry);
+    child_visual_impl->is_child = FALSE;
+    child_visual_impl->parent = NULL;
+    IUnknown_Release(&child_visual_impl->IDCompositionVisualUnknown_iface);
+    dcomp_unlock();""")
+            source = once(source,
+                """    LIST_FOR_EACH_ENTRY(child_visual_impl, &parent_visual_impl->child_visuals, struct composition_visual, entry)
+    {
+        list_remove(&child_visual_impl->entry);
+        child_visual_impl->is_child = FALSE;
+        child_visual_impl->parent = NULL;
+    }""",
+                """    while (!list_empty(&parent_visual_impl->child_visuals))
+    {
+        child_visual_impl = LIST_ENTRY(list_head(&parent_visual_impl->child_visuals), struct composition_visual, entry);
+        list_remove(&child_visual_impl->entry);
+        child_visual_impl->is_child = FALSE;
+        child_visual_impl->parent = NULL;
+        IUnknown_Release(&child_visual_impl->IDCompositionVisualUnknown_iface);
+    }""")
             # The pinned compositor has no supported non-null clip setter.
             # NULL restores the only representable state: no clipping.
             # Never accept a non-null clip that would not actually be applied.

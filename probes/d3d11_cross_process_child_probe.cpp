@@ -125,8 +125,18 @@ static int child(HWND parent,DWORD expected_pid,bool copy_only){
         ComPtr<IDCompositionVisual2> v2;
         if(FAILED(h=device3->CreateVisual(&v2))||FAILED(h=v2.As(&visual)))return fail("DEVICE3_VISUAL",h);
     }else if(FAILED(h=comp->CreateVisual(&visual)))return fail("VISUAL_CREATE",h);
-    if(FAILED(h=visual->SetContent(swap.Get()))||
-        FAILED(h=target->SetRoot(visual.Get())))return fail("VISUAL",h);
+    ComPtr<IDCompositionVisual> container;
+    if(FAILED(h=visual->SetContent(swap.Get())))return fail("VISUAL_CONTENT",h);
+    if(copy_only){
+        // Exercise the actual tree's ownership, not just a root visual.
+        // The caller relinquishes its reference before the first Commit.
+        ComPtr<IDCompositionVisual2> v2;
+        if(FAILED(h=device3->CreateVisual(&v2))||FAILED(h=v2.As(&container))||
+            FAILED(h=container->AddVisual(visual.Get(),TRUE,nullptr))||
+            FAILED(h=target->SetRoot(container.Get())))return fail("TREE",h);
+        visual.Reset();
+        puts("SWCOMPAT_CHILD_TREE_CALLER_RELEASED=YES");fflush(stdout);
+    }else if(FAILED(h=target->SetRoot(visual.Get())))return fail("VISUAL",h);
     if(FAILED(h=swap->GetBuffer(0,IID_PPV_ARGS(&back))))return fail("BUFFER",h);
     if(copy_only){
         // Alpha is deliberately zero: IGNORE must display opaque RGB.
@@ -170,7 +180,11 @@ static int child(HWND parent,DWORD expected_pid,bool copy_only){
     }
     if(FAILED(h=dev->GetDeviceRemovedReason()))return fail("DEVICE_REMOVED",h);
     puts("SWCOMPAT_CHILD_RESULT=COMPLETE");fflush(stdout);
-    visual->SetContent(nullptr);target->SetRoot(nullptr);
+    if(copy_only){
+        if(FAILED(h=container->RemoveAllVisuals()))return fail("TREE_REMOVE",h);
+        puts("SWCOMPAT_CHILD_TREE_REMOVED=PASS");fflush(stdout);
+    }else visual->SetContent(nullptr);
+    target->SetRoot(nullptr);
     if(nested)device3->Commit();else comp->Commit();
     target.Reset();visual.Reset();comp.Reset();desktop.Reset();device3.Reset();DestroyWindow(w);return 0;
 }
