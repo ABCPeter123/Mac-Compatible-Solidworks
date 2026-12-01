@@ -1,5 +1,9 @@
 name: Combined graphics and browser-shaped cross-process child presentation
 on:
+  push:
+    branches: [experiment/dcomp-frame-authorization-controls]
+    paths:
+      - '.github/workflows/d3d11-present-ci.yml'
   workflow_dispatch:
   pull_request:
     paths:
@@ -22,6 +26,8 @@ on:
       - 'scripts/dxmt_window_abi_audit.py'
       - 'patches/wiage-dxmt-window-bridge.c'
       - 'scripts/build_wiage_dxmt_bridge.sh'
+      - 'scripts/install_wiage_matched_components.py'
+      - 'tests/test_install_wiage_matched_components.py'
       - 'scripts/patch_wiage_dcomp_surface.py'
       - 'scripts/patch_wiage_child_transfer.py'
       - 'scripts/patch_wiage_frame_server.py'
@@ -131,6 +137,8 @@ jobs:
         with:
           name: self-authored-d3d11-present-control
           path: build
+      - name: Verify matched-component installation and rollback
+        run: python3 -m unittest discover -s tests -p test_install_wiage_matched_components.py -v
       - name: Authenticate same pinned Wiage as IPD
         shell: bash
         run: |
@@ -159,6 +167,20 @@ jobs:
           SWCOMPAT_BUILD_DCOMP_SURFACE: ${{ startsWith(matrix.backend, 'dxmt_development_surface') && '1' || '0' }}
           SWCOMPAT_BUILD_CHILD_TRANSFER: '1'
         run: bash scripts/build_wiage_dxmt_bridge.sh
+      - name: Verify installed matched component digests before Wine startup
+        shell: bash
+        run: |
+          set -euo pipefail
+          engine="$RUNNER_TEMP/msxml3-wine-build/wiage"
+          build="$RUNNER_TEMP/wiage-dxmt-build"
+          cmp "$build/server/wineserver" "$engine/bin/wineserver"
+          cmp "$build/dlls/win32u/win32u.so" "$engine/lib/wine/x86_64-unix/win32u.so"
+          cmp "$build/dlls/winemac.drv/winemac.so" "$engine/lib/wine/x86_64-unix/winemac.so"
+          cmp "$build/dlls/dcomp/x86_64-windows/dcomp.dll" "$engine/lib/wine/x86_64-windows/dcomp.dll"
+          for component in bin/wineserver lib/wine/x86_64-unix/win32u.so lib/wine/x86_64-unix/winemac.so lib/wine/x86_64-windows/dcomp.dll; do
+            test -f "$engine/$component.swcompat-original"
+          done
+          echo "Matched native Wine component bytes and backups: PASS"
       - name: Initialize fresh disposable prefix with same engine and Win11 profile
         shell: bash
         run: |
