@@ -77,7 +77,10 @@ struct message_result
         """        result->frame_section = NULL;
         result->frame_producer = NULL;
         result->msg          = msg;""")
-    s = once(s, "    reply->lparam = msg->lparam;\n    reply->x      = msg->x;",
+    start = s.index("static void receive_message(")
+    end = s.index("\n}", start)
+    receive = s[start:end]
+    receive = once(receive, "    reply->lparam = msg->lparam;\n    reply->x      = msg->x;",
         """    reply->lparam = msg->lparam;
     if (msg->msg == SWCOMPAT_CHILD_FRAME_MESSAGE)
     {
@@ -96,6 +99,7 @@ struct message_result
         }
     }
     reply->x      = msg->x;""")
+    s = s[:start] + receive + s[end:]
     s = once(s, "    struct thread *thread = NULL;\n\n    if (!(thread = get_thread_from_id( req->id ))) return;",
         """    struct thread *thread = NULL;
     struct object *frame_section = NULL;
