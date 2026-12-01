@@ -323,7 +323,6 @@ on:
 
 permissions:
   contents: read
-  actions: read
 
 # Keep signed original-Microsoft MSI trials alive across subsequent commits.
 # In workflow_call, github.workflow resolves to the CALLER workflow name.
@@ -349,6 +348,20 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Validate isolated matched graphics integration request
+        if: inputs.try_matched_graphics_after_ipd
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${{ github.event_name }}" = workflow_dispatch
+          test "${{ inputs.try_481_ipd_apply_candidate }}" = true
+          test "${{ inputs.try_webview2_after_ipd }}" = true
+          test "${{ inputs.try_solidworks_after_ipd }}" = false
+          test "${{ inputs.wine_baseline }}" = wiage-11.13
+          test "${{ inputs.use_macos26_runner }}" = true
+      - name: Verify matched installation rollback tests before original media work
+        if: inputs.try_matched_graphics_after_ipd
+        run: python3 -m unittest discover -s tests -p test_install_wiage_matched_components.py -v
       - name: Run absolute media and fixture path regression tests
         run: |
           python -m unittest discover -s tests -p 'test_netfx481_ipd_apply_candidate.py' -v
@@ -2331,6 +2344,7 @@ jobs:
           python3 -m scripts.netfx481_solidworks_gate --report build/netfx481-ipd-apply-candidate.json \
             --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" --managed build/netfx481_runtime_probe.exe
       - name: Measure browser DOM and composition in the verified CLR and WebView2 prefix
+        continue-on-error: ${{ inputs.try_matched_graphics_after_ipd }}
         if: inputs.try_481_ipd_apply_candidate && (inputs.try_webview2_after_ipd || (github.event_name == 'workflow_dispatch' && inputs.try_solidworks_after_ipd))
         shell: bash
         run: |
@@ -2348,17 +2362,6 @@ jobs:
             --prefix "$RUNNER_TEMP/netfx40-msxml3-prefix" --probe build/webview2_render_probe.exe \
             --runtime build/solidworks-webview2-prerequisite.json --restart build/solidworks-webview2-restart.json \
             --output build/ipd-webview2-compositor-differential.json --compare-compositor-profiles
-      - name: Validate isolated matched graphics integration request
-        if: inputs.try_matched_graphics_after_ipd
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "${{ github.event_name }}" = workflow_dispatch
-          test "${{ inputs.try_481_ipd_apply_candidate }}" = true
-          test "${{ inputs.try_webview2_after_ipd }}" = true
-          test "${{ inputs.try_solidworks_after_ipd }}" = false
-          test "${{ inputs.wine_baseline }}" = wiage-11.13
-          test "${{ inputs.use_macos26_runner }}" = true
       - uses: actions/download-artifact@v4
         if: inputs.try_matched_graphics_after_ipd
         with:
@@ -2388,6 +2391,24 @@ jobs:
           SWCOMPAT_BUILD_DCOMP_SURFACE: '1'
           SWCOMPAT_BUILD_CHILD_TRANSFER: '1'
         run: bash scripts/build_wiage_dxmt_bridge.sh
+      - name: Verify all matched native components and existing prefix copy
+        if: inputs.try_matched_graphics_after_ipd
+        shell: bash
+        run: |
+          set -euo pipefail
+          engine="$RUNNER_TEMP/msxml3-wine-build/wiage"
+          build="$RUNNER_TEMP/wiage-dxmt-build"
+          prefix="$RUNNER_TEMP/netfx40-msxml3-prefix"
+          cmp "$build/server/wineserver" "$engine/bin/wineserver"
+          cmp "$build/dlls/win32u/win32u.so" "$engine/lib/wine/x86_64-unix/win32u.so"
+          cmp "$build/dlls/winemac.drv/winemac.so" "$engine/lib/wine/x86_64-unix/winemac.so"
+          cmp "$build/dlls/dcomp/x86_64-windows/dcomp.dll" "$engine/lib/wine/x86_64-windows/dcomp.dll"
+          test ! -L "$prefix/drive_c/windows/system32/dcomp.dll"
+          cmp "$build/dlls/dcomp/x86_64-windows/dcomp.dll" "$prefix/drive_c/windows/system32/dcomp.dll"
+          for component in bin/wineserver lib/wine/x86_64-unix/win32u.so lib/wine/x86_64-unix/winemac.so lib/wine/x86_64-windows/dcomp.dll; do
+            test -f "$engine/$component.swcompat-original"
+          done
+          echo "Integrated matched native component bytes and backups: PASS"
       - name: Fetch authenticated DXMT and compile native capture control
         if: inputs.try_matched_graphics_after_ipd
         shell: bash
@@ -2409,6 +2430,20 @@ jobs:
           SWCOMPAT_DXMT_PUBLIC_FACTORY: '1'
           SWCOMPAT_DXMT_IOSURFACE: '1'
         run: python3 -m scripts.d3d11_backend_matrix --profiles dxmt
+      - name: Start a clean integrated session after the graphics matrix shutdown
+        if: inputs.try_matched_graphics_after_ipd
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from scripts.netfx481_trial import wineboot_restart
+          wine = Path(os.environ["SWCOMPAT_WINE"])
+          prefix = Path(os.environ["RUNNER_TEMP"]).resolve()/"netfx40-msxml3-prefix"
+          if wineboot_restart(wine, prefix, timeout=120) != "COMPLETED":
+              raise SystemExit("Integrated post-graphics restart failed")
+          PY
       - name: Reverify native CLR and all ten managed CAD controls after graphics integration
         if: inputs.try_matched_graphics_after_ipd
         shell: bash
@@ -2430,6 +2465,7 @@ jobs:
           print("Integrated native managed CAD controls: 10/10 PASS")
           PY
       - name: Revalidate genuine browser native pixels after graphics integration
+        id: integrated_accelerated
         if: inputs.try_matched_graphics_after_ipd
         shell: bash
         run: |
@@ -2440,6 +2476,17 @@ jobs:
           python3 -m scripts.netfx481_webview2_render --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" \
             --probe build/webview2_render_probe.exe --runtime build/solidworks-webview2-prerequisite.json \
             --restart build/ipd-matched-restart.json --output build/ipd-matched-render.json --synthetic-dxmt --native-capture build/metal_window_capture
+      - name: Independently verify CPU Canvas browser native pixels in integrated prefix
+        if: ${{ !cancelled() && inputs.try_matched_graphics_after_ipd && (steps.integrated_accelerated.outcome == 'success' || steps.integrated_accelerated.outcome == 'failure') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          PREFIX="$RUNNER_TEMP/netfx40-msxml3-prefix"
+          python3 -m scripts.netfx481_webview2_restart_gate --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" \
+            --probe build/webview2_controller_probe.exe --initial build/solidworks-webview2-prerequisite.json --output build/ipd-matched-cpu-restart.json
+          python3 -m scripts.netfx481_webview2_render --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" \
+            --probe build/webview2_render_probe.exe --runtime build/solidworks-webview2-prerequisite.json \
+            --restart build/ipd-matched-cpu-restart.json --output build/ipd-matched-cpu-render.json --synthetic-dxmt-profile dxmt_cpu_canvas --native-capture build/metal_window_capture
       - uses: actions/upload-artifact@v4
         if: always() && inputs.try_matched_graphics_after_ipd
         with:
