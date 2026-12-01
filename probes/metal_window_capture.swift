@@ -85,14 +85,28 @@ import ScreenCaptureKit
                             // Sample two background regions as well as the marker, so a
                             // solid green window cannot pass the browser control.
                             if translated {
-                                // The 240px green texture starts 20px to the right
-                                // of the child origin. Check both edges in addition
-                                // to the unchanged center and outer blue margins.
-                                guard width >= 400 && height >= 250,
-                                    !pixel(width*27/100,height/2,29,205,91),
-                                    pixel(width*33/100,height/2,29,205,91),
-                                    pixel(width*77/100,height/2,29,205,91),
-                                    !pixel(width*82/100,height/2,29,205,91) else { return false }
+                                // Measure the actual solid green rectangle, in
+                                // the middle cross-section. Its horizontal center
+                                // must shift by 20/480 of the client width. For
+                                // vertical positioning allow either bitmap row
+                                // orientation, using the asymmetric blue margin
+                                // above/below the marker to identify the shift.
+                                // No screenshot bytes or coordinates are exported.
+                                guard width >= 400 && height >= 250 else { return false }
+                                let xs = (0..<width).filter { pixel($0,height/2,29,205,91) }
+                                let ys = (0..<height).filter { pixel(width/2,$0,29,205,91) }
+                                guard let left = xs.first, let right = xs.last,
+                                      let top = ys.first, let bottom = ys.last else { return false }
+                                let dx = Double(left+right-width+1)/2
+                                let dy = Double(top+bottom-height+1)/2
+                                // The native frame includes titlebar/borders;
+                                // verify the horizontal translation tightly and
+                                // require a contiguous, non-clipped rectangle.
+                                guard abs(dx-Double(width)/24) <= 8,
+                                    abs(Double(xs.count)-Double(width)/2) <= 12,
+                                    abs(Double(ys.count)-Double(height)*0.46) <= 20,
+                                    xs.count == right-left+1, ys.count == bottom-top+1,
+                                    abs(dy) >= 5, abs(dy) <= 45 else { return false }
                             }
                             if browser || child {
                                 return width>=200 && height>=150 && center &&

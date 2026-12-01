@@ -54,7 +54,7 @@ def main(root):
              "swcompat_send_child_frame(target->hwnd, root, &desc, &map, opaque, x, dy);")
     c = once(c, "memcpy((BYTE *)bits + y * row, (const BYTE *)map.pData + (SIZE_T)y * map.RowPitch, row);",
              "swcompat_copy_bgra_row((BYTE *)bits + y * row, (const BYTE *)map.pData + (SIZE_T)y * map.RowPitch, desc.Width, desc.Format, opaque);")
-    c = once(c, "    dst = GetDCEx(target->hwnd, 0, style);\n    if (dst) result = GdiAlphaBlend",
+    c = once(c, "    if (x || dy)\n    {\n        RECT client;\n        if (!GetClientRect(target->hwnd, &client) || client.right <= 0 || client.bottom <= 0 ||\n                x > (UINT)client.right || dy > (UINT)client.bottom ||\n                desc.Width > (UINT)client.right - x || desc.Height > (UINT)client.bottom - dy)\n        {\n            SWCOMPAT_API("COPY_ONLY_TRANSLATION_UNSUPPORTED");\n            goto done;\n        }\n    }\n    dst = GetDCEx(target->hwnd, 0, style);\n    if (dst) result = GdiAlphaBlend",
              """    if (!target->hwnd || !IsWindowVisible(target->hwnd))
     {
         SWCOMPAT_API("READBACK_TARGET_HIDDEN");

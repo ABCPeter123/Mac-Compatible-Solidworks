@@ -251,7 +251,16 @@ static int host(bool nested,bool copy_only=false){
                             std::abs(int(GetGValue(p))-g)<=20&&std::abs(int(GetBValue(p))-b)<=20;
                     };
                     bool margins=match(48,160,19,83,147)&&match(432,160,19,83,147);
-                    desktop_match=desktop_match||(margins&&match(240,160,29,205,91));
+                    // Desktop coordinates are client-relative, so both
+                    // axes have exact expected edges, independent of titlebars.
+                    bool translated=true;
+                    if(copy_only){
+                        translated=match(145,160,29,205,91)&&match(375-5,160,29,205,91)&&
+                            !match(130,160,29,205,91)&&!match(390,160,29,205,91)&&
+                            match(240,105,29,205,91)&&match(240,255,29,205,91)&&
+                            !match(240,90,29,205,91)&&!match(240,270,29,205,91);
+                    }
+                    desktop_match=desktop_match||(margins&&translated&&match(240,160,29,205,91));
                     gdi_match=gdi_match||(margins&&match(240,160,211,37,173));
                 }
                 if(dc)ReleaseDC(nullptr,dc);
