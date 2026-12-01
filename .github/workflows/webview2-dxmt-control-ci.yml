@@ -1,5 +1,9 @@
 name: Genuine WebView2 DXMT public factory and DirectComposition differential
 on:
+  push:
+    branches: [experiment/dcomp-frame-authorization-controls]
+    paths:
+      - '.github/workflows/webview2-dxmt-control-ci.yml'
   workflow_dispatch:
   pull_request:
     paths:
@@ -17,6 +21,7 @@ on:
       - 'scripts/patch_wiage_device3.py'
       - 'patches/wiage-child-frame*'
       - 'scripts/build_wiage_dxmt_bridge.sh'
+      - 'scripts/install_wiage_matched_components.py'
       - 'patches/wiage-dxmt-window-bridge.c'
       - 'probes/webview2_render_probe.cpp'
       - 'probes/metal_window_capture.swift'
@@ -210,6 +215,23 @@ jobs:
           SWCOMPAT_BUILD_DCOMP_SURFACE: "1"
           SWCOMPAT_BUILD_CHILD_TRANSFER: "1"
         run: bash scripts/build_wiage_dxmt_bridge.sh
+      - name: Verify matched frame authorization components and prefix copy before restart
+        shell: bash
+        run: |
+          set -euo pipefail
+          engine="$RUNNER_TEMP/msxml3-wine-build/wiage"
+          build="$RUNNER_TEMP/wiage-dxmt-build"
+          prefix="$RUNNER_TEMP/netfx40-msxml3-prefix"
+          cmp "$build/server/wineserver" "$engine/bin/wineserver"
+          cmp "$build/dlls/win32u/win32u.so" "$engine/lib/wine/x86_64-unix/win32u.so"
+          cmp "$build/dlls/winemac.drv/winemac.so" "$engine/lib/wine/x86_64-unix/winemac.so"
+          cmp "$build/dlls/dcomp/x86_64-windows/dcomp.dll" "$engine/lib/wine/x86_64-windows/dcomp.dll"
+          test ! -L "$prefix/drive_c/windows/system32/dcomp.dll"
+          cmp "$build/dlls/dcomp/x86_64-windows/dcomp.dll" "$prefix/drive_c/windows/system32/dcomp.dll"
+          for component in bin/wineserver lib/wine/x86_64-unix/win32u.so lib/wine/x86_64-unix/winemac.so lib/wine/x86_64-windows/dcomp.dll; do
+            test -f "$engine/$component.swcompat-original"
+          done
+          echo "Matched native Wine component bytes and browser prefix copy: PASS"
       - name: Install authenticated DXMT and source-built public composition factory
         shell: bash
         env:
