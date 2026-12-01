@@ -15,7 +15,9 @@ class CompositionFrameQueue {
     using Texture = Microsoft::WRL::ComPtr<ID3D11Texture2D>;
     Microsoft::WRL::ComPtr<ID3D11Device> device_;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> context_;
-    Texture drawing_, presented_;
+    // Stable D3D11 logical back/front textures, plus an immutable snapshot
+    // for the asynchronous compositor. Front is updated only on submission.
+    Texture drawing_, front_, presented_;
     // One producer; the compositor may acquire retained frames concurrently.
     mutable std::mutex snapshot_lock_;
     D3D11_TEXTURE2D_DESC desc_{};
@@ -61,13 +63,15 @@ public:
         d.Width=width;d.Height=height;d.MipLevels=1;d.ArraySize=1;
         d.Format=format;d.SampleDesc.Count=1;d.Usage=D3D11_USAGE_DEFAULT;
         d.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;
-        Texture drawing;
+        Texture drawing, front;
         HRESULT h=device->CreateTexture2D(&d,nullptr,&drawing);
+        if(FAILED(h))return h;
+        h=device->CreateTexture2D(&d,nullptr,&front);
         if(FAILED(h))return h;
         Microsoft::WRL::ComPtr<ID3D11DeviceContext> ctx;
         device->GetImmediateContext(&ctx);
         if(!ctx)return E_FAIL;
-        device_=device;context_=std::move(ctx);drawing_=std::move(drawing);desc_=d;
+        device_=device;context_=std::move(ctx);drawing_=std::move(drawing);front_=std::move(front);desc_=d;
         return S_OK;
     }
     HRESULT drawing_buffer(ID3D11Texture2D **out) const {
@@ -75,6 +79,12 @@ public:
         *out=nullptr;
         if(!drawing_)return DXGI_ERROR_INVALID_CALL;
         return drawing_.CopyTo(out);
+    }
+    HRESULT front_buffer(ID3D11Texture2D **out) const {
+        if(!out)return E_POINTER;
+        *out=nullptr;
+        if(!front_)return DXGI_ERROR_INVALID_CALL;
+        return front_.CopyTo(out);
     }
     HRESULT submit(UINT sync_interval, UINT flags){
         if(!device_||!drawing_||sync_interval>4)return DXGI_ERROR_INVALID_CALL;
@@ -97,6 +107,7 @@ public:
         HRESULT h=device_->CreateTexture2D(&desc_,nullptr,&next);
         if(FAILED(h))return h;
         context_->CopyResource(next.Get(),drawing_.Get());
+        context_->CopyResource(front_.Get(),next.Get());
         context_->Flush();
         // Flush submits work, but is not a CPU completion barrier. GPU
         // copies/readbacks must be ordered on this same immediate context.

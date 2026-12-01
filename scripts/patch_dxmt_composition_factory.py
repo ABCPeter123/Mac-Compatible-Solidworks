@@ -23,11 +23,23 @@ def main():
         if name=="composition_frame_queue.hpp":
             s=once(s,"return drawing_.CopyTo(out);","*out=drawing_.ref();return S_OK;")
             s=once(s,"HRESULT h=presented_.CopyTo(out);","*out=presented_.ref();HRESULT h=S_OK;")
+            s=once(s,"return front_.CopyTo(out);","*out=front_.ref();return S_OK;")
         else:
             s=once(s,'struct __declspec(uuid("53BE49C5-38E1-4C05-97E9-5A32A9E2A748")) ICompositionFrameSource : IUnknown {',
                    'inline constexpr GUID frame_source_iid={0x53be49c5,0x38e1,0x4c05,{0x97,0xe9,0x5a,0x32,0xa9,0xe2,0xa7,0x48}};\nstruct ICompositionFrameSource : IUnknown {')
             s=once(s,"__uuidof(ICompositionFrameSource)","frame_source_iid")
             s=once(s,"ctx.As(&thread)","ctx->QueryInterface(IID_PPV_ARGS(&thread))")
+            s=once(s,'#include "composition_frame_queue.hpp"', '''#include "composition_frame_queue.hpp"
+#include "log/log.hpp"
+#include <cstdlib>
+#include <cstring>
+#define SWCOMPAT_SWAPCHAIN_EVIDENCE(event) do { \\
+    const char *enabled = std::getenv("SWCOMPAT_SYNTHETIC_DCOMP_EVIDENCE"); \\
+    static std::atomic_flag seen = ATOMIC_FLAG_INIT; \\
+    if (enabled && std::strcmp(enabled, "1") == 0 && !seen.test_and_set()) \\
+        dxmt::Logger::warn(std::string("SWCOMPAT_DXGI_API=") + event + "."); \\
+} while (0)
+''')
         (dst/name).write_text(s)
     f=dst/"dxgi_factory.cpp"
     s=f.read_text()
@@ -73,7 +85,15 @@ namespace dxmt {
     return swcompat::CompositionSwapChain::create(this, pDevice, pDesc,
                                                   pRestrictToOutput, ppSwapChain);''',
            '''    SWCOMPAT_DXGI_EVIDENCE("COMPOSITION_CREATE");
+    if (pRestrictToOutput) SWCOMPAT_DXGI_EVIDENCE("COMPOSITION_OUTPUT_RESTRICTION");
     if (pDesc) {
+      if (pDesc->Stereo) SWCOMPAT_DXGI_EVIDENCE("COMPOSITION_STEREO");
+      if (pDesc->SampleDesc.Count != 1 || pDesc->SampleDesc.Quality)
+        SWCOMPAT_DXGI_EVIDENCE("COMPOSITION_SAMPLE_DESC");
+      if (!(pDesc->BufferUsage & DXGI_USAGE_RENDER_TARGET_OUTPUT))
+        SWCOMPAT_DXGI_EVIDENCE("COMPOSITION_NO_RENDER_TARGET_USAGE");
+      if (pDesc->BufferUsage & ~(DXGI_USAGE_RENDER_TARGET_OUTPUT | DXGI_USAGE_SHADER_INPUT))
+        SWCOMPAT_DXGI_EVIDENCE("COMPOSITION_OTHER_USAGE");
       if (pDesc->Flags) SWCOMPAT_DXGI_EVIDENCE("COMPOSITION_NONZERO_FLAGS");
       if (pDesc->BufferCount != 2) SWCOMPAT_DXGI_EVIDENCE("COMPOSITION_BUFFER_COUNT");
       if (pDesc->SwapEffect != DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL)
