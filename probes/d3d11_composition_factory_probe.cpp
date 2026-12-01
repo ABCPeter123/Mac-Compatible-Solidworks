@@ -1,6 +1,7 @@
 #define main original_graphics_control_main
 #include "d3d11_present_probe.cpp"
 #undef main
+#include <vector>
 
 static bool front_matches(ID3D11Device *dev, ID3D11DeviceContext *ctx,
                           IDXGISwapChain3 *swap,int r,int g,int b){
@@ -23,6 +24,31 @@ static bool front_matches(ID3D11Device *dev, ID3D11DeviceContext *ctx,
     return ok;
 }
 
+// Real shader-only resource: upload a self-authored BGRA color and
+// read the submitted front texture. Do not obtain a render-target view.
+static bool shader_only_control(ID3D11Device *dev, ID3D11DeviceContext *ctx,
+                                IDXGIFactory2 *factory, DXGI_SWAP_CHAIN_DESC1 desc){
+    desc.BufferUsage=DXGI_USAGE_SHADER_INPUT;
+    ComPtr<IDXGISwapChain1> swap;
+    HRESULT h=factory->CreateSwapChainForComposition(dev,&desc,nullptr,&swap);
+    report("DCOMPADAPTER","SHADER_ONLY_CREATE",h);
+    if(FAILED(h)||!swap)return false;
+    ComPtr<IDXGISwapChain3> swap3;
+    ComPtr<ID3D11Texture2D> back;
+    ComPtr<ID3D11ShaderResourceView> srv;
+    if(FAILED(swap.As(&swap3))||FAILED(swap->GetBuffer(0,IID_PPV_ARGS(&back)))||
+        FAILED(dev->CreateShaderResourceView(back.Get(),nullptr,&srv)))return false;
+    DXGI_SWAP_CHAIN_DESC1 actual={};
+    if(FAILED(swap->GetDesc1(&actual))||actual.BufferUsage!=desc.BufferUsage)return false;
+    // Windows may allocate additional internal capabilities; the public
+    // usage contract and actual shader view/copy/present are the test.
+    std::vector<UINT> pixels(size_t(desc.Width)*desc.Height,0xff1dcd5b);
+    ctx->UpdateSubresource(back.Get(),0,nullptr,pixels.data(),desc.Width*4,0);
+    if(FAILED(swap->Present(0,0))||!front_matches(dev,ctx,swap3.Get(),29,205,91))return false;
+    puts("SWCOMPAT_PUBLIC_SHADER_ONLY=PASS");fflush(stdout);
+    return true;
+}
+
 static int public_factory(bool api_only){
     WNDCLASSW wc={};wc.lpfnWndProc=wndproc;wc.hInstance=GetModuleHandleW(nullptr);
     wc.lpszClassName=L"SWCompatDCompAdapter";
@@ -43,6 +69,7 @@ static int public_factory(bool api_only){
     desc.SampleDesc.Count=1;desc.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT|DXGI_USAGE_SHADER_INPUT;
     desc.BufferCount=2;desc.Scaling=DXGI_SCALING_STRETCH;desc.SwapEffect=DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
     desc.AlphaMode=DXGI_ALPHA_MODE_PREMULTIPLIED;
+    if(!shader_only_control(dev.Get(),ctx.Get(),factory.Get(),desc))return 1;
     ComPtr<IDXGISwapChain1> swap;
     h=factory->CreateSwapChainForComposition(dev.Get(),&desc,nullptr,&swap);
     report("DCOMPADAPTER","SWAPCHAIN",h);if(FAILED(h)||!swap)return 1;
@@ -62,10 +89,12 @@ static int public_factory(bool api_only){
     if(FAILED(h=create(dxgi.Get(),IID_PPV_ARGS(&comp)))||
         FAILED(h=comp->CreateTargetForHwnd(window,TRUE,&target))||
         FAILED(h=comp->CreateVisual(&visual))||
+        FAILED(h=visual->SetClip(static_cast<IDCompositionClip*>(nullptr)))||
         FAILED(h=visual->SetContent(swap.Get()))||
         FAILED(h=target->SetRoot(visual.Get()))||FAILED(h=comp->Commit())){
         report("DCOMPADAPTER","COMMIT",h);return 1;
     }
+    puts("SWCOMPAT_PUBLIC_CLIP_CLEAR=PASS");fflush(stdout);
     report("DCOMPADAPTER","COMMIT",S_OK);
     ComPtr<ID3D11Texture2D> draw;ComPtr<ID3D11RenderTargetView> view;
     if(FAILED(h=swap->GetBuffer(0,IID_PPV_ARGS(&draw)))||FAILED(h=dev->CreateRenderTargetView(draw.Get(),nullptr,&view)))return 1;

@@ -55,14 +55,16 @@ public:
     CompositionFrameQueue(const CompositionFrameQueue&)=delete;
     CompositionFrameQueue& operator=(const CompositionFrameQueue&)=delete;
 
-    HRESULT initialize(ID3D11Device *device, UINT width, UINT height, DXGI_FORMAT format){
+    HRESULT initialize(ID3D11Device *device, UINT width, UINT height, DXGI_FORMAT format,
+                       UINT bind_flags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE){
         if(device_ || !device || !width || !height || width>8192 || height>8192 ||
             (format!=DXGI_FORMAT_B8G8R8A8_UNORM && format!=DXGI_FORMAT_R8G8B8A8_UNORM))
             return E_INVALIDARG;
         D3D11_TEXTURE2D_DESC d={};
         d.Width=width;d.Height=height;d.MipLevels=1;d.ArraySize=1;
         d.Format=format;d.SampleDesc.Count=1;d.Usage=D3D11_USAGE_DEFAULT;
-        d.BindFlags=D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE;
+        if(!bind_flags || (bind_flags&~(D3D11_BIND_RENDER_TARGET|D3D11_BIND_SHADER_RESOURCE)))return E_INVALIDARG;
+        d.BindFlags=bind_flags;
         Texture drawing, front;
         HRESULT h=device->CreateTexture2D(&d,nullptr,&drawing);
         if(FAILED(h))return h;

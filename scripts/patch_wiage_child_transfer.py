@@ -93,6 +93,15 @@ static void swcompat_api_evidence(LONG *seen, const char *event)
             source = instrument(source, name, event)
         if p == device:
             source = patch_device3(root, source)
+        if p.name == "visual.c":
+            # The pinned compositor has no supported non-null clip setter.
+            # NULL restores the only representable state: no clipping.
+            # Never accept a non-null clip that would not actually be applied.
+            source = once(source,
+                '    FIXME("iface %p, clip %p stub!\\n", iface, clip);\n    return E_NOTIMPL;',
+                '    if (!clip)\n    {\n        SWCOMPAT_API("CLIP_CLEAR");\n        return S_OK;\n    }\n'
+                '    SWCOMPAT_API("CLIP_OBJECT_UNSUPPORTED");\n'
+                '    FIXME("iface %p, clip %p stub!\\n", iface, clip);\n    return E_NOTIMPL;')
         p.write_text(source)
     window.write_text(m)
     print("Experimental owner-side child frame transfer installed in pinned source")

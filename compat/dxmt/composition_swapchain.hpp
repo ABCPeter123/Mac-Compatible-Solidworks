@@ -41,14 +41,20 @@ public:
             desc->BufferCount!=2||desc->Scaling!=DXGI_SCALING_STRETCH||
             desc->SwapEffect!=DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL||desc->Flags||
             (desc->AlphaMode!=DXGI_ALPHA_MODE_PREMULTIPLIED&&desc->AlphaMode!=DXGI_ALPHA_MODE_IGNORE)||
-            !(desc->BufferUsage&DXGI_USAGE_RENDER_TARGET_OUTPUT)||
+            !(desc->BufferUsage&(DXGI_USAGE_RENDER_TARGET_OUTPUT|DXGI_USAGE_SHADER_INPUT))||
             (desc->BufferUsage&~(DXGI_USAGE_RENDER_TARGET_OUTPUT|DXGI_USAGE_SHADER_INPUT)))
             return DXGI_ERROR_UNSUPPORTED;
         auto self=new(std::nothrow) CompositionSwapChain;
         if(!self)return E_OUTOFMEMORY;
         HRESULT h=device->QueryInterface(IID_PPV_ARGS(&self->device_));
         if(FAILED(h)){SWCOMPAT_SWAPCHAIN_EVIDENCE("COMPOSITION_DEVICE_QUERY_FAILED");delete self;return h;}
-        h=self->queue_.initialize(self->device_.Get(),desc->Width,desc->Height,desc->Format);
+        // Match requested logical D3D11 buffer bind capabilities. Shader-only
+        // surfaces can be populated with CopyResource/UpdateSubresource;
+        // they do not acquire an unrequested render-target bind capability.
+        UINT bind_flags=0;
+        if(desc->BufferUsage&DXGI_USAGE_RENDER_TARGET_OUTPUT)bind_flags|=D3D11_BIND_RENDER_TARGET;
+        if(desc->BufferUsage&DXGI_USAGE_SHADER_INPUT)bind_flags|=D3D11_BIND_SHADER_RESOURCE;
+        h=self->queue_.initialize(self->device_.Get(),desc->Width,desc->Height,desc->Format,bind_flags);
         if(FAILED(h)){SWCOMPAT_SWAPCHAIN_EVIDENCE("COMPOSITION_TEXTURE_INIT_FAILED");delete self;return h;}
         Microsoft::WRL::ComPtr<ID3D11DeviceContext> ctx;
         Microsoft::WRL::ComPtr<ID3D11Multithread> thread;

@@ -31,15 +31,15 @@ def main():
                 rc=124
             log.seek(0);raw=log.read(262145)
         lines=raw.decode("ascii","replace").splitlines() if len(raw)<=262144 else []
-        safe=[x for x in lines if re.fullmatch(r"SWCOMPAT_D3D_DCOMPADAPTER_(?:(?:CREATE|SWAPCHAIN|COMMIT|PRESENT)=[0-9A-F]{8}|(?:FIRST|UNSUBMITTED|SECOND)=(?:MATCH|NO_MATCH)|RESULT=COMPLETE)",x)]
-        safe.extend(x for x in lines if re.fullmatch(r"SWCOMPAT_PUBLIC_(?:SWAPCHAIN3=PASS|FRONT_(?:FIRST|SECOND)=MATCH)", x))
+        safe=[x for x in lines if re.fullmatch(r"SWCOMPAT_D3D_DCOMPADAPTER_(?:(?:CREATE|SWAPCHAIN|COMMIT|PRESENT|SHADER_ONLY_CREATE)=[0-9A-F]{8}|(?:FIRST|UNSUBMITTED|SECOND)=(?:MATCH|NO_MATCH)|RESULT=COMPLETE)",x)]
+        safe.extend(x for x in lines if re.fullmatch(r"SWCOMPAT_PUBLIC_(?:SWAPCHAIN3=PASS|FRONT_(?:FIRST|SECOND)=MATCH|SHADER_ONLY=PASS|CLIP_CLEAR=PASS)", x))
         print("\n".join(safe))
         Path("build/composition-factory-sanitized.txt").write_text("\n".join(safe)+"\n",encoding="ascii")
         for signature in ("SWCOMPAT_IOSURFACE_BRIDGE_LOAD=PASS","SWCOMPAT composition CPU readback PASS.","Failed to get the swapchain front buffer","Not implemented"):
             print("Factory driver signature",signature,"OBSERVED" if any(signature in l for l in lines) else "NOT_OBSERVED")
         complete=rc==0 and all(safe.count("SWCOMPAT_D3D_DCOMPADAPTER_"+x)==1 for x in (
             "SWAPCHAIN=00000000","COMMIT=00000000","FIRST=MATCH","UNSUBMITTED=MATCH","SECOND=MATCH","RESULT=COMPLETE"))
-        complete=complete and all(safe.count("SWCOMPAT_PUBLIC_"+x)==1 for x in ("SWAPCHAIN3=PASS","FRONT_FIRST=MATCH","FRONT_SECOND=MATCH"))
+        complete=complete and all(safe.count("SWCOMPAT_PUBLIC_"+x)==1 for x in ("SWAPCHAIN3=PASS","FRONT_FIRST=MATCH","FRONT_SECOND=MATCH","SHADER_ONLY=PASS","CLIP_CLEAR=PASS"))
         print("Actual public composition factory and window pixels:","PASS" if complete else "FAIL","exit",rc)
         return 0 if complete else 1
     finally:

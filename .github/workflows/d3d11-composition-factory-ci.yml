@@ -39,7 +39,7 @@ jobs:
           $lines = & build\d3d11_composition_factory_probe.exe --api-only
           $lines | Write-Output
           if ($LASTEXITCODE -ne 0 -or $lines -notcontains 'SWCOMPAT_PUBLIC_FACTORY_API=PASS') { throw "Native factory reference not established" }
-          foreach ($marker in @('SWCOMPAT_PUBLIC_SWAPCHAIN3=PASS','SWCOMPAT_PUBLIC_FRONT_FIRST=MATCH','SWCOMPAT_PUBLIC_FRONT_SECOND=MATCH')) {
+          foreach ($marker in @('SWCOMPAT_PUBLIC_SWAPCHAIN3=PASS','SWCOMPAT_PUBLIC_FRONT_FIRST=MATCH','SWCOMPAT_PUBLIC_FRONT_SECOND=MATCH','SWCOMPAT_PUBLIC_SHADER_ONLY=PASS','SWCOMPAT_PUBLIC_CLIP_CLEAR=PASS')) {
             if (@($lines | Where-Object { $_ -eq $marker }).Count -ne 1) { throw "Missing native swapchain/front reference" }
           }
       - uses: actions/upload-artifact@v4
@@ -86,6 +86,7 @@ jobs:
         shell: bash
         env:
           SWCOMPAT_BUILD_DCOMP_SURFACE: '1'
+          SWCOMPAT_BUILD_CHILD_TRANSFER: '1'
         run: bash scripts/build_wiage_dxmt_bridge.sh
       - name: Initialize fresh disposable prefix with same engine and Win11 profile
         shell: bash
