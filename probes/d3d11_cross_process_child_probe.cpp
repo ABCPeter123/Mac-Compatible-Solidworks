@@ -11,9 +11,11 @@
 #include <cwchar>
 #include <cstdlib>
 #include <cstdint>
+#include <vector>
 using Microsoft::WRL::ComPtr;
 static const wchar_t *host_class=L"SWCompatCrossProcessHost";
 static const wchar_t *child_class=L"SWCompatCrossProcessChild";
+static const wchar_t *middle_class=L"SWCompatCrossProcessMiddle";
 static void pump(){
     MSG m={};
     for(unsigned i=0;i<1000&&PeekMessageW(&m,nullptr,0,0,PM_REMOVE);++i){
@@ -32,7 +34,7 @@ static bool register_window(const wchar_t *name,HBRUSH brush){
     wc.lpszClassName=name;wc.hbrBackground=brush;
     return RegisterClassW(&wc)!=0;
 }
-static int child(HWND parent,DWORD expected_pid){
+static int child(HWND parent,DWORD expected_pid,bool copy_only){
     DWORD owner=0;
     if(!IsWindow(parent)||!GetWindowThreadProcessId(parent,&owner)||owner!=expected_pid||
         owner==GetCurrentProcessId())return fail("PARENT_OWNER",E_INVALIDARG);
@@ -40,14 +42,16 @@ static int child(HWND parent,DWORD expected_pid){
     HWND root=GetAncestor(parent,GA_ROOT);
     bool nested=root!=parent;
     if(!root||!IsWindow(root))return fail("ROOT",E_FAIL);
-    HWND w=CreateWindowExW(0,child_class,L"",WS_CHILD|WS_VISIBLE,nested?80:120,nested?50:80,240,160,
+    HWND w=CreateWindowExW(0,child_class,L"",WS_CHILD|WS_VISIBLE,nested?80:120,nested?50:80,copy_only?260:240,copy_only?180:160,
                            parent,nullptr,GetModuleHandleW(nullptr),nullptr);
     if(!w)return fail("CHILD_CREATE",HRESULT_FROM_WIN32(GetLastError()));
     DWORD child_owner=0;GetWindowThreadProcessId(w,&child_owner);
     if(GetParent(w)!=parent||child_owner!=GetCurrentProcessId())
         return fail("CHILD_OWNER",E_FAIL);
     puts("SWCOMPAT_CHILD_OWNER=SEPARATE_PROCESS");
-    printf("SWCOMPAT_CHILD_TOPOLOGY=%s\n",nested?"NESTED":"DIRECT");fflush(stdout);
+    DWORD root_owner=0;GetWindowThreadProcessId(root,&root_owner);
+    bool three=nested&&root_owner!=owner&&root_owner!=child_owner;
+    printf("SWCOMPAT_CHILD_TOPOLOGY=%s\n",three?"THREE_PROCESS":copy_only?"NESTED_COPY":nested?"NESTED":"DIRECT");fflush(stdout);
     ShowWindow(w,SW_SHOW);UpdateWindow(w);pump();
     // Independently exercise the same child DC used by the compositor's
     // CPU transfer, before creating any GPU resource. A successful GDI
@@ -115,21 +119,41 @@ static int child(HWND parent,DWORD expected_pid){
     h=nested?desktop->CreateTargetForHwnd(w,TRUE,&target):comp->CreateTargetForHwnd(w,TRUE,&target);
     if(FAILED(h))return fail("DCOMP_TARGET",h);
     DXGI_SWAP_CHAIN_DESC1 desc={};desc.Width=240;desc.Height=160;desc.Format=DXGI_FORMAT_B8G8R8A8_UNORM;
-    desc.SampleDesc.Count=1;desc.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT;desc.BufferCount=2;
+    desc.SampleDesc.Count=1;desc.BufferUsage=copy_only?0:DXGI_USAGE_RENDER_TARGET_OUTPUT;desc.BufferCount=2;
     desc.Scaling=DXGI_SCALING_STRETCH;desc.SwapEffect=DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-    desc.AlphaMode=DXGI_ALPHA_MODE_PREMULTIPLIED;
+    desc.AlphaMode=copy_only?DXGI_ALPHA_MODE_IGNORE:DXGI_ALPHA_MODE_PREMULTIPLIED;
     ComPtr<IDXGISwapChain1> swap;ComPtr<ID3D11Texture2D> back;ComPtr<ID3D11RenderTargetView> view;
     if(FAILED(h=factory->CreateSwapChainForComposition(dev.Get(),&desc,nullptr,&swap)))return fail("SWAPCHAIN",h);
     if(nested){
         ComPtr<IDCompositionVisual2> v2;
         if(FAILED(h=device3->CreateVisual(&v2))||FAILED(h=v2.As(&visual)))return fail("DEVICE3_VISUAL",h);
     }else if(FAILED(h=comp->CreateVisual(&visual)))return fail("VISUAL_CREATE",h);
-    if(FAILED(h=visual->SetContent(swap.Get()))||
-        FAILED(h=target->SetRoot(visual.Get())))return fail("VISUAL",h);
-    if(FAILED(h=swap->GetBuffer(0,IID_PPV_ARGS(&back)))||
-        FAILED(h=dev->CreateRenderTargetView(back.Get(),nullptr,&view)))return fail("BUFFER",h);
-    const float green[]={29.f/255,205.f/255,91.f/255,1};
-    ctx->ClearRenderTargetView(view.Get(),green);
+    ComPtr<IDCompositionVisual> container;
+    if(FAILED(h=visual->SetContent(swap.Get())))return fail("VISUAL_CONTENT",h);
+    if(copy_only){
+        if(FAILED(h=visual->SetTransform(static_cast<IDCompositionTransform*>(nullptr))))return fail("TRANSFORM_CLEAR",h);
+        puts("SWCOMPAT_CHILD_TRANSFORM_CLEAR=PASS");fflush(stdout);
+    }
+    if(copy_only){
+        // Exercise the actual tree's ownership, not just a root visual.
+        // The caller relinquishes its reference before the first Commit.
+        ComPtr<IDCompositionVisual2> v2;
+        if(FAILED(h=device3->CreateVisual(&v2))||FAILED(h=v2.As(&container))||
+            FAILED(h=container->AddVisual(visual.Get(),TRUE,nullptr))||
+            FAILED(h=target->SetRoot(container.Get())))return fail("TREE",h);
+        visual.Reset();
+        puts("SWCOMPAT_CHILD_TREE_CALLER_RELEASED=YES");fflush(stdout);
+    }else if(FAILED(h=target->SetRoot(visual.Get())))return fail("VISUAL",h);
+    if(FAILED(h=swap->GetBuffer(0,IID_PPV_ARGS(&back))))return fail("BUFFER",h);
+    if(copy_only){
+        // Alpha is deliberately zero: IGNORE must display opaque RGB.
+        std::vector<UINT> pixels(240*160,0x001dcd5b);
+        ctx->UpdateSubresource(back.Get(),0,nullptr,pixels.data(),240*4,0);
+    }else{
+        if(FAILED(h=dev->CreateRenderTargetView(back.Get(),nullptr,&view)))return fail("BUFFER",h);
+        const float green[]={29.f/255,205.f/255,91.f/255,1};
+        ctx->ClearRenderTargetView(view.Get(),green);
+    }
     // Verify real GPU storage independently of child-window transfer.
     D3D11_TEXTURE2D_DESC td={};back->GetDesc(&td);
     td.Usage=D3D11_USAGE_STAGING;td.BindFlags=0;td.CPUAccessFlags=D3D11_CPU_ACCESS_READ;td.MiscFlags=0;
@@ -142,12 +166,17 @@ static int child(HWND parent,DWORD expected_pid){
     if(mapped.pData&&mapped.RowPitch>=td.Width*4&&td.Width==240&&td.Height==160){
         const BYTE *p=static_cast<const BYTE*>(mapped.pData)+80*mapped.RowPitch+120*4;
         texture_match=std::abs(int(p[0])-91)<=2&&std::abs(int(p[1])-205)<=2&&
-                      std::abs(int(p[2])-29)<=2&&p[3]>=253;
+                      std::abs(int(p[2])-29)<=2&&(copy_only?p[3]<=2:p[3]>=253);
     }
     ctx->Unmap(staging.Get(),0);
     printf("SWCOMPAT_CHILD_GPU_TEXTURE=%s\n",texture_match?"MATCH":"NO_MATCH");fflush(stdout);
     if(!texture_match)return fail("GPU_PIXELS",E_FAIL);
-    if(FAILED(h=swap->Present(1,0)))return fail("PRESENT",h);
+    if(copy_only){
+        RECT damage={0,0,240,160};
+        DXGI_PRESENT_PARAMETERS params={};params.DirtyRectsCount=1;params.pDirtyRects=&damage;
+        h=swap->Present1(1,0,&params);
+    }else h=swap->Present(1,0);
+    if(FAILED(h))return fail("PRESENT",h);
     h=nested?device3->Commit():comp->Commit();
     if(FAILED(h))return fail("COMMIT",h);
     puts("SWCOMPAT_CHILD_PRESENT=PASS");fflush(stdout);
@@ -158,11 +187,52 @@ static int child(HWND parent,DWORD expected_pid){
     }
     if(FAILED(h=dev->GetDeviceRemovedReason()))return fail("DEVICE_REMOVED",h);
     puts("SWCOMPAT_CHILD_RESULT=COMPLETE");fflush(stdout);
-    visual->SetContent(nullptr);target->SetRoot(nullptr);
+    if(copy_only){
+        if(FAILED(h=container->RemoveAllVisuals()))return fail("TREE_REMOVE",h);
+        puts("SWCOMPAT_CHILD_TREE_REMOVED=PASS");fflush(stdout);
+    }else visual->SetContent(nullptr);
+    target->SetRoot(nullptr);
     if(nested)device3->Commit();else comp->Commit();
     target.Reset();visual.Reset();comp.Reset();desktop.Reset();device3.Reset();DestroyWindow(w);return 0;
 }
-static int host(bool nested){
+// Intermediate owns a real visible child and launches a distinct renderer.
+// It inherits the root's explicitly redirected standard handles.
+static int middle(HWND root,DWORD expected_pid){
+    DWORD pid=0;
+    if(!GetWindowThreadProcessId(root,&pid)||pid!=expected_pid||pid==GetCurrentProcessId())
+        return fail("MIDDLE_ROOT",E_INVALIDARG);
+    HBRUSH brush=CreateSolidBrush(RGB(19,83,147));
+    if(!brush||!register_window(middle_class,brush))return fail("MIDDLE_CLASS",E_FAIL);
+    HWND w=CreateWindowExW(0,middle_class,L"",WS_CHILD|WS_VISIBLE|WS_CLIPCHILDREN,
+        40,30,400,260,root,nullptr,GetModuleHandleW(nullptr),nullptr);
+    if(!w||GetAncestor(w,GA_ROOT)!=root)return fail("MIDDLE_WINDOW",E_FAIL);
+    UpdateWindow(w);pump();
+    wchar_t exe[4096]={},command[8192]={};
+    DWORD n=GetModuleFileNameW(nullptr,exe,4096);
+    if(!n||n>=4096||swprintf_s(command,8192,L"\"%ls\" --child-copy %llu %lu",exe,
+        static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(w)),
+        static_cast<unsigned long>(GetCurrentProcessId()))<0)return fail("MIDDLE_PATH",E_FAIL);
+    STARTUPINFOW si={};si.cb=sizeof(si);si.dwFlags=STARTF_USESTDHANDLES;
+    si.hStdInput=GetStdHandle(STD_INPUT_HANDLE);si.hStdOutput=GetStdHandle(STD_OUTPUT_HANDLE);
+    si.hStdError=GetStdHandle(STD_ERROR_HANDLE);
+    PROCESS_INFORMATION pi={};
+    if(!CreateProcessW(exe,command,nullptr,nullptr,TRUE,0,nullptr,nullptr,&si,&pi))
+        return fail("MIDDLE_START",HRESULT_FROM_WIN32(GetLastError()));
+    CloseHandle(pi.hThread);
+    ULONGLONG start=GetTickCount64();DWORD wait=WAIT_TIMEOUT,code=1;
+    while(GetTickCount64()-start<30000){
+        pump();
+        wait=WaitForSingleObject(pi.hProcess,20);
+        if(wait!=WAIT_TIMEOUT)break;
+    }
+    bool ok=wait==WAIT_OBJECT_0&&GetExitCodeProcess(pi.hProcess,&code)&&code==0;
+    if(wait!=WAIT_OBJECT_0){TerminateProcess(pi.hProcess,1);WaitForSingleObject(pi.hProcess,5000);}
+    CloseHandle(pi.hProcess);DestroyWindow(w);
+    UnregisterClassW(middle_class,GetModuleHandleW(nullptr));DeleteObject(brush);
+    if(!ok)return fail("MIDDLE_LIFECYCLE",E_FAIL);
+    puts("SWCOMPAT_CHILD_MIDDLE_RESULT=COMPLETE");fflush(stdout);return 0;
+}
+static int host(bool nested,bool copy_only=false,bool three=false){
     HBRUSH brush=CreateSolidBrush(RGB(19,83,147));
     if(!brush||!register_window(host_class,brush))return fail("HOST_CLASS",E_FAIL);
     RECT size={0,0,480,320};
@@ -173,7 +243,7 @@ static int host(bool nested){
     if(!w)return fail("HOST_WINDOW",HRESULT_FROM_WIN32(GetLastError()));
     ShowWindow(w,SW_SHOWNORMAL);UpdateWindow(w);pump();
     HWND parent=w;
-    if(nested){
+    if(nested&&!three){
         parent=CreateWindowExW(0,host_class,L"",WS_CHILD|WS_VISIBLE|WS_CLIPCHILDREN,
             40,30,400,260,w,nullptr,GetModuleHandleW(nullptr),nullptr);
         if(!parent||GetAncestor(parent,GA_ROOT)!=w)return fail("NESTED_HOST",E_FAIL);
@@ -181,7 +251,7 @@ static int host(bool nested){
     }
     wchar_t exe[4096]={},command[8192]={};
     DWORD n=GetModuleFileNameW(nullptr,exe,4096);
-    if(!n||n>=4096||swprintf_s(command,8192,L"\"%ls\" --child %llu %lu",exe,
+    if(!n||n>=4096||swprintf_s(command,8192,L"\"%ls\" %ls %llu %lu",exe,three?L"--middle":copy_only?L"--child-copy":L"--child",
         static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(parent)),
         static_cast<unsigned long>(GetCurrentProcessId()))<0)return fail("SELF_PATH",E_FAIL);
     // Explicitly inherit stdout/stderr into the renderer, including when
@@ -206,8 +276,13 @@ static int host(bool nested){
     DWORD wait=WAIT_TIMEOUT;
     while(GetTickCount64()-start<35000){
         pump();
-        HWND cw=FindWindowExW(parent,nullptr,child_class,nullptr);DWORD pid=0;
-        if(cw&&GetWindowThreadProcessId(cw,&pid)&&pid==pi.dwProcessId&&GetParent(cw)==parent&&GetAncestor(cw,GA_ROOT)==w&&IsWindowVisible(cw)){
+        HWND actual_parent=parent;
+        if(three)actual_parent=FindWindowExW(w,nullptr,middle_class,nullptr);
+        HWND cw=actual_parent?FindWindowExW(actual_parent,nullptr,child_class,nullptr):nullptr;DWORD pid=0,mid_pid=0;
+        bool middle_ok=!three||(actual_parent&&GetWindowThreadProcessId(actual_parent,&mid_pid)&&mid_pid==pi.dwProcessId);
+        if(cw&&middle_ok&&GetWindowThreadProcessId(cw,&pid)&&
+            (three?(pid!=mid_pid&&pid!=GetCurrentProcessId()):pid==pi.dwProcessId)&&
+            GetParent(cw)==actual_parent&&GetAncestor(cw,GA_ROOT)==w&&IsWindowVisible(cw)){
             seen=true;
             if(!desktop_match||!gdi_match){
                 POINT origin={0,0};HDC dc=GetDC(nullptr);
@@ -240,9 +315,12 @@ static int host(bool nested){
 int wmain(int argc,wchar_t **argv){
     if(argc==1)return host(false);
     if(argc==2&&!wcscmp(argv[1],L"--nested"))return host(true);
-    if(argc!=4||wcscmp(argv[1],L"--child"))return 2;
+    if(argc==2&&!wcscmp(argv[1],L"--nested-copy"))return host(true,true);
+    if(argc==2&&!wcscmp(argv[1],L"--three-process"))return host(true,true,true);
+    if(argc!=4||(wcscmp(argv[1],L"--child")&&wcscmp(argv[1],L"--child-copy")&&wcscmp(argv[1],L"--middle")))return 2;
     wchar_t *end1=nullptr,*end2=nullptr;
     auto raw=wcstoull(argv[2],&end1,10);auto pid=wcstoul(argv[3],&end2,10);
     if(!raw||!pid||!end1||*end1||!end2||*end2)return 2;
-    return child(reinterpret_cast<HWND>(static_cast<uintptr_t>(raw)),static_cast<DWORD>(pid));
+    if(!wcscmp(argv[1],L"--middle"))return middle(reinterpret_cast<HWND>(static_cast<uintptr_t>(raw)),static_cast<DWORD>(pid));
+    return child(reinterpret_cast<HWND>(static_cast<uintptr_t>(raw)),static_cast<DWORD>(pid),!wcscmp(argv[1],L"--child-copy"));
 }

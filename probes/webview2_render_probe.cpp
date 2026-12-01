@@ -666,6 +666,14 @@ int main() {
         if (!save_cdp_preview(result->cdp_reply)) return fail("CDP_DECODE", E_FAIL);
     }
 
+    // A second independent capture starts only after genuine browser
+    // screenshot acquisition. No preview bytes are painted into the HWND.
+    if(native_trial){
+        puts("SWCOMPAT_WV2_HOST_NATIVE_LATE_READY=YES");fflush(stdout);
+        pump_for(20000);
+        printf("SWCOMPAT_WV2_HOST_LATE_RAF=%s\n",sample_animation_frames(result->webview.Get()));
+        fflush(stdout);
+    }
     puts("SWCOMPAT_WV2_RENDER_SCHEMA=1");
     puts("SWCOMPAT_WV2_RENDER_ENVIRONMENT=READY");
     puts("SWCOMPAT_WV2_RENDER_CONTROLLER=READY");

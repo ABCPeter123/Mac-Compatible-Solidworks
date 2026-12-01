@@ -31,6 +31,7 @@ if [ "${SWCOMPAT_BUILD_DCOMP_SURFACE:-0}" = 1 ]; then
   python3 scripts/patch_wiage_dcomp_surface.py "$src"
   if [ "${SWCOMPAT_BUILD_CHILD_TRANSFER:-0}" = 1 ]; then
     python3 -m scripts.patch_wiage_child_transfer "$src"
+    python3 -m scripts.patch_wiage_frame_server "$src"
   fi
 fi
 brew install bison flex mingw-w64
@@ -47,9 +48,19 @@ mkdir "$build"
   --without-inotify --without-capi --without-v4l2 \
   ac_cv_func_pipe2=no >configure.log 2>&1 || { tail -80 configure.log; exit 1; }
  targets=(dlls/winemac.drv/winemac.so)
+ if [ "${SWCOMPAT_BUILD_CHILD_TRANSFER:-0}" = 1 ]; then targets+=(server/wineserver); fi
  if [ "${SWCOMPAT_BUILD_DCOMP_SURFACE:-0}" = 1 ]; then targets+=(dlls/dcomp/x86_64-windows/dcomp.dll); fi
  make -j"$(sysctl -n hw.ncpu)" "${targets[@]}" >make.log 2>&1 || { tail -120 make.log; exit 1; }
 )
+if [ "${SWCOMPAT_BUILD_CHILD_TRANSFER:-0}" = 1 ]; then
+  server="$build/server/wineserver"
+  original_server="$engine/bin/wineserver"
+  test -x "$server" && test -x "$original_server" && test ! -L "$original_server" && test ! -e "$original_server.swcompat-original"
+  lipo "$server" -verify_arch x86_64
+  mv "$original_server" "$original_server.swcompat-original"
+  cp "$server" "$original_server"
+  echo "Version-matched experimental frame authorization server installed"
+fi
 driver="$build/dlls/winemac.drv/winemac.so"
 test -f "$driver"
 lipo "$driver" -verify_arch x86_64
