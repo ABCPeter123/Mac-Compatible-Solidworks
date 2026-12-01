@@ -131,7 +131,6 @@ struct message_result
             /* fall through */
         case MSG_NOTIFY:
             list_add_tail( &recv_queue->msg_list[SEND_MESSAGE], &msg->entry );""")
-    s = once(s, "    release_object( thread );\n}\n\n/*", "    if (frame_section) release_object( frame_section );\n    release_object( thread );\n}\n\n/*") if s.count("    release_object( thread );\n}\n\n/*")==1 else s
     # Locate exact handler boundary rather than changing unrelated handlers.
     start = s.index("DECL_HANDLER(send_message)")
     end = s.index("\n}", start)

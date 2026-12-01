@@ -24,6 +24,7 @@ on:
       - 'scripts/build_wiage_dxmt_bridge.sh'
       - 'scripts/patch_wiage_dcomp_surface.py'
       - 'scripts/patch_wiage_child_transfer.py'
+      - 'scripts/patch_wiage_frame_server.py'
       - 'scripts/patch_wiage_device3.py'
       - 'patches/wiage-child-frame*'
       - 'tests/test_dxvk_macos_trial.py'
@@ -86,14 +87,16 @@ jobs:
           Set-Content -LiteralPath build/compile-child.cmd -Value $cmdText -Encoding ascii
           & cmd.exe /d /c build\compile-child.cmd
           if ($LASTEXITCODE -ne 0) { throw "Child probe compilation failed" }
-          foreach ($mode in @('DIRECT','NESTED','NESTED_COPY')) {
-            if ($mode -eq 'NESTED_COPY') { $lines = & build\d3d11_cross_process_child_probe.exe --nested-copy }
+          foreach ($mode in @('DIRECT','NESTED','NESTED_COPY','THREE_PROCESS')) {
+            if ($mode -eq 'THREE_PROCESS') { $lines = & build\d3d11_cross_process_child_probe.exe --three-process }
+            elseif ($mode -eq 'NESTED_COPY') { $lines = & build\d3d11_cross_process_child_probe.exe --nested-copy }
             elseif ($mode -eq 'NESTED') { $lines = & build\d3d11_cross_process_child_probe.exe --nested }
             else { $lines = & build\d3d11_cross_process_child_probe.exe }
             $rc = $LASTEXITCODE
             $lines | Write-Output
             if ($rc -ne 0) { throw "Native child lifecycle failed" }
-            if ($mode -eq 'NESTED_COPY') {
+            if ($mode -eq 'THREE_PROCESS' -and @($lines | Where-Object { $_ -eq 'SWCOMPAT_CHILD_MIDDLE_RESULT=COMPLETE' }).Count -ne 1) { throw 'Missing intermediate process completion' }
+            if ($mode -eq 'NESTED_COPY' -or $mode -eq 'THREE_PROCESS') {
               foreach ($marker in @('TREE_CALLER_RELEASED=YES','TREE_REMOVED=PASS','TRANSFORM_CLEAR=PASS')) {
                 if (@($lines | Where-Object { $_ -eq "SWCOMPAT_CHILD_$marker" }).Count -ne 1) { throw "Missing tree lifetime marker" }
               }
