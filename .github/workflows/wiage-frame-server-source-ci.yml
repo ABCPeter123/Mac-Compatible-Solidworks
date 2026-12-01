@@ -1,0 +1,53 @@
+name: Pinned Wine frame server source build (Linux)
+on:
+  push:
+    branches: [experiment/dcomp-frame-authorization-controls]
+    paths:
+      - '.github/workflows/wiage-frame-server-source-ci.yml'
+      - 'scripts/patch_wiage_frame_server.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: frame-server-source-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  source-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install server build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bison flex gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64
+      - name: Fetch exact public Wiage source
+        shell: bash
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/wiage-server-source"
+          git init "$src"
+          git -C "$src" remote add origin https://github.com/dttdrv/wiage.git
+          git -C "$src" fetch --depth 1 origin f72bc6d08d6239b9c831454a8b3dca0251c0c1f3
+          git -C "$src" checkout --detach FETCH_HEAD
+          test "$(git -C "$src" rev-parse HEAD)" = f72bc6d08d6239b9c831454a8b3dca0251c0c1f3
+          python3 -m scripts.patch_wiage_frame_server "$src"
+          git -C "$src" diff --check
+      - name: Compile patched Wine server only
+        shell: bash
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/wiage-server-source"
+          build="$RUNNER_TEMP/wiage-server-build"
+          mkdir "$build"
+          cd "$build"
+          "$src/configure" --enable-win64 --disable-tests \
+            --without-x --without-wayland --without-freetype --without-fontconfig \
+            --without-gstreamer --without-sdl --without-gnutls --without-cups \
+            --without-sane --without-gphoto --without-ffmpeg --without-krb5 \
+            --without-netapi --without-pcap --without-usb --without-v4l2 \
+            >configure.log 2>&1 || { tail -100 configure.log; exit 1; }
+          make -j"$(nproc)" server/wineserver >make.log 2>&1 || { tail -120 make.log; exit 1; }
+          test -x server/wineserver
+          server/wineserver --version
+          echo "Pinned frame server Linux source build: PASS"
