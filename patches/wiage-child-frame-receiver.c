@@ -89,6 +89,14 @@ static LRESULT swcompat_receive_child_frame(HWND root, HWND child, HANDLE sectio
             rect.left || rect.top || rect.right != frame.client_width || rect.bottom != frame.client_height) goto done;
     dst = NtUserGetDCEx(child, NULL, DCX_CACHE | DCX_USESTYLE | DCX_CLIPSIBLINGS | DCX_CLIPCHILDREN);
     if (!dst) goto done;
+    {
+        RECT clip;
+        INT kind = NtGdiGetAppClipBox(dst, &clip);
+        if (kind == ERROR || kind == NULLREGION ||
+            clip.right <= 0 || clip.bottom <= 0 ||
+            clip.left >= (LONG)frame.width || clip.top >= (LONG)frame.height ||
+            clip.right <= clip.left || clip.bottom <= clip.top) goto done;
+    }
     memcpy(&packed_blend, &blend, sizeof(packed_blend));
     ok = NtGdiAlphaBlend(dst, 0, 0, frame.width, frame.height, src, 0, 0,
             frame.width, frame.height, packed_blend, 0);

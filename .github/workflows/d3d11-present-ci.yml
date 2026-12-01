@@ -4,6 +4,9 @@ on:
     branches: [experiment/dcomp-frame-authorization-controls]
     paths:
       - '.github/workflows/d3d11-present-ci.yml'
+      - 'patches/wiage-child-frame-sender.c'
+      - 'patches/wiage-child-frame-receiver.c'
+      - 'scripts/patch_wiage_child_transfer.py'
   workflow_dispatch:
   pull_request:
     paths:
