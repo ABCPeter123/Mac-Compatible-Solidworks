@@ -103,6 +103,11 @@ on:
         type: boolean
         required: false
         default: false
+      try_matched_graphics_after_ipd:
+        description: 'Manual synthetic integration only: revalidate original CLR, WebView2 and native graphics in one prefix'
+        type: boolean
+        required: false
+        default: false
       try_solidworks_after_ipd:
         description: 'Manual only: licensed bootstrapper after verified native .NET 4.8.1 and ready WebView2 in same prefix'
         type: boolean
@@ -318,6 +323,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 # Keep signed original-Microsoft MSI trials alive across subsequent commits.
 # In workflow_call, github.workflow resolves to the CALLER workflow name.
@@ -812,6 +818,84 @@ jobs:
           $ErrorActionPreference = "Stop"
           python -m scripts.netfx40_windows_extract_reference --installer build/dotNetFx40_Full_x86_x64.exe
           if ($LASTEXITCODE -ne 0) { throw "Original .NET 4.0 native Windows extraction control failed" }
+      - name: Build original x64 D3D11 control
+        if: inputs.try_matched_graphics_after_ipd
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force build | Out-Null
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw "MSVC missing" }
+          $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat"
+          $cmdText = "@echo off`r`ncall `"$vcvars`"`r`ncl /nologo /W4 /O2 /EHsc /std:c++17 /Fe:build\d3d11_present_probe.exe probes\d3d11_present_probe.cpp d3d11.lib dxgi.lib dwmapi.lib user32.lib gdi32.lib d2d1.lib`r`nexit /b %errorlevel%`r`n"
+          Set-Content -LiteralPath build/compile-d3d.cmd -Value $cmdText -Encoding ascii
+          & cmd.exe /d /c build\compile-d3d.cmd
+          if ($LASTEXITCODE -ne 0) { throw "D3D11 compile failed" }
+      - name: Native Windows WARP texture readback reference
+        if: inputs.try_matched_graphics_after_ipd
+        shell: pwsh
+        run: |
+          $lines = & build\d3d11_present_probe.exe
+          $lines | Write-Output
+          if ($LASTEXITCODE -ne 0 -or $lines -notcontains 'SWCOMPAT_D3D_PROBE=COMPLETE' -or $lines -notcontains 'SWCOMPAT_D3D_WARP_TEXTURE=MATCH') { throw "Native reference not established" }
+          $d2d = & build\d3d11_present_probe.exe --d2d-only
+          $d2d | Write-Output
+          if ($LASTEXITCODE -ne 0 -or $d2d -notcontains 'SWCOMPAT_D3D_D2DOFF_TEXTURE=MATCH') { throw "Native Direct2D reference not established" }
+          $bitmap = & build\d3d11_present_probe.exe --d2d-bitmap-only
+          $bitmap | Write-Output
+          if ($LASTEXITCODE -ne 0 -or $bitmap -notcontains 'SWCOMPAT_D3D_D2DBITMAP_TEXTURE=MATCH') { throw "Native Direct2D bitmap reference not established" }
+          $comp = & build\d3d11_present_probe.exe --dcomp-surface-only
+          $comp | Write-Output
+          if ($LASTEXITCODE -ne 0 -or $comp -notcontains 'SWCOMPAT_D3D_DCOMPSURFACE_WINDOW=MATCH' -or $comp -notcontains 'SWCOMPAT_D3D_PHASE=DCOMPSURFACE_COMPLETE') { throw "Native composition surface reference not established" }
+      - name: Verify local composition adapter pacing and actual GPU snapshots
+        if: inputs.try_matched_graphics_after_ipd
+        shell: pwsh
+        run: |
+          $lines = & build\d3d11_present_probe.exe --pacing-local
+          $lines | Write-Output
+          if ($LASTEXITCODE -ne 0 -or $lines -notcontains 'SWCOMPAT_D3D_PACING_RESULT=COMPLETE') { throw "Local composition pacing failed" }
+      - name: Build and verify native Windows cross-process child reference
+        if: inputs.try_matched_graphics_after_ipd
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw "MSVC missing" }
+          $vcvars = Join-Path $vs "VC\Auxiliary\Build\vcvars64.bat"
+          $cmdText = "@echo off`r`ncall `"$vcvars`"`r`ncl /nologo /W4 /O2 /EHsc /std:c++17 /Fe:build\d3d11_cross_process_child_probe.exe probes\d3d11_cross_process_child_probe.cpp d3d11.lib dxgi.lib user32.lib gdi32.lib`r`nexit /b %errorlevel%`r`n"
+          Set-Content -LiteralPath build/compile-child.cmd -Value $cmdText -Encoding ascii
+          & cmd.exe /d /c build\compile-child.cmd
+          if ($LASTEXITCODE -ne 0) { throw "Child probe compilation failed" }
+          foreach ($mode in @('DIRECT','NESTED','NESTED_COPY','THREE_PROCESS')) {
+            if ($mode -eq 'THREE_PROCESS') { $lines = & build\d3d11_cross_process_child_probe.exe --three-process }
+            elseif ($mode -eq 'NESTED_COPY') { $lines = & build\d3d11_cross_process_child_probe.exe --nested-copy }
+            elseif ($mode -eq 'NESTED') { $lines = & build\d3d11_cross_process_child_probe.exe --nested }
+            else { $lines = & build\d3d11_cross_process_child_probe.exe }
+            $rc = $LASTEXITCODE
+            $lines | Write-Output
+            if ($rc -ne 0) { throw "Native child lifecycle failed" }
+            if ($mode -eq 'THREE_PROCESS' -and @($lines | Where-Object { $_ -eq 'SWCOMPAT_CHILD_MIDDLE_RESULT=COMPLETE' }).Count -ne 1) { throw 'Missing intermediate process completion' }
+            if ($mode -eq 'NESTED_COPY' -or $mode -eq 'THREE_PROCESS') {
+              foreach ($marker in @('TREE_CALLER_RELEASED=YES','TREE_REMOVED=PASS','TRANSFORM_CLEAR=PASS')) {
+                if (@($lines | Where-Object { $_ -eq "SWCOMPAT_CHILD_$marker" }).Count -ne 1) { throw "Missing tree lifetime marker" }
+              }
+            }
+            if ($mode -ne 'DIRECT' -and @($lines | Where-Object { $_ -eq 'SWCOMPAT_CHILD_DEVICE3=PASS' }).Count -ne 1) { throw 'Missing Device3 ABI marker' }
+            foreach ($marker in @('OWNER=SEPARATE_PROCESS',"TOPOLOGY=$mode",'GPU_TEXTURE=MATCH','PRESENT=PASS','RESULT=COMPLETE','HOST_OWNERSHIP=PASS','HOST_RESULT=COMPLETE')) {
+              if (@($lines | Where-Object { $_ -eq "SWCOMPAT_CHILD_$marker" }).Count -ne 1) { throw "Missing native child marker" }
+            }
+          }
+      - uses: actions/upload-artifact@v4
+        if: inputs.try_matched_graphics_after_ipd
+        with:
+          name: self-authored-d3d11-present-control
+          path: |
+            build/d3d11_present_probe.exe
+            build/d3d11_cross_process_child_probe.exe
+          if-no-files-found: error
+          retention-days: 1
       - name: Compile dual architecture CAD prerequisite fixture and run independent Windows controls
         if: inputs.try_481_ipd_apply_candidate && (inputs.try_webview2_after_ipd || (github.event_name == 'workflow_dispatch' && inputs.try_solidworks_after_ipd))
         shell: pwsh
@@ -1122,7 +1206,7 @@ jobs:
     name: Try genuine .NET 4.0 after msxml3 in a fresh Apple Silicon Wine prefix
     needs: [authentic-netfx40-windows, absolute-path-regressions]
     runs-on: ${{ inputs.use_macos26_runner && 'macos-26' || 'macos-15' }}
-    timeout-minutes: ${{ inputs.signed_msp_reinstall && inputs.signed_msi_timeout_seconds == 1200 && 70 || inputs.progress_gated_native40_ngen && 55 || inputs.try_48_msi && inputs.signed_msi_timeout_seconds == 1200 && 55 || inputs.try_40_core_msi_recovery && inputs.probe_native40_ngen_if_ready && 55 || inputs.try_481_ipd_apply_candidate && 65 || 35 }}
+    timeout-minutes: ${{ inputs.try_matched_graphics_after_ipd && 100 || inputs.signed_msp_reinstall && inputs.signed_msi_timeout_seconds == 1200 && 70 || inputs.progress_gated_native40_ngen && 55 || inputs.try_48_msi && inputs.signed_msi_timeout_seconds == 1200 && 55 || inputs.try_40_core_msi_recovery && inputs.probe_native40_ngen_if_ready && 55 || inputs.try_481_ipd_apply_candidate && 65 || 35 }}
     env:
       SWCOMPAT_TRY_48_INTERMEDIATE: ${{ inputs.try_48_intermediate }}
       SWCOMPAT_TRY_48_DIRECT: ${{ inputs.try_48_direct }}
@@ -2264,6 +2348,107 @@ jobs:
             --prefix "$RUNNER_TEMP/netfx40-msxml3-prefix" --probe build/webview2_render_probe.exe \
             --runtime build/solidworks-webview2-prerequisite.json --restart build/solidworks-webview2-restart.json \
             --output build/ipd-webview2-compositor-differential.json --compare-compositor-profiles
+      - name: Validate isolated matched graphics integration request
+        if: inputs.try_matched_graphics_after_ipd
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${{ github.event_name }}" = workflow_dispatch
+          test "${{ inputs.try_481_ipd_apply_candidate }}" = true
+          test "${{ inputs.try_webview2_after_ipd }}" = true
+          test "${{ inputs.try_solidworks_after_ipd }}" = false
+          test "${{ inputs.wine_baseline }}" = wiage-11.13
+          test "${{ inputs.use_macos26_runner }}" = true
+      - uses: actions/download-artifact@v4
+        if: inputs.try_matched_graphics_after_ipd
+        with:
+          name: self-authored-d3d11-present-control
+          path: build
+      - name: Require original signed WebView2 transaction and quiesce verified CLR prefix
+        if: inputs.try_matched_graphics_after_ipd
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m scripts.solidworks_runtime_gate --input build/solidworks-webview2-prerequisite.json --require-ready
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from scripts.netfx481_trial import validate_prefix, wineboot_restart
+          from scripts.netfx40_legacy import _terminate_private_setup_wineserver
+          wine = Path(os.environ["SWCOMPAT_WINE"])
+          prefix = Path(os.environ["RUNNER_TEMP"]).resolve()/"netfx40-msxml3-prefix"
+          validate_prefix(prefix)
+          if wineboot_restart(wine, prefix) != "COMPLETED" or not _terminate_private_setup_wineserver(wine, prefix):
+              raise SystemExit("Unable to quiesce isolated integrated prefix")
+          PY
+      - name: Build matched graphics components in already verified CLR prefix
+        if: inputs.try_matched_graphics_after_ipd
+        shell: bash
+        env:
+          SWCOMPAT_BUILD_DCOMP_SURFACE: '1'
+          SWCOMPAT_BUILD_CHILD_TRANSFER: '1'
+        run: bash scripts/build_wiage_dxmt_bridge.sh
+      - name: Fetch authenticated DXMT and compile native capture control
+        if: inputs.try_matched_graphics_after_ipd
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api repos/3Shain/dxmt/actions/artifacts/14899531741/zip > "$RUNNER_TEMP/dxmt-dev.zip"
+          printf '%s  %s\n' a2414712c02a77b990e1a2fc998d6520e4b35c0015fd8e717c24eeef279bfa1a "$RUNNER_TEMP/dxmt-dev.zip" | shasum -a 256 -c -
+          xcrun swiftc -parse-as-library probes/metal_window_capture.swift -o build/metal_window_capture
+      - name: Run all native graphics and authorization gates in verified CLR prefix
+        if: inputs.try_matched_graphics_after_ipd
+        shell: bash
+        env:
+          SWCOMPAT_DXMT_DEVELOPMENT: '1'
+          SWCOMPAT_REQUIRE_NATIVE_HWND: '1'
+          SWCOMPAT_CROSS_PROCESS_CHILD: '1'
+          SWCOMPAT_BUILD_CHILD_TRANSFER: '1'
+          SWCOMPAT_DXMT_PUBLIC_FACTORY: '1'
+          SWCOMPAT_DXMT_IOSURFACE: '1'
+        run: python3 -m scripts.d3d11_backend_matrix --profiles dxmt
+      - name: Reverify native CLR and all ten managed CAD controls after graphics integration
+        if: inputs.try_matched_graphics_after_ipd
+        shell: bash
+        run: |
+          set -euo pipefail
+          PREFIX="$RUNNER_TEMP/netfx40-msxml3-prefix"
+          python3 -m scripts.netfx481_solidworks_gate --report build/netfx481-ipd-apply-candidate.json \
+            --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" --managed build/netfx481_runtime_probe.exe
+          python3 -m scripts.netfx481_cad_prerequisites --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" \
+            --report build/netfx481-ipd-apply-candidate.json --fixture-dir build --output build/ipd-matched-cad.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          from scripts.netfx481_cad_prerequisites import BITS, MODES
+          result = json.loads(Path("build/ipd-matched-cad.json").read_text())
+          assert all(result["native_only"][str(bits)][mode]["result"] == "PASS" and
+                     result["native_only"][str(bits)][mode]["native"] is True
+                     for bits in BITS for mode in MODES)
+          print("Integrated native managed CAD controls: 10/10 PASS")
+          PY
+      - name: Revalidate genuine browser native pixels after graphics integration
+        if: inputs.try_matched_graphics_after_ipd
+        shell: bash
+        run: |
+          set -euo pipefail
+          PREFIX="$RUNNER_TEMP/netfx40-msxml3-prefix"
+          python3 -m scripts.netfx481_webview2_restart_gate --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" \
+            --probe build/webview2_controller_probe.exe --initial build/solidworks-webview2-prerequisite.json --output build/ipd-matched-restart.json
+          python3 -m scripts.netfx481_webview2_render --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" \
+            --probe build/webview2_render_probe.exe --runtime build/solidworks-webview2-prerequisite.json \
+            --restart build/ipd-matched-restart.json --output build/ipd-matched-render.json --synthetic-dxmt --native-capture build/metal_window_capture
+      - uses: actions/upload-artifact@v4
+        if: always() && inputs.try_matched_graphics_after_ipd
+        with:
+          name: ipd-matched-graphics-sanitized
+          path: |
+            build/ipd-matched-*.json
+            build/d3d11-present-*-sanitized.txt
+          if-no-files-found: warn
+          retention-days: 3
       - name: Launch verified original SOLIDWORKS bootstrapper with real CLR and WebView2
         if: github.event_name == 'workflow_dispatch' && inputs.try_solidworks_after_ipd && inputs.try_481_ipd_apply_candidate
         shell: bash
