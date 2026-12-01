@@ -31,7 +31,19 @@ def main(root):
                 pid != GetCurrentProcessId())
         {
             SWCOMPAT_API("READBACK_FOREIGN_ROOT");
-            result = swcompat_send_child_frame(target->hwnd, root, &desc, &map);
+            HANDLE section = swcompat_prepare_child_frame(target->hwnd, root, &desc, &map, opaque);
+            if (section)
+            {
+                ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)staging, 0);
+                mapped = FALSE;
+                if (release_lock && *release_lock)
+                {
+                    ID3D11Multithread_Leave(*release_lock);
+                    *release_lock = NULL;
+                    SWCOMPAT_API("READBACK_UNLOCK_BEFORE_DELIVERY");
+                }
+                result = swcompat_deliver_child_frame(target->hwnd, root, section);
+            }
             goto done;
         }
     }
@@ -41,17 +53,25 @@ def main(root):
     # CreateSharedBitmap / context-state conversion is unnecessary and may
     # fail before reaching the existing CPU readback fallback.
     c = once(c, "IDXGISurface *surface, ID3D11Device1 *device, ID3D11DeviceContext *context)",
-             "IDXGISurface *surface, ID3D11Device1 *device, ID3D11DeviceContext *context, BOOL opaque)")
+             "IDXGISurface *surface, ID3D11Device1 *device, ID3D11DeviceContext *context, BOOL opaque, ID3D11Multithread **release_lock)")
     if c.count("swcompat_composite_readback(target, dxgi_surface, d3d11_device, d3d11_device_context);") != 2:
         raise ValueError("Unexpected legacy readback callers")
     c = c.replace("swcompat_composite_readback(target, dxgi_surface, d3d11_device, d3d11_device_context);",
-                  "swcompat_composite_readback(target, dxgi_surface, d3d11_device, d3d11_device_context, FALSE);")
+                  "swcompat_composite_readback(target, dxgi_surface, d3d11_device, d3d11_device_context, FALSE, NULL);")
     c = once(c, "if (desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM || desc.SampleDesc.Count != 1 ||",
              "if ((desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM && desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM) || desc.SampleDesc.Count != 1 ||")
-    c = once(c, "swcompat_send_child_frame(target->hwnd, root, &desc, &map);",
-             "swcompat_send_child_frame(target->hwnd, root, &desc, &map, opaque);")
+    # The section owns copied bytes; the GPU map is closed before delivery.
+    # Legacy D2D paths retain their caller-managed context lock.
     c = once(c, "memcpy((BYTE *)bits + y * row, (const BYTE *)map.pData + (SIZE_T)y * map.RowPitch, row);",
              "swcompat_copy_bgra_row((BYTE *)bits + y * row, (const BYTE *)map.pData + (SIZE_T)y * map.RowPitch, desc.Width, desc.Format, opaque);")
+    c = once(c, "    mapped = FALSE;\n    if (!target->topmost)", """    mapped = FALSE;
+    if (release_lock && *release_lock)
+    {
+        ID3D11Multithread_Leave(*release_lock);
+        *release_lock = NULL;
+        SWCOMPAT_API("READBACK_UNLOCK_BEFORE_GDI");
+    }
+    if (!target->topmost)""")
     c = once(c, "    dst = GetDCEx(target->hwnd, 0, style);\n    if (dst) result = GdiAlphaBlend",
              """    if (!target->hwnd || !IsWindowVisible(target->hwnd))
     {
@@ -82,7 +102,7 @@ static BOOL swcompat_composite_copy_only(const struct composition_target *target
 {
     ID3D11Device1 *device = NULL;
     ID3D11DeviceContext *context = NULL;
-    ID3D11Multithread *thread = NULL;
+    ID3D11Multithread *thread = NULL, *held = NULL;
     BOOL result = FALSE;
     if (FAILED(IDXGISurface_GetDevice(surface, &IID_ID3D11Device1, (void **)&device))) goto done;
     ID3D11Device1_GetImmediateContext(device, &context);
@@ -90,8 +110,11 @@ static BOOL swcompat_composite_copy_only(const struct composition_target *target
     ID3D11Multithread_SetMultithreadProtected(thread, TRUE);
     if (!ID3D11Multithread_GetMultithreadProtected(thread)) goto done;
     ID3D11Multithread_Enter(thread);
-    result = swcompat_composite_readback(target, surface, device, context, opaque);
-    ID3D11Multithread_Leave(thread);
+    held = thread;
+    result = swcompat_composite_readback(target, surface, device, context, opaque, &held);
+    /* Failed preparation still owns the lock. Successful preparation has
+     * already unmapped and released it before any blocking window delivery. */
+    if (held) ID3D11Multithread_Leave(held);
 done:
     if (thread) ID3D11Multithread_Release(thread);
     if (context) ID3D11DeviceContext_Release(context);

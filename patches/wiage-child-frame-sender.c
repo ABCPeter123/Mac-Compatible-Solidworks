@@ -43,40 +43,38 @@ static void swcompat_copy_bgra_row(BYTE *dst, const BYTE *src, UINT width, DXGI_
     }
 }
 
-static BOOL swcompat_send_child_frame(HWND child, HWND root, const D3D11_TEXTURE2D_DESC *desc,
+static HANDLE swcompat_prepare_child_frame(HWND child, HWND root, const D3D11_TEXTURE2D_DESC *desc,
         const D3D11_MAPPED_SUBRESOURCE *map, BOOL opaque)
 {
     struct swcompat_child_frame *frame;
     HANDLE section;
     SIZE_T row, total;
     DWORD child_pid = 0, root_pid = 0;
-    DWORD_PTR reply = 0;
     UINT y;
-    BOOL ok;
     RECT rect;
     if (!child || !root || child == root || GetAncestor(child, GA_ROOT) != root)
     {
         SWCOMPAT_API("CHILD_ROOT_MISMATCH");
         SWCOMPAT_API("CHILD_ROUTE_REJECTED");
-        return FALSE;
+        return NULL;
     }
     if (!IsWindowVisible(child))
     {
         SWCOMPAT_API("CHILD_TARGET_HIDDEN");
         SWCOMPAT_API("CHILD_ROUTE_REJECTED");
-        return FALSE;
+        return NULL;
     }
     if (!GetWindowThreadProcessId(child, &child_pid) || child_pid != GetCurrentProcessId() ||
             !GetWindowThreadProcessId(root, &root_pid) || root_pid == child_pid)
     {
         SWCOMPAT_API("CHILD_OWNER_MISMATCH");
         SWCOMPAT_API("CHILD_ROUTE_REJECTED");
-        return FALSE;
+        return NULL;
     }
     if (!swcompat_child_ancestry(child, root, child_pid, root_pid))
     {
         SWCOMPAT_API("CHILD_ROUTE_REJECTED");
-        return FALSE;
+        return NULL;
     }
     if (!GetClientRect(child, &rect) || rect.left || rect.top || rect.right <= 0 || rect.bottom <= 0 ||
             !desc->Width || !desc->Height || desc->Width > SWCOMPAT_CHILD_FRAME_LIMIT ||
@@ -85,17 +83,17 @@ static BOOL swcompat_send_child_frame(HWND child, HWND root, const D3D11_TEXTURE
             rect.right > SWCOMPAT_CHILD_FRAME_LIMIT || rect.bottom > SWCOMPAT_CHILD_FRAME_LIMIT)
     {
         SWCOMPAT_API("CHILD_GEOMETRY_REJECTED");
-        return FALSE;
+        return NULL;
     }
     if (desc->Width != (UINT)rect.right || desc->Height != (UINT)rect.bottom)
         SWCOMPAT_API("CHILD_SUBSIZE_FRAME");
     row = (SIZE_T)desc->Width * 4;
-    if (!map->pData || map->RowPitch < row) return FALSE;
+    if (!map->pData || map->RowPitch < row) return NULL;
     total = sizeof(*frame) + row * desc->Height;
     section = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, (DWORD)total, NULL);
-    if (!section) { SWCOMPAT_API("CHILD_SECTION_FAILED"); return FALSE; }
+    if (!section) { SWCOMPAT_API("CHILD_SECTION_FAILED"); return NULL; }
     frame = MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, total);
-    if (!frame) { SWCOMPAT_API("CHILD_SECTION_FAILED"); CloseHandle(section); return FALSE; }
+    if (!frame) { SWCOMPAT_API("CHILD_SECTION_FAILED"); CloseHandle(section); return NULL; }
     frame->magic = SWCOMPAT_CHILD_FRAME_MAGIC;
     frame->child = HandleToUlong(child);
     frame->root = HandleToUlong(root);
@@ -107,6 +105,16 @@ static BOOL swcompat_send_child_frame(HWND child, HWND root, const D3D11_TEXTURE
     for (y = 0; y < desc->Height; ++y)
         swcompat_copy_bgra_row((BYTE *)(frame + 1) + y * row, (const BYTE *)map->pData + (SIZE_T)y * map->RowPitch, desc->Width, desc->Format, opaque);
     UnmapViewOfFile(frame);
+    return section;
+}
+
+/* The mapped texture is no longer needed. The copy-only path releases its
+ * explicit D3D multithread lock before calling this synchronous message. */
+static BOOL swcompat_deliver_child_frame(HWND child, HWND root, HANDLE section)
+{
+    DWORD_PTR reply = 0;
+    BOOL ok;
+    if (!section) return FALSE;
     /* The receiver duplicates its own read-only handle using normal process
      * access checks. Never close a remote handle on timeout. No raw pointers
      * or mapping names are sent. Keep the section alive through the reply. */

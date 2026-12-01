@@ -182,7 +182,9 @@ def main():
                     print("Retained child visual lifetime:", "PASS" if retained else "FAIL")
                     subsize = all("SWCOMPAT_DCOMP_API="+event+"." in decoded for event in ("CHILD_SUBSIZE_FRAME", "TRANSFORM_CLEAR"))
                     print("Subsize native transfer and identity transform:", "PASS" if subsize else "FAIL")
-                    complete = complete and direct_copy and retained and subsize
+                    lock_scope = "SWCOMPAT_DCOMP_API=READBACK_UNLOCK_BEFORE_DELIVERY." in decoded
+                    print("GPU lock released before child delivery:", "PASS" if lock_scope else "FAIL")
+                    complete = complete and direct_copy and retained and subsize and lock_scope
                 print("Cross-process child lifecycle:", "PASS" if lifecycle else "FAIL")
                 print("Cross-process native host pixels:", "PASS" if native_verified else "NOT_VERIFIED")
                 print("Cross-process child composition gate:", "PASS" if complete else "FAIL")
