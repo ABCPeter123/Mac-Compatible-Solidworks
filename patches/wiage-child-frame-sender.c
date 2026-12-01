@@ -11,11 +11,16 @@ static BOOL swcompat_child_ancestry(HWND child, HWND root, DWORD child_pid, DWOR
     {
         DWORD pid = 0;
         parent = GetAncestor(parent, GA_PARENT);
-        if (!parent) return FALSE;
+        if (!parent) { SWCOMPAT_API("CHILD_ANCESTOR_MISSING"); return FALSE; }
         if (parent == root) return TRUE;
-        if (!GetWindowThreadProcessId(parent, &pid) ||
-                (pid != child_pid && pid != root_pid) || !IsWindowVisible(parent)) return FALSE;
+        if (!GetWindowThreadProcessId(parent, &pid))
+        { SWCOMPAT_API("CHILD_ANCESTOR_MISSING"); return FALSE; }
+        if (pid != child_pid && pid != root_pid)
+        { SWCOMPAT_API("CHILD_THIRD_PROCESS"); return FALSE; }
+        if (!IsWindowVisible(parent))
+        { SWCOMPAT_API("CHILD_ANCESTOR_HIDDEN"); return FALSE; }
     }
+    SWCOMPAT_API("CHILD_DEPTH_LIMIT");
     return FALSE;
 }
 
@@ -49,11 +54,26 @@ static BOOL swcompat_send_child_frame(HWND child, HWND root, const D3D11_TEXTURE
     UINT y;
     BOOL ok;
     RECT rect;
-    if (!child || !root || child == root ||
-            GetAncestor(child, GA_ROOT) != root || !IsWindowVisible(child) ||
-            !GetWindowThreadProcessId(child, &child_pid) || child_pid != GetCurrentProcessId() ||
-            !GetWindowThreadProcessId(root, &root_pid) || root_pid == child_pid ||
-            !swcompat_child_ancestry(child, root, child_pid, root_pid))
+    if (!child || !root || child == root || GetAncestor(child, GA_ROOT) != root)
+    {
+        SWCOMPAT_API("CHILD_ROOT_MISMATCH");
+        SWCOMPAT_API("CHILD_ROUTE_REJECTED");
+        return FALSE;
+    }
+    if (!IsWindowVisible(child))
+    {
+        SWCOMPAT_API("CHILD_TARGET_HIDDEN");
+        SWCOMPAT_API("CHILD_ROUTE_REJECTED");
+        return FALSE;
+    }
+    if (!GetWindowThreadProcessId(child, &child_pid) || child_pid != GetCurrentProcessId() ||
+            !GetWindowThreadProcessId(root, &root_pid) || root_pid == child_pid)
+    {
+        SWCOMPAT_API("CHILD_OWNER_MISMATCH");
+        SWCOMPAT_API("CHILD_ROUTE_REJECTED");
+        return FALSE;
+    }
+    if (!swcompat_child_ancestry(child, root, child_pid, root_pid))
     {
         SWCOMPAT_API("CHILD_ROUTE_REJECTED");
         return FALSE;

@@ -72,7 +72,9 @@ DCOMP_EVENTS = ("DEVICE1", "DEVICE2", "DEVICE3", "TARGET", "COMMIT", "COMPOSITE"
                 "TRANSFORM_OBJECT_UNSUPPORTED", "READBACK_FOREIGN_ROOT", "READBACK_LOCAL_ROOT",
                 "READBACK_TARGET_HIDDEN", "READBACK_CLIP_EMPTY", "READBACK_DC_FAILED",
                 "CHILD_ROUTE_REJECTED", "CHILD_GEOMETRY_REJECTED", "CHILD_SUBSIZE_FRAME",
-                "CHILD_SECTION_FAILED", "CHILD_RECEIVER_FAILED")
+                "CHILD_SECTION_FAILED", "CHILD_RECEIVER_FAILED", "CHILD_ROOT_MISMATCH",
+                "CHILD_TARGET_HIDDEN", "CHILD_OWNER_MISMATCH", "CHILD_ANCESTOR_MISSING",
+                "CHILD_THIRD_PROCESS", "CHILD_ANCESTOR_HIDDEN", "CHILD_DEPTH_LIMIT")
 DXGI_EVENTS = ("FACTORY_ENTRY", "FACTORY_QI_UNSUPPORTED", "HWND_DEVICE_UNSUPPORTED", "COMPOSITION_CREATE", "COMPOSITION_NONZERO_FLAGS",
                "COMPOSITION_BUFFER_COUNT", "COMPOSITION_SWAP_EFFECT", "COMPOSITION_SCALING",
                "COMPOSITION_ZERO_SIZE", "COMPOSITION_ALPHA", "COMPOSITION_CREATE_OK",
@@ -111,6 +113,13 @@ NATIVE_STAGES = {"PREFLIGHT", "ENUMERATION", "WINDOW_FOUND", "CAPTURE_REQUEST",
 
 def native_ready(raw: bytes) -> bool:
     return len(raw) <= render.MAX_LOG_BYTES and raw.splitlines().count(NATIVE_READY) == 1
+
+def native_late_ready(raw: bytes) -> bool:
+    if not native_ready(raw):
+        return False
+    lines = raw.splitlines()
+    late = b"SWCOMPAT_WV2_HOST_NATIVE_LATE_READY=YES"
+    return lines.count(late) == 1 and lines.index(NATIVE_READY) < lines.index(late)
 
 def native_stages(raw: bytes) -> list[str]:
     if len(raw) > 65536:
@@ -169,12 +178,13 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
             env["SWCOMPAT_SYNTHETIC_DCOMP_EVIDENCE"] = "1"
     with tempfile.TemporaryDirectory(prefix="swcompat-ipd-webview-") as directory:
         scratch = Path(directory)
-        observer = None
-        native_status = "NOT_REQUESTED"
-        stages = []
+        observers = {}
+        statuses = {"early": "NOT_REQUESTED", "late": "NOT_REQUESTED"}
+        capture_stages = {"early": [], "late": []}
         # Use a runner-local temporary file with independent read handles for
         # readiness polling, so reads cannot move the writer's file offset.
-        with tempfile.TemporaryFile() as capture_log, (scratch / "probe-private.log").open("w+b") as output:
+        with tempfile.TemporaryFile() as early_log, tempfile.TemporaryFile() as late_log, (scratch / "probe-private.log").open("w+b") as output:
+            capture_logs = {"early": early_log, "late": late_log}
             try:
                 command = [str(wine.resolve()), str(probe.resolve())]
                 if native_capture is None:
@@ -183,45 +193,50 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
                                             stderr=subprocess.STDOUT, timeout=240, check=False)
                     code = result.returncode
                 else:
-                    native_status = "READY_NOT_OBSERVED"
+                    statuses = dict.fromkeys(statuses, "READY_NOT_OBSERVED")
                     start = time.monotonic()
                     with subprocess.Popen(command, cwd=scratch, env=env, stdin=subprocess.DEVNULL,
                                           stdout=output, stderr=subprocess.STDOUT) as process:
                         try:
-                            while process.poll() is None and time.monotonic() - start < 150:
+                            # Keep the original overall process deadline. The
+                            # late window does not extend a failed navigation.
+                            while process.poll() is None and time.monotonic()-start < 270:
                                 with (scratch / "probe-private.log").open("rb") as reader:
                                     partial = reader.read(render.MAX_LOG_BYTES + 1)
-                                if native_ready(partial):
-                                    try:
-                                        observer = subprocess.Popen([str(native_capture.resolve()), "--browser-control"],
-                                            stdin=subprocess.DEVNULL, stdout=capture_log, stderr=subprocess.DEVNULL)
-                                    except OSError:
-                                        native_status = "OBSERVER_FAILED"
-                                    break
                                 if len(partial) > render.MAX_LOG_BYTES:
                                     break
+                                for phase, ready in (("early", native_ready), ("late", native_late_ready)):
+                                    if statuses[phase] == "READY_NOT_OBSERVED" and ready(partial):
+                                        try:
+                                            observers[phase] = subprocess.Popen([str(native_capture.resolve()), "--browser-control"],
+                                                stdin=subprocess.DEVNULL, stdout=capture_logs[phase], stderr=subprocess.DEVNULL)
+                                            statuses[phase] = "STARTED"
+                                        except OSError:
+                                            statuses[phase] = "OBSERVER_FAILED"
+                                if all(v != "READY_NOT_OBSERVED" for v in statuses.values()):
+                                    break
                                 time.sleep(0.25)
-                            code = process.wait(timeout=max(0.1, 270 - (time.monotonic()-start)))
-                        except subprocess.TimeoutExpired:
+                            code = process.wait(timeout=max(0.1, 270-(time.monotonic()-start)))
+                        except (OSError, subprocess.TimeoutExpired):
                             process.kill()
                             process.wait()
                             code = 124
             except (OSError, subprocess.TimeoutExpired):
                 code = 124
             finally:
-                if observer is not None:
+                for phase, observer in observers.items():
                     try:
                         native_code = observer.wait(timeout=5)
-                        capture_log.seek(0)
-                        capture_raw = capture_log.read(65537)
-                        native_status = native_result(capture_raw, native_code)
+                        capture_logs[phase].seek(0)
+                        capture_raw = capture_logs[phase].read(65537)
+                        statuses[phase] = native_result(capture_raw, native_code)
                     except subprocess.TimeoutExpired:
                         observer.kill()
                         observer.wait()
-                        capture_log.seek(0)
-                        capture_raw = capture_log.read(65537)
-                        native_status = "OBSERVER_TIMEOUT"
-                    stages = native_stages(capture_raw)
+                        capture_logs[phase].seek(0)
+                        capture_raw = capture_logs[phase].read(65537)
+                        statuses[phase] = "OBSERVER_TIMEOUT"
+                    capture_stages[phase] = native_stages(capture_raw)
             output.seek(0)
             raw = output.read(render.MAX_LOG_BYTES + 1)
         if len(raw) > render.MAX_LOG_BYTES:
@@ -272,12 +287,23 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
             # Require the exact post-DOM marker, a valid bounded probe result,
             # and animation progression for the new Stage 9 acceptance gate.
             ready = log.splitlines().count("SWCOMPAT_WV2_HOST_NATIVE_READY=YES")==1 and code!=124
+            # Preserve the early acceptance gate unchanged. Late evidence
+            # is reported separately and cannot turn an early failure green.
+            native_status = statuses["early"]
+            stages = capture_stages["early"]
             result["native_window_pixels"] = "VERIFIED" if ready and native_status=="MATCH" else "NOT_VERIFIED"
             result["native_capture_status"] = native_status
             result["native_capture_stages"] = stages
+            late_raf = re.findall(r"^SWCOMPAT_WV2_HOST_LATE_RAF=(TICKED|STALLED|UNKNOWN)\r?$", log, re.M)
+            result["late_native_capture_status"] = statuses["late"]
+            result["late_native_capture_stages"] = capture_stages["late"]
+            result["late_native_window_pixels"] = ("VERIFIED" if code==0 and native_late_ready(raw)
+                and result["browser_screenshot_api"]=="VERIFIED" and statuses["late"]=="MATCH" else "NOT_VERIFIED")
+            result["late_request_animation_frame"] = late_raf[0] if len(late_raf)==1 else "UNKNOWN"
             result["compositor_evidence"] = compositor_evidence(log)
             print("Synthetic compositor evidence", profile, json.dumps(result["compositor_evidence"], sort_keys=True))
             print("Synthetic native observer stages", profile, ",".join(stages) or "NONE")
+            print("Late native observer", profile, result["late_native_window_pixels"], statuses["late"], ",".join(capture_stages["late"]) or "NONE", result["late_request_animation_frame"])
             result["stage9_native_compositor"] = ("PASS" if result["native_window_pixels"]=="VERIFIED"
                 and result["controller_and_dom"]=="PASS" and result["css_layout_hit_testing"]=="PASS"
                 and result["request_animation_frame"]=="TICKED" else "NOT_VERIFIED")
