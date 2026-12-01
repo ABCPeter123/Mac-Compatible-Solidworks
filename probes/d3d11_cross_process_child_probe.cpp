@@ -336,7 +336,8 @@ static int host(bool nested,bool copy_only=false,bool three=false){
     if(!w)return fail("HOST_WINDOW",HRESULT_FROM_WIN32(GetLastError()));
     ShowWindow(w,SW_SHOWNORMAL);UpdateWindow(w);pump();
     wchar_t auth_flag[4]={};
-    if(three&&GetEnvironmentVariableW(L"SWCOMPAT_FRAME_AUTH_CONTROL",auth_flag,4)==1&&auth_flag[0]==L'1'){
+    const bool auth_trial=three&&GetEnvironmentVariableW(L"SWCOMPAT_FRAME_AUTH_CONTROL",auth_flag,4)==1&&auth_flag[0]==L'1';
+    if(auth_trial){
         // Self-owned event must survive an unauthenticated same-thread
         // private message. Never use a handle belonging to another process.
         HANDLE sentinel=CreateEventW(nullptr,TRUE,FALSE,nullptr);
@@ -351,7 +352,6 @@ static int host(bool nested,bool copy_only=false,bool three=false){
         if(!intact)return fail("LOCAL_HANDLE",E_FAIL);
     }
     PauseEvents pause;
-    const bool auth_trial=three&&auth_flag[0]==L'1'&&auth_flag[1]==0;
     if(auth_trial&&!pause.init(w,true))return fail("PAUSE_EVENTS",E_FAIL);
     bool pause_serviced=false;
     HWND parent=w;
