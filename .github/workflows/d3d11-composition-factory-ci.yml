@@ -39,7 +39,7 @@ jobs:
           $lines = & build\d3d11_composition_factory_probe.exe --api-only
           $lines | Write-Output
           if ($LASTEXITCODE -ne 0 -or $lines -notcontains 'SWCOMPAT_PUBLIC_FACTORY_API=PASS') { throw "Native factory reference not established" }
-          foreach ($marker in @('SWCOMPAT_PUBLIC_SWAPCHAIN3=PASS','SWCOMPAT_PUBLIC_FRONT_FIRST=MATCH','SWCOMPAT_PUBLIC_FRONT_SECOND=MATCH','SWCOMPAT_PUBLIC_SHADER_ONLY=PASS','SWCOMPAT_PUBLIC_CLIP_CLEAR=PASS')) {
+          foreach ($marker in @('SWCOMPAT_PUBLIC_SWAPCHAIN3=PASS','SWCOMPAT_PUBLIC_FRONT_FIRST=MATCH','SWCOMPAT_PUBLIC_FRONT_SECOND=MATCH','SWCOMPAT_PUBLIC_SHADER_ONLY=PASS','SWCOMPAT_PUBLIC_CLIP_CLEAR=PASS','SWCOMPAT_PUBLIC_COPY_ONLY=PASS','SWCOMPAT_PUBLIC_DIRTY_PIXELS=PASS')) {
             if (@($lines | Where-Object { $_ -eq $marker }).Count -ne 1) { throw "Missing native swapchain/front reference" }
           }
       - uses: actions/upload-artifact@v4

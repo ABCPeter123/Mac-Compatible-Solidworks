@@ -41,14 +41,14 @@ public:
             desc->BufferCount!=2||desc->Scaling!=DXGI_SCALING_STRETCH||
             desc->SwapEffect!=DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL||desc->Flags||
             (desc->AlphaMode!=DXGI_ALPHA_MODE_PREMULTIPLIED&&desc->AlphaMode!=DXGI_ALPHA_MODE_IGNORE)||
-            !(desc->BufferUsage&(DXGI_USAGE_RENDER_TARGET_OUTPUT|DXGI_USAGE_SHADER_INPUT))||
             (desc->BufferUsage&~(DXGI_USAGE_RENDER_TARGET_OUTPUT|DXGI_USAGE_SHADER_INPUT)))
             return DXGI_ERROR_UNSUPPORTED;
         auto self=new(std::nothrow) CompositionSwapChain;
         if(!self)return E_OUTOFMEMORY;
         HRESULT h=device->QueryInterface(IID_PPV_ARGS(&self->device_));
         if(FAILED(h)){SWCOMPAT_SWAPCHAIN_EVIDENCE("COMPOSITION_DEVICE_QUERY_FAILED");delete self;return h;}
-        // Match requested logical D3D11 buffer bind capabilities. Shader-only
+        // Match requested logical D3D11 buffer bind capabilities. Zero usage
+        // is copy-only, as used by Chromium's software-output swapchain. Shader-only
         // surfaces can be populated with CopyResource/UpdateSubresource;
         // they do not acquire an unrequested render-target bind capability.
         UINT bind_flags=0;
@@ -104,9 +104,17 @@ public:
         return h;
     }
     HRESULT STDMETHODCALLTYPE Present1(UINT interval,UINT flags,const DXGI_PRESENT_PARAMETERS *params) override {
-        if(params&&(params->DirtyRectsCount||params->pScrollRect||params->pScrollOffset))
-            return DXGI_ERROR_UNSUPPORTED;
-        return Present(interval,flags);
+        if(!params)return Present(interval,flags);
+        if(params->pScrollRect||params->pScrollOffset)return DXGI_ERROR_UNSUPPORTED;
+        if(!params->DirtyRectsCount)return Present(interval,flags);
+        SWCOMPAT_SWAPCHAIN_EVIDENCE("SWAPCHAIN_DIRTY_PRESENT");
+        if(flags!=DXGI_PRESENT_TEST&&count_==UINT_MAX)return DXGI_ERROR_INVALID_CALL;
+        HRESULT h=queue_.submit(interval,flags,params->pDirtyRects,params->DirtyRectsCount);
+        if(h==S_OK&&flags!=DXGI_PRESENT_TEST){
+            ++count_;
+            SWCOMPAT_SWAPCHAIN_EVIDENCE("SWAPCHAIN_DIRTY_PRESENT_OK");
+        }else if(FAILED(h))SWCOMPAT_SWAPCHAIN_EVIDENCE("SWAPCHAIN_DIRTY_PRESENT_FAILED");
+        return h;
     }
     HRESULT STDMETHODCALLTYPE GetBuffer(UINT index,REFIID iid,void **out) override {
         if(!out)return E_POINTER;

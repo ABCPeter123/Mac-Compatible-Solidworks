@@ -4,7 +4,7 @@
 #include <vector>
 
 static bool front_matches(ID3D11Device *dev, ID3D11DeviceContext *ctx,
-                          IDXGISwapChain3 *swap,int r,int g,int b){
+                          IDXGISwapChain3 *swap,int r,int g,int b,UINT x=160,UINT y=120){
     ComPtr<ID3D11Texture2D> front,back,staging;
     if(FAILED(swap->GetBuffer(1,IID_PPV_ARGS(&front)))||
         FAILED(swap->GetBuffer(0,IID_PPV_ARGS(&back)))||front.Get()==back.Get())return false;
@@ -17,7 +17,7 @@ static bool front_matches(ID3D11Device *dev, ID3D11DeviceContext *ctx,
     if(FAILED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&mapped)))return false;
     bool ok=false;
     if(mapped.pData&&mapped.RowPitch>=td.Width*4){
-        const BYTE *p=static_cast<const BYTE*>(mapped.pData)+120*mapped.RowPitch+160*4;
+        const BYTE *p=static_cast<const BYTE*>(mapped.pData)+y*mapped.RowPitch+x*4;
         ok=channel_matches(p[0],b)&&channel_matches(p[1],g)&&channel_matches(p[2],r)&&p[3]>=253;
     }
     ctx->Unmap(staging.Get(),0);
@@ -49,6 +49,57 @@ static bool shader_only_control(ID3D11Device *dev, ID3D11DeviceContext *ctx,
     return true;
 }
 
+// Chromium software-output sequence: zero-usage swapchain, CPU staging
+// copy, then Present1 damage. First establish a full initialized frame.
+static bool copy_only_control(ID3D11Device *dev, ID3D11DeviceContext *ctx,
+                              IDXGIFactory2 *factory, DXGI_SWAP_CHAIN_DESC1 desc){
+    desc.BufferUsage=0;
+    ComPtr<IDXGISwapChain1> swap;
+    HRESULT h=factory->CreateSwapChainForComposition(dev,&desc,nullptr,&swap);
+    report("DCOMPADAPTER","COPY_ONLY_CREATE",h);
+    if(FAILED(h)||!swap)return false;
+    ComPtr<IDXGISwapChain3> swap3;
+    ComPtr<ID3D11Texture2D> back,staging;
+    DXGI_SWAP_CHAIN_DESC1 actual={};
+    if(FAILED(swap.As(&swap3))||FAILED(swap->GetDesc1(&actual))||actual.BufferUsage!=0||
+        FAILED(swap->GetBuffer(0,IID_PPV_ARGS(&back))))return false;
+    D3D11_TEXTURE2D_DESC td={};back->GetDesc(&td);
+    td.Usage=D3D11_USAGE_STAGING;td.BindFlags=0;td.MiscFlags=0;
+    td.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
+    if(FAILED(dev->CreateTexture2D(&td,nullptr,&staging)))return false;
+    auto fill=[&](UINT color){
+        D3D11_MAPPED_SUBRESOURCE map={};
+        if(FAILED(ctx->Map(staging.Get(),0,D3D11_MAP_WRITE,0,&map)))return false;
+        bool valid=map.pData&&map.RowPitch>=td.Width*4;
+        if(valid)for(UINT y=0;y<td.Height;++y){
+            UINT *row=reinterpret_cast<UINT*>(static_cast<BYTE*>(map.pData)+y*map.RowPitch);
+            for(UINT x=0;x<td.Width;++x)row[x]=color;
+        }
+        ctx->Unmap(staging.Get(),0);
+        return valid;
+    };
+    if(!fill(0xff1dcd5b))return false;
+    ctx->CopyResource(back.Get(),staging.Get());
+    DXGI_PRESENT_PARAMETERS full={};
+    if(FAILED(swap->Present1(0,0,&full))||!front_matches(dev,ctx,swap3.Get(),29,205,91))return false;
+    // Establish known contents in both logical buffers. Native flip-model
+    // callers must maintain undamaged regions across rotating buffers.
+    if(FAILED(swap->GetBuffer(0,IID_PPV_ARGS(&back))))return false;
+    ctx->CopyResource(back.Get(),staging.Get());
+    if(FAILED(swap->Present1(0,0,&full)))return false;
+    if(FAILED(swap->GetBuffer(0,IID_PPV_ARGS(&back)))||!fill(0xff135393))return false;
+    D3D11_BOX box={120,80,0,200,160,1};
+    ctx->CopySubresourceRegion(back.Get(),0,120,80,0,staging.Get(),0,&box);
+    RECT damage={120,80,200,160};
+    DXGI_PRESENT_PARAMETERS partial={};partial.DirtyRectsCount=1;partial.pDirtyRects=&damage;
+    if(FAILED(swap->Present1(0,0,&partial))||
+        !front_matches(dev,ctx,swap3.Get(),19,83,147)||
+        !front_matches(dev,ctx,swap3.Get(),29,205,91,20,20))return false;
+    puts("SWCOMPAT_PUBLIC_COPY_ONLY=PASS");
+    puts("SWCOMPAT_PUBLIC_DIRTY_PIXELS=PASS");fflush(stdout);
+    return true;
+}
+
 static int public_factory(bool api_only){
     WNDCLASSW wc={};wc.lpfnWndProc=wndproc;wc.hInstance=GetModuleHandleW(nullptr);
     wc.lpszClassName=L"SWCompatDCompAdapter";
@@ -69,7 +120,8 @@ static int public_factory(bool api_only){
     desc.SampleDesc.Count=1;desc.BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT|DXGI_USAGE_SHADER_INPUT;
     desc.BufferCount=2;desc.Scaling=DXGI_SCALING_STRETCH;desc.SwapEffect=DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
     desc.AlphaMode=DXGI_ALPHA_MODE_PREMULTIPLIED;
-    if(!shader_only_control(dev.Get(),ctx.Get(),factory.Get(),desc))return 1;
+    if(!shader_only_control(dev.Get(),ctx.Get(),factory.Get(),desc)||
+        !copy_only_control(dev.Get(),ctx.Get(),factory.Get(),desc))return 1;
     ComPtr<IDXGISwapChain1> swap;
     h=factory->CreateSwapChainForComposition(dev.Get(),&desc,nullptr,&swap);
     report("DCOMPADAPTER","SWAPCHAIN",h);if(FAILED(h)||!swap)return 1;
