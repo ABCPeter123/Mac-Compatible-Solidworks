@@ -34,6 +34,45 @@ static bool register_window(const wchar_t *name,HBRUSH brush){
     wc.lpszClassName=name;wc.hbrBackground=brush;
     return RegisterClassW(&wc)!=0;
 }
+// Only exercised by the isolated patched-Wine synthetic control. The
+// messages reference self-authored test windows and local test objects;
+// no external application data or handles are accessed.
+static bool authorization_controls(HWND w,HWND parent,HWND root){
+    constexpr UINT message=0x80001004u;
+    HANDLE section=CreateFileMappingW(INVALID_HANDLE_VALUE,nullptr,PAGE_READWRITE,0,4096,nullptr);
+    HANDLE event=CreateEventW(nullptr,TRUE,FALSE,nullptr);
+    if(!section||!event){if(section)CloseHandle(section);if(event)CloseHandle(event);return false;}
+    // All-zero header deliberately invalid. The server may deliver the
+    // actual section, but the receiver must never acknowledge its pixels.
+    auto send=[&](HWND receiver,HWND claimed_child,HANDLE object,DWORD_PTR &reply){
+        reply=0;
+        SetLastError(ERROR_SUCCESS);
+        return SendMessageTimeoutW(receiver,message,reinterpret_cast<WPARAM>(claimed_child),
+            reinterpret_cast<LPARAM>(object),SMTO_ABORTIFHUNG|SMTO_BLOCK,1000,&reply)!=0;
+    };
+    DWORD_PTR reply=0;
+    // Establish that valid-route messages actually reach a live receiver:
+    // malformed content must yield a completed message and a zero reply.
+    bool malformed=send(root,w,section,reply)&&reply==0;
+    // Parent belongs to the intermediate, not the current renderer.
+    bool spoof=!send(root,parent,section,reply)&&GetLastError()==ERROR_ACCESS_DENIED;
+    // Intermediate is not the top-level root.
+    bool wrong_root=!send(parent,w,section,reply)&&GetLastError()==ERROR_ACCESS_DENIED;
+    // A kernel event is not a frame section.
+    bool wrong_type=!send(root,w,event,reply)&&GetLastError()!=ERROR_TIMEOUT&&GetLastError()!=ERROR_SUCCESS;
+    ShowWindow(w,SW_HIDE);pump();
+    bool hidden=!IsWindowVisible(w)&&!send(root,w,section,reply)&&GetLastError()==ERROR_ACCESS_DENIED;
+    ShowWindow(w,SW_SHOW);UpdateWindow(w);pump();
+    bool restored=IsWindowVisible(w)&&send(root,w,section,reply)&&reply==0;
+    CloseHandle(event);CloseHandle(section);
+    printf("SWCOMPAT_CHILD_AUTH_MALFORMED=%s\n",malformed?"PASS":"FAIL");
+    printf("SWCOMPAT_CHILD_AUTH_SPOOF=%s\n",spoof?"PASS":"FAIL");
+    printf("SWCOMPAT_CHILD_AUTH_ROOT=%s\n",wrong_root?"PASS":"FAIL");
+    printf("SWCOMPAT_CHILD_AUTH_TYPE=%s\n",wrong_type?"PASS":"FAIL");
+    printf("SWCOMPAT_CHILD_AUTH_HIDDEN=%s\n",hidden?"PASS":"FAIL");
+    printf("SWCOMPAT_CHILD_AUTH_RESTORED=%s\n",restored?"PASS":"FAIL");fflush(stdout);
+    return malformed&&spoof&&wrong_root&&wrong_type&&hidden&&restored;
+}
 static int child(HWND parent,DWORD expected_pid,bool copy_only){
     DWORD owner=0;
     if(!IsWindow(parent)||!GetWindowThreadProcessId(parent,&owner)||owner!=expected_pid||
@@ -53,6 +92,10 @@ static int child(HWND parent,DWORD expected_pid,bool copy_only){
     bool three=nested&&root_owner!=owner&&root_owner!=child_owner;
     printf("SWCOMPAT_CHILD_TOPOLOGY=%s\n",three?"THREE_PROCESS":copy_only?"NESTED_COPY":nested?"NESTED":"DIRECT");fflush(stdout);
     ShowWindow(w,SW_SHOW);UpdateWindow(w);pump();
+    wchar_t auth_flag[4]={};
+    if(three&&GetEnvironmentVariableW(L"SWCOMPAT_FRAME_AUTH_CONTROL",auth_flag,4)==1&&auth_flag[0]==L'1'){
+        if(!authorization_controls(w,parent,root))return fail("AUTHORIZATION",E_FAIL);
+    }
     // Independently exercise the same child DC used by the compositor's
     // CPU transfer, before creating any GPU resource. A successful GDI
     // call alone is not evidence that a foreign parent received the pixels.
