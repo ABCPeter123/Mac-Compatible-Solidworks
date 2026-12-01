@@ -64,6 +64,7 @@ def main():
             if os.environ.get("SWCOMPAT_CROSS_PROCESS_CHILD") == "1":
                 phases.append(("cross_process_child", []))
                 phases.append(("cross_process_nested", ["--nested"]))
+                phases.append(("cross_process_copy", ["--nested-copy"]))
         for phase, arguments in phases:
             details = 0
             observer = None
@@ -75,9 +76,11 @@ def main():
             if phase == "window":
                 env["SWCOMPAT_NATIVE_CAPTURE"] = "1"
                 observer = subprocess.Popen(["build/metal_window_capture"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-            if phase in ("cross_process_child", "cross_process_nested"):
+            if phase == "cross_process_copy":
+                env["SWCOMPAT_SYNTHETIC_DCOMP_EVIDENCE"] = "1"
+            if phase in ("cross_process_child", "cross_process_nested", "cross_process_copy"):
                 observer = subprocess.Popen(["build/metal_window_capture", "--child-control"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-            executable = "d3d11_cross_process_child_probe.exe" if phase in ("cross_process_child", "cross_process_nested") else "d3d11_present_probe.exe"
+            executable = "d3d11_cross_process_child_probe.exe" if phase in ("cross_process_child", "cross_process_nested", "cross_process_copy") else "d3d11_present_probe.exe"
             with tempfile.TemporaryFile() as log:
                 try:
                     p = subprocess.run([str(wine), str((Path("build") / executable).resolve()), *arguments], env=env, stdout=log, stderr=subprocess.STDOUT, timeout=90, check=False)
@@ -103,8 +106,8 @@ def main():
                 if not matched_observer:
                     print("Native macOS", profile, "CAPTURE_PROCESS_NO_RESULT", observer.returncode)
                 native_verified = observer.returncode == 0 and captured.decode("ascii", "replace").splitlines().count("SWCOMPAT_NATIVE_WINDOW=MATCH") == 1
-            child_marker = re.compile(r"SWCOMPAT_CHILD_(?:OWNER=SEPARATE_PROCESS|TOPOLOGY=(?:DIRECT|NESTED)|DEVICE3=PASS|DEVICE3_EFFECT=(?:SUPPORTED|NOT_IMPLEMENTED)|PRESENT=PASS|RESULT=COMPLETE|HOST_OWNERSHIP=(?:PASS|FAIL)|HOST_RESULT=COMPLETE|DESKTOP=(?:MATCH|NOT_VERIFIED)|GPU_TEXTURE=(?:MATCH|NO_MATCH)|GDI_CLIP=(?:ERROR|EMPTY|NONEMPTY)|GDI_WRITE=(?:PASS|FAIL)|GDI_READ=(?:MATCH|UNAVAILABLE|NO_MATCH)|GDI_DESKTOP=(?:MATCH|NOT_VERIFIED)|FAILURE=[A-Z_]{1,32}|HRESULT=[0-9A-F]{8})")
-            safe = [line for line in raw.decode("ascii", "replace").splitlines() if MARKER.fullmatch(line) or (phase in ("cross_process_child", "cross_process_nested") and child_marker.fullmatch(line))] if len(raw) <= 262144 else []
+            child_marker = re.compile(r"SWCOMPAT_CHILD_(?:OWNER=SEPARATE_PROCESS|TOPOLOGY=(?:DIRECT|NESTED|NESTED_COPY)|DEVICE3=PASS|DEVICE3_EFFECT=(?:SUPPORTED|NOT_IMPLEMENTED)|PRESENT=PASS|RESULT=COMPLETE|HOST_OWNERSHIP=(?:PASS|FAIL)|HOST_RESULT=COMPLETE|DESKTOP=(?:MATCH|NOT_VERIFIED)|GPU_TEXTURE=(?:MATCH|NO_MATCH)|GDI_CLIP=(?:ERROR|EMPTY|NONEMPTY)|GDI_WRITE=(?:PASS|FAIL)|GDI_READ=(?:MATCH|UNAVAILABLE|NO_MATCH)|GDI_DESKTOP=(?:MATCH|NOT_VERIFIED)|FAILURE=[A-Z_]{1,32}|HRESULT=[0-9A-F]{8})")
+            safe = [line for line in raw.decode("ascii", "replace").splitlines() if MARKER.fullmatch(line) or (phase in ("cross_process_child", "cross_process_nested", "cross_process_copy") and child_marker.fullmatch(line))] if len(raw) <= 262144 else []
             decoded = raw.decode("ascii", "replace") if len(raw) <= 262144 else ""
             print("Graphics profile:", profile, phase, "exit:", rc)
             if profile == "dxmt" and os.environ.get("SWCOMPAT_DXMT_IOSURFACE") == "1":
@@ -160,17 +163,21 @@ def main():
             if phase == "dcomp_adapter":
                 complete = rc == 0 and all(safe.count("SWCOMPAT_D3D_DCOMPADAPTER_"+x)==1 for x in ("FIRST=MATCH","UNSUBMITTED=MATCH","SECOND=MATCH","RESULT=COMPLETE"))
                 print("Composition adapter window regression:", "PASS" if complete else "FAIL")
-            if phase in ("cross_process_child", "cross_process_nested"):
+            if phase in ("cross_process_child", "cross_process_nested", "cross_process_copy"):
                 transfer = "SWCOMPAT foreign child transfer PASS." in decoded
                 print("Owner-side child transfer:", "OBSERVED" if transfer else "NOT_OBSERVED")
                 lifecycle = rc == 0 and all(safe.count("SWCOMPAT_CHILD_"+marker)==1 for marker in (
                     "OWNER=SEPARATE_PROCESS", "GPU_TEXTURE=MATCH", "PRESENT=PASS", "RESULT=COMPLETE",
                     "HOST_OWNERSHIP=PASS", "HOST_RESULT=COMPLETE"))
-                expected = "NESTED" if phase == "cross_process_nested" else "DIRECT"
+                expected = "NESTED_COPY" if phase == "cross_process_copy" else "NESTED" if phase == "cross_process_nested" else "DIRECT"
                 topology = safe.count("SWCOMPAT_CHILD_TOPOLOGY="+expected)==1
-                if phase == "cross_process_nested":
+                if phase in ("cross_process_nested", "cross_process_copy"):
                     topology = topology and safe.count("SWCOMPAT_CHILD_DEVICE3=PASS")==1
                 complete = lifecycle and topology and native_verified and (transfer or os.environ.get("SWCOMPAT_BUILD_CHILD_TRANSFER") != "1")
+                if phase == "cross_process_copy":
+                    direct_copy = "SWCOMPAT_DCOMP_API=COPY_ONLY_TRANSFER_OK." in decoded
+                    print("Copy-only native transfer:", "PASS" if direct_copy else "FAIL")
+                    complete = complete and direct_copy
                 print("Cross-process child lifecycle:", "PASS" if lifecycle else "FAIL")
                 print("Cross-process native host pixels:", "PASS" if native_verified else "NOT_VERIFIED")
                 print("Cross-process child composition gate:", "PASS" if complete else "FAIL")

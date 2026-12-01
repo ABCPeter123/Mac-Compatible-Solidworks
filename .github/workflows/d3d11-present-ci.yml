@@ -86,13 +86,14 @@ jobs:
           Set-Content -LiteralPath build/compile-child.cmd -Value $cmdText -Encoding ascii
           & cmd.exe /d /c build\compile-child.cmd
           if ($LASTEXITCODE -ne 0) { throw "Child probe compilation failed" }
-          foreach ($mode in @('DIRECT','NESTED')) {
-            if ($mode -eq 'NESTED') { $lines = & build\d3d11_cross_process_child_probe.exe --nested }
+          foreach ($mode in @('DIRECT','NESTED','NESTED_COPY')) {
+            if ($mode -eq 'NESTED_COPY') { $lines = & build\d3d11_cross_process_child_probe.exe --nested-copy }
+            elseif ($mode -eq 'NESTED') { $lines = & build\d3d11_cross_process_child_probe.exe --nested }
             else { $lines = & build\d3d11_cross_process_child_probe.exe }
             $rc = $LASTEXITCODE
             $lines | Write-Output
             if ($rc -ne 0) { throw "Native child lifecycle failed" }
-            if ($mode -eq 'NESTED' -and @($lines | Where-Object { $_ -eq 'SWCOMPAT_CHILD_DEVICE3=PASS' }).Count -ne 1) { throw 'Missing Device3 ABI marker' }
+            if ($mode -ne 'DIRECT' -and @($lines | Where-Object { $_ -eq 'SWCOMPAT_CHILD_DEVICE3=PASS' }).Count -ne 1) { throw 'Missing Device3 ABI marker' }
             foreach ($marker in @('OWNER=SEPARATE_PROCESS',"TOPOLOGY=$mode",'GPU_TEXTURE=MATCH','PRESENT=PASS','RESULT=COMPLETE','HOST_OWNERSHIP=PASS','HOST_RESULT=COMPLETE')) {
               if (@($lines | Where-Object { $_ -eq "SWCOMPAT_CHILD_$marker" }).Count -ne 1) { throw "Missing native child marker" }
             }

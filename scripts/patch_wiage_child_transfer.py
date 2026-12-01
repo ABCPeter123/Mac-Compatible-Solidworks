@@ -35,6 +35,67 @@ def main(root):
         }
     }
     info.bmiHeader.biSize = sizeof(info.bmiHeader);""")
+    # The copy-only composition frames are not shader resources. A D2D
+    # CreateSharedBitmap / context-state conversion is unnecessary and may
+    # fail before reaching the existing CPU readback fallback.
+    c = once(c, "IDXGISurface *surface, ID3D11Device1 *device, ID3D11DeviceContext *context)",
+             "IDXGISurface *surface, ID3D11Device1 *device, ID3D11DeviceContext *context, BOOL opaque)")
+    if c.count("swcompat_composite_readback(target, dxgi_surface, d3d11_device, d3d11_device_context);") != 2:
+        raise ValueError("Unexpected legacy readback callers")
+    c = c.replace("swcompat_composite_readback(target, dxgi_surface, d3d11_device, d3d11_device_context);",
+                  "swcompat_composite_readback(target, dxgi_surface, d3d11_device, d3d11_device_context, FALSE);")
+    c = once(c, "if (desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM || desc.SampleDesc.Count != 1 ||",
+             "if ((desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM && desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM) || desc.SampleDesc.Count != 1 ||")
+    c = once(c, "swcompat_send_child_frame(target->hwnd, root, &desc, &map);",
+             "swcompat_send_child_frame(target->hwnd, root, &desc, &map, opaque);")
+    c = once(c, "memcpy((BYTE *)bits + y * row, (const BYTE *)map.pData + (SIZE_T)y * map.RowPitch, row);",
+             "swcompat_copy_bgra_row((BYTE *)bits + y * row, (const BYTE *)map.pData + (SIZE_T)y * map.RowPitch, desc.Width, desc.Format, opaque);")
+    c = once(c, "src, 0, 0, desc.Width, desc.Height, blend);\ndone:",
+             "src, 0, 0, desc.Width, desc.Height, blend);\n    if (result) GdiFlush();\ndone:")
+    c = once(c, "static HRESULT do_composite(const struct composition_target *target, struct composition_visual *visual)",
+             """/* Bypass D2D only for actual published, copy-only private swapchain
+ * snapshots. Use the same checked staging and owner-side transfer path.
+ * No drawing buffer is sampled, and the actual transfer result is reported. */
+static BOOL swcompat_composite_copy_only(const struct composition_target *target,
+        IDXGISurface *surface, BOOL opaque)
+{
+    ID3D11Device1 *device = NULL;
+    ID3D11DeviceContext *context = NULL;
+    ID3D11Multithread *thread = NULL;
+    BOOL result = FALSE;
+    if (FAILED(IDXGISurface_GetDevice(surface, &IID_ID3D11Device1, (void **)&device))) goto done;
+    ID3D11Device1_GetImmediateContext(device, &context);
+    if (!context || FAILED(ID3D11DeviceContext_QueryInterface(context, &IID_ID3D11Multithread, (void **)&thread))) goto done;
+    ID3D11Multithread_SetMultithreadProtected(thread, TRUE);
+    if (!ID3D11Multithread_GetMultithreadProtected(thread)) goto done;
+    ID3D11Multithread_Enter(thread);
+    result = swcompat_composite_readback(target, surface, device, context, opaque);
+    ID3D11Multithread_Leave(thread);
+done:
+    if (thread) ID3D11Multithread_Release(thread);
+    if (context) ID3D11DeviceContext_Release(context);
+    if (device) ID3D11Device1_Release(device);
+    if (result) SWCOMPAT_API("COPY_ONLY_TRANSFER_OK");
+    else SWCOMPAT_API("COPY_ONLY_TRANSFER_FAILED");
+    return result;
+}
+
+static HRESULT do_composite(const struct composition_target *target, struct composition_visual *visual)""")
+    c = once(c, "    struct composition_visual *child_visual;\n    IDXGISurface *dxgi_surface;\n    HRESULT hr;",
+             "    struct composition_visual *child_visual;\n    IDXGISurface *dxgi_surface;\n    HRESULT hr;\n    BOOL copy_only = FALSE, opaque = FALSE;")
+    c = once(c, "                    UINT64 sequence = 0;\n                    hr = source->lpVtbl->AcquirePresentedFrame",
+             """                    UINT64 sequence = 0;
+                    DXGI_SWAP_CHAIN_DESC1 desc1;
+                    if (SUCCEEDED(IDXGISwapChain1_GetDesc1(swapchain, &desc1)) && !desc1.BufferUsage)
+                    {
+                        copy_only = TRUE;
+                        opaque = desc1.AlphaMode == DXGI_ALPHA_MODE_IGNORE;
+                    }
+                    hr = source->lpVtbl->AcquirePresentedFrame""")
+    c = once(c, "                        if (!frame || !sequence) hr = E_FAIL;",
+             "                        SWCOMPAT_API(\"PUBLISHED_FRAME_ACQUIRED\");\n                        if (!frame || !sequence) hr = E_FAIL;")
+    c = once(c, "        do_composite_dxgi_surface(target, visual, dxgi_surface);",
+             "        if (copy_only) swcompat_composite_copy_only(target, dxgi_surface, opaque);\n        else do_composite_dxgi_surface(target, visual, dxgi_surface);")
     m = once(m, "LRESULT macdrv_WindowMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)",
              '#include "winternl.h"\n#include "swcompat_child_frame.h"\n\n' +
              (patches / "wiage-child-frame-receiver.c").read_text() +

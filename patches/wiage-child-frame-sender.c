@@ -19,8 +19,27 @@ static BOOL swcompat_child_ancestry(HWND child, HWND root, DWORD child_pid, DWOR
     return FALSE;
 }
 
+/* Normalize the copied pixel bytes, not the mapped GPU resource.
+ * GDI expects BGRA premultiplied alpha; IGNORE is opaque by contract. */
+static void swcompat_copy_bgra_row(BYTE *dst, const BYTE *src, UINT width, DXGI_FORMAT format, BOOL opaque)
+{
+    UINT x;
+    if (format == DXGI_FORMAT_B8G8R8A8_UNORM && !opaque)
+    {
+        memcpy(dst, src, (SIZE_T)width * 4);
+        return;
+    }
+    for (x = 0; x < width; ++x, dst += 4, src += 4)
+    {
+        dst[0] = src[format == DXGI_FORMAT_R8G8B8A8_UNORM ? 2 : 0];
+        dst[1] = src[1];
+        dst[2] = src[format == DXGI_FORMAT_R8G8B8A8_UNORM ? 0 : 2];
+        dst[3] = opaque ? 255 : src[3];
+    }
+}
+
 static BOOL swcompat_send_child_frame(HWND child, HWND root, const D3D11_TEXTURE2D_DESC *desc,
-        const D3D11_MAPPED_SUBRESOURCE *map)
+        const D3D11_MAPPED_SUBRESOURCE *map, BOOL opaque)
 {
     struct swcompat_child_frame *frame;
     HANDLE section;
@@ -53,7 +72,7 @@ static BOOL swcompat_send_child_frame(HWND child, HWND root, const D3D11_TEXTURE
     frame->width = desc->Width;
     frame->height = desc->Height;
     for (y = 0; y < desc->Height; ++y)
-        memcpy((BYTE *)(frame + 1) + y * row, (const BYTE *)map->pData + (SIZE_T)y * map->RowPitch, row);
+        swcompat_copy_bgra_row((BYTE *)(frame + 1) + y * row, (const BYTE *)map->pData + (SIZE_T)y * map->RowPitch, desc->Width, desc->Format, opaque);
     UnmapViewOfFile(frame);
     /* The receiver duplicates its own read-only handle using normal process
      * access checks. Never close a remote handle on timeout. No raw pointers
