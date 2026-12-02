@@ -1509,7 +1509,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          bash scripts/netfx481_webview2_first.sh build/solidworks-webview2-prerequisite.json
+          bash scripts/netfx481_webview2_first.sh build/solidworks-webview2-prerequisite.json "${{ inputs.try_matched_graphics_after_ipd && 'matched' || 'legacy' }}"
       - name: Install native msxml3 through original Winetricks verb
         shell: bash
         run: |
@@ -1628,7 +1628,7 @@ jobs:
             # Previous report describes the archived prefix, not this one.
             mv build/solidworks-webview2-prerequisite.json build/solidworks-webview2-attempt1.json
             mv build/solidworks-webview2-restart.json build/solidworks-webview2-restart-attempt1.json
-            bash scripts/netfx481_webview2_first.sh build/solidworks-webview2-prerequisite.json
+            bash scripts/netfx481_webview2_first.sh build/solidworks-webview2-prerequisite.json "${{ inputs.try_matched_graphics_after_ipd && 'matched' || 'legacy' }}"
           fi
           python3 -m scripts.netfx40_msxml3_prerequisite \
             --wine "$SWCOMPAT_WINE" \

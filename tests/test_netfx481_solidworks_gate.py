@@ -106,6 +106,16 @@ class SolidworksGateTests(unittest.TestCase):
         posix = body.split("  absolute-path-regressions:", 1)[1].split("    steps:", 1)[0]
         self.assertIn("inputs.try_matched_graphics_after_ipd && 25", posix)
         self.assertIn("inputs.try_481_ipd_apply_candidate && 12 || 5", posix)
+        # Both fresh prefixes must use the same bounded original setup mode.
+        first_webview = (root / "scripts/netfx481_webview2_first.sh").read_text()
+        self.assertEqual(body.count('bash scripts/netfx481_webview2_first.sh build/solidworks-webview2-prerequisite.json '
+                                    '"${{ inputs.try_matched_graphics_after_ipd && \'matched\' || \'legacy\' }}"'), 2)
+        self.assertIn("legacy) INSTALL_TIMEOUT=240", first_webview)
+        self.assertIn("matched) INSTALL_TIMEOUT=360", first_webview)
+        self.assertIn('--timeout-seconds "$INSTALL_TIMEOUT"', first_webview)
+        self.assertIn('python3 -m scripts.solidworks_runtime_gate --input "$1" --require-ready', first_webview)
+        self.assertLess(first_webview.index("scripts.netfx481_webview2_restart_gate"),
+                        first_webview.index("scripts.solidworks_runtime_gate"))
         self.assertIn('PREFIX="$RUNNER_TEMP/netfx40-msxml3-prefix"', block)
         self.assertIn("scripts.solidworks_runtime_gate", block)
         self.assertIn("--require-ready", block)
