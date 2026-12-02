@@ -68,7 +68,26 @@ class SolidworksGateTests(unittest.TestCase):
         first = body.index("      - name: Require verified native framework and complete original GAC before licensed trial")
         end = body.index("      - name: Remove private IPD staged Microsoft content", first)
         block = body[first:end]
-        self.assertEqual(block.count("scripts.netfx481_solidworks_gate --report"), 3)
+        # Count original gates independently from the optional coexistence
+        # arm, which must perform two additional live checks.
+        start_integration = block.index("      - uses: actions/download-artifact@v4")
+        launch = block.index("      - name: Launch verified original SOLIDWORKS bootstrapper")
+        original = block[:start_integration] + block[launch:]
+        integrated = block[start_integration:launch]
+        self.assertEqual(original.count("scripts.netfx481_solidworks_gate --report"), 3)
+        self.assertEqual(integrated.count("scripts.netfx481_solidworks_gate --report"), 2)
+        for label in ("Reverify native CLR and all ten managed CAD controls after graphics integration",
+                      "Reverify original CLR and component bytes after both browser trials"):
+            step = integrated.split("      - name: " + label, 1)[1].split("      - ", 1)[0]
+            self.assertIn("inputs.try_matched_graphics_after_ipd", step)
+            self.assertIn("scripts.netfx481_solidworks_gate --report", step)
+            self.assertIn('--wine "$SWCOMPAT_WINE" --prefix "$PREFIX" --managed', step)
+            self.assertIn('PREFIX="$RUNNER_TEMP/netfx40-msxml3-prefix"', step)
+        integration_caller = caller.split("  stage9-same-prefix:", 1)[1].split("  reject-conflicting-trial:", 1)[0]
+        self.assertIn("github.event_name == 'workflow_dispatch'", integration_caller)
+        self.assertIn("!inputs.try_solidworks_after_ipd", integration_caller)
+        self.assertIn("try_solidworks_after_ipd: false", integration_caller)
+        self.assertNotIn("secrets:", integration_caller)
         self.assertIn('PREFIX="$RUNNER_TEMP/netfx40-msxml3-prefix"', block)
         self.assertIn("scripts.solidworks_runtime_gate", block)
         self.assertIn("--require-ready", block)
