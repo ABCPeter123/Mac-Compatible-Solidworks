@@ -2,6 +2,10 @@ name: Experimental verified IPD WUSA servicing on native CLR4
 on:
   workflow_dispatch:
     inputs:
+      try_matched_graphics_after_ipd:
+        description: 'Stage 9 coexistence (select experiment/ipd-stage9-integration branch)'
+        type: boolean
+        default: false
       try_solidworks_after_ipd:
         description: 'Launch private licensed SOLIDWORKS bootstrapper only after native framework and WebView2 verification'
         type: boolean
@@ -21,6 +25,7 @@ jobs:
   # After verified dual-architecture CLR/GAC, test marked GDI and WebView2.
   # Measure local DOM and browser composition in the same verified prefix.
   original-native-clr4-ipd:
+    if: github.event_name != 'workflow_dispatch' || !inputs.try_matched_graphics_after_ipd
     uses: ./.github/workflows/netfx40-legacy-ci.yml
     with:
       wine_baseline: 'wiage-11.13'
@@ -38,6 +43,14 @@ jobs:
     secrets:
       SWCOMPAT_INSTALLER_URL: ${{ secrets.SWCOMPAT_INSTALLER_URL }}
       SWCOMPAT_INSTALLER_SHA256: ${{ secrets.SWCOMPAT_INSTALLER_SHA256 }}
+
+  reject-unintegrated-stage9-request:
+    if: github.event_name == 'workflow_dispatch' && inputs.try_matched_graphics_after_ipd
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo 'Select experiment/ipd-stage9-integration as the workflow branch. Main does not yet include the verified Stage 9 stack.'
+          exit 1
 
 # Preserve full Windows installer exit and use separate native CAD result packets.
 
