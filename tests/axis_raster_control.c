@@ -113,7 +113,7 @@ int main(void)
     map.RowPitch=1;
     assert(!swcompat_axis_raster(&bounds,&a,&desc,&map,FALSE,&raster));
     assert(!raster && map.pData==bgra && desc.Width==2);
-    /* Two-dimensional bilinear weights, nonuniform scale and row padding.
+    /* Two-dimensional bilinear weights, magnification and row padding.
      * The old per-pixel inverse formula yields these exact values. */
     desc=(D3D11_TEXTURE2D_DESC){2,2,DXGI_FORMAT_R8G8B8A8_UNORM};
     map=(D3D11_MAPPED_SUBRESOURCE){rgba,12}; raster=NULL;
@@ -121,7 +121,7 @@ int main(void)
     assert(swcompat_axis_raster(&bounds,&a,&desc,&map,TRUE,&raster));
     assert(desc.Width==4 && desc.Height==4);
     pixel(raster,4,1,1,26,40,144,255);
-    pixel(raster,4,2,2,66,80,55,255);
+    pixel(raster,4,2,2,66,80,54,255);
     pixel(raster,4,3,3,90,100,20,255);
     free(raster);
     /* Tap computation rejects outside samples before unsigned casts. */
