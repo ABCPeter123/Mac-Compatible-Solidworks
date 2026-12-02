@@ -15,10 +15,14 @@ def main(root):
         (directory / "swcompat_child_frame.h").write_text(common)
     device = dcomp / "device.c"
     window = mac / "window.c"
+    private = dcomp / "dcomp_private.h"
+    private.write_text(once(private.read_text(), "    float offset_x;",
+        "    float offset_x;\n    BOOL swcompat_matrix_active;\n    float swcompat_sx, swcompat_sy, swcompat_tx, swcompat_ty;"))
     c = device.read_text()
     m = window.read_text()
     c = once(c, "static BOOL swcompat_composite_readback(", '#include "swcompat_child_frame.h"\n\n' +
-             (patches / "wiage-child-frame-sender.c").read_text() + "static BOOL swcompat_composite_readback(")
+             (patches / "wiage-child-frame-sender.c").read_text() +
+             (patches / "wiage-axis-raster.c").read_text() + "static BOOL swcompat_composite_readback(")
     c = once(c, "    info.bmiHeader.biSize = sizeof(info.bmiHeader);",
              """    /* For a foreign root, the caller's DC cannot attach the root's
      * backing surface. Route through the owner, never report a local
@@ -63,13 +67,30 @@ def main(root):
     # CreateSharedBitmap / context-state conversion is unnecessary and may
     # fail before reaching the existing CPU readback fallback.
     c = once(c, "IDXGISurface *surface, ID3D11Device1 *device, ID3D11DeviceContext *context)",
-             "IDXGISurface *surface, ID3D11Device1 *device, ID3D11DeviceContext *context, BOOL opaque, ID3D11Multithread **release_lock, struct swcompat_delivery_batch *batch, BOOL *deferred)")
+             "IDXGISurface *surface, ID3D11Device1 *device, ID3D11DeviceContext *context, BOOL opaque, ID3D11Multithread **release_lock, struct swcompat_delivery_batch *batch, BOOL *deferred, const struct swcompat_axis_matrix *axis)")
     if c.count("swcompat_composite_readback(target, dxgi_surface, d3d11_device, d3d11_device_context);") != 2:
         raise ValueError("Unexpected legacy readback callers")
     c = c.replace("swcompat_composite_readback(target, dxgi_surface, d3d11_device, d3d11_device_context);",
-                  "swcompat_composite_readback(target, dxgi_surface, d3d11_device, d3d11_device_context, FALSE, NULL, NULL, NULL);")
+                  "swcompat_composite_readback(target, dxgi_surface, d3d11_device, d3d11_device_context, FALSE, NULL, NULL, NULL, NULL);")
     c = once(c, "if (desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM || desc.SampleDesc.Count != 1 ||",
              "if ((desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM && desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM) || desc.SampleDesc.Count != 1 ||")
+    c = once(c, "    void *bits = NULL;\n    BOOL result = FALSE, mapped = FALSE;",
+             "    void *bits = NULL;\n    BYTE *raster = NULL;\n    BOOL result = FALSE, mapped = FALSE;")
+    c = once(c, "    if (!map.pData || map.RowPitch < row) goto done;",
+             """    if (!map.pData || map.RowPitch < row) goto done;
+    if (axis)
+    {
+        if (!swcompat_axis_raster(target->hwnd, axis, &desc, &map, opaque, &raster))
+        {
+            SWCOMPAT_API("MATRIX_RASTER_REJECTED");
+            goto done;
+        }
+        row = (SIZE_T)desc.Width * 4;
+        opaque = FALSE; /* padding must remain transparent */
+        SWCOMPAT_API("MATRIX_RASTERIZED");
+    }""")
+    c = once(c, "    if (texture) ID3D11Texture2D_Release(texture);\n    WARN(",
+             "    if (texture) ID3D11Texture2D_Release(texture);\n    free(raster);\n    WARN(")
     # The section owns copied bytes; the GPU map is closed before delivery.
     # Legacy D2D paths retain their caller-managed context lock.
     c = once(c, "memcpy((BYTE *)bits + y * row, (const BYTE *)map.pData + (SIZE_T)y * map.RowPitch, row);",
@@ -108,7 +129,7 @@ def main(root):
  * snapshots. Use the same checked staging and owner-side transfer path.
  * No drawing buffer is sampled, and the actual transfer result is reported. */
 static BOOL swcompat_composite_copy_only(const struct composition_target *target,
-        IDXGISurface *surface, BOOL opaque, struct swcompat_delivery_batch *batch)
+        IDXGISurface *surface, BOOL opaque, struct swcompat_delivery_batch *batch, const struct swcompat_axis_matrix *axis)
 {
     ID3D11Device1 *device = NULL;
     ID3D11DeviceContext *context = NULL;
@@ -121,7 +142,7 @@ static BOOL swcompat_composite_copy_only(const struct composition_target *target
     if (!ID3D11Multithread_GetMultithreadProtected(thread)) goto done;
     ID3D11Multithread_Enter(thread);
     held = thread;
-    result = swcompat_composite_readback(target, surface, device, context, opaque, &held, batch, &deferred);
+    result = swcompat_composite_readback(target, surface, device, context, opaque, &held, batch, &deferred, axis);
     /* Failed preparation still owns the lock. Successful preparation has
      * already unmapped and released it before any blocking window delivery. */
     if (held) ID3D11Multithread_Leave(held);
@@ -139,20 +160,29 @@ done:
 
 static HRESULT do_composite(const struct composition_target *target, struct composition_visual *visual)""")
     c = once(c, "    struct composition_visual *child_visual;\n    IDXGISurface *dxgi_surface;\n    HRESULT hr;",
-             "    struct composition_visual *child_visual;\n    IDXGISurface *dxgi_surface;\n    HRESULT hr;\n    BOOL copy_only = FALSE, opaque = FALSE;")
+             "    struct composition_visual *child_visual;\n    IDXGISurface *dxgi_surface;\n    HRESULT hr;\n    BOOL copy_only = FALSE, opaque = FALSE, private_alpha = FALSE;")
     c = once(c, "                    UINT64 sequence = 0;\n                    hr = source->lpVtbl->AcquirePresentedFrame",
              """                    UINT64 sequence = 0;
                     DXGI_SWAP_CHAIN_DESC1 desc1;
-                    if (SUCCEEDED(IDXGISwapChain1_GetDesc1(swapchain, &desc1)) && !desc1.BufferUsage)
+                    if (SUCCEEDED(IDXGISwapChain1_GetDesc1(swapchain, &desc1)))
                     {
-                        copy_only = TRUE;
+                        copy_only = !desc1.BufferUsage;
                         opaque = desc1.AlphaMode == DXGI_ALPHA_MODE_IGNORE;
+                        private_alpha = opaque || desc1.AlphaMode == DXGI_ALPHA_MODE_PREMULTIPLIED;
                     }
                     hr = source->lpVtbl->AcquirePresentedFrame""")
     c = once(c, "                        if (!frame || !sequence) hr = E_FAIL;",
              "                        SWCOMPAT_API(\"PUBLISHED_FRAME_ACQUIRED\");\n                        if (!frame || !sequence) hr = E_FAIL;")
     c = once(c, "        do_composite_dxgi_surface(target, visual, dxgi_surface);",
-             "        if (copy_only) swcompat_composite_copy_only(target, dxgi_surface, opaque, batch);\n        else do_composite_dxgi_surface(target, visual, dxgi_surface);")
+             """        struct swcompat_axis_matrix axis;
+        if (swcompat_axis_for_visual(visual, &axis))
+        {
+            if (private_alpha)
+                swcompat_composite_copy_only(target, dxgi_surface, opaque, batch, &axis);
+            else SWCOMPAT_API("MATRIX_RASTER_REJECTED");
+        }
+        else if (copy_only) swcompat_composite_copy_only(target, dxgi_surface, opaque, batch, NULL);
+        else do_composite_dxgi_surface(target, visual, dxgi_surface);""")
     # Only the compositor's bounded, single-content trees defer delivery.
     # All mixed/shared trees and legacy paths retain their original ordering.
     c = once(c, "static HRESULT do_composite(const struct composition_target *target, struct composition_visual *visual)",
@@ -351,10 +381,18 @@ static void swcompat_api_evidence(LONG *seen, const char *event)
             # rotation and NaNs rather than silently drawing wrong pixels.
             source = once(source,
                 '    FIXME("iface %p, matrix %p stub!\\n", iface, matrix);\n    return E_NOTIMPL;',
+                '    struct composition_visual *visual = impl_from_IDCompositionVisualUnknown(iface);\n'
                 '    if (!matrix) return E_INVALIDARG;\n'
                 '    if (matrix->_11 == 1.0f && matrix->_12 == 0.0f && matrix->_21 == 0.0f &&\n'
                 '            matrix->_22 == 1.0f && matrix->_31 == 0.0f && matrix->_32 == 0.0f)\n'
-                '    {\n        SWCOMPAT_API("MATRIX_IDENTITY");\n        return S_OK;\n    }\n'
+                '    {\n        dcomp_lock();\n        visual->swcompat_matrix_active = FALSE;\n        dcomp_unlock();\n        SWCOMPAT_API("MATRIX_IDENTITY");\n        return S_OK;\n    }\n'
+                '    if (matrix->_12 == 0 && matrix->_21 == 0 &&\n'
+                '        matrix->_11 >= 1.0f/16 && matrix->_11 <= 16 && matrix->_22 >= 1.0f/16 && matrix->_22 <= 16 &&\n'
+                '        matrix->_31 >= -4096 && matrix->_31 <= 4096 && matrix->_32 >= -4096 && matrix->_32 <= 4096)\n'
+                '    {\n        dcomp_lock();\n        visual->swcompat_sx = matrix->_11;\n'
+                '        visual->swcompat_sy = matrix->_22;\n        visual->swcompat_tx = matrix->_31;\n'
+                '        visual->swcompat_ty = matrix->_32;\n        visual->swcompat_matrix_active = TRUE;\n'
+                '        dcomp_unlock();\n        SWCOMPAT_API("MATRIX_AXIS_ACCEPTED");\n        return S_OK;\n    }\n'
                 '    SWCOMPAT_API("MATRIX_UNSUPPORTED");\n'
                 '    if (!(matrix->_11 >= -65536.0f && matrix->_11 <= 65536.0f &&\n'
                 '          matrix->_12 >= -65536.0f && matrix->_12 <= 65536.0f &&\n'
@@ -380,7 +418,9 @@ static void swcompat_api_evidence(LONG *seen, const char *event)
             # Null restores the only representable transform: identity.
             source = once(source,
                 '    FIXME("iface %p, transform %p stub!\\n", iface, transform);\n    return E_NOTIMPL;',
-                '    if (!transform)\n    {\n        SWCOMPAT_API("TRANSFORM_CLEAR");\n        return S_OK;\n    }\n'
+                '    if (!transform)\n    {\n        struct composition_visual *visual = impl_from_IDCompositionVisualUnknown(iface);\n'
+                '        dcomp_lock();\n        visual->swcompat_matrix_active = FALSE;\n        dcomp_unlock();\n'
+                '        SWCOMPAT_API("TRANSFORM_CLEAR");\n        return S_OK;\n    }\n'
                 '    SWCOMPAT_API("TRANSFORM_OBJECT_UNSUPPORTED");\n'
                 '    FIXME("iface %p, transform %p stub!\\n", iface, transform);\n    return E_NOTIMPL;')
             # The pinned compositor has no supported non-null clip setter.

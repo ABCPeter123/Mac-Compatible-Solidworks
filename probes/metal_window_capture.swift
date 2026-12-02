@@ -11,9 +11,10 @@ import ScreenCaptureKit
     }
     @MainActor static func main() async {
         let args = Array(CommandLine.arguments.dropFirst())
-        guard args.isEmpty || args == ["--native-control"] || args == ["--browser-control"] || args == ["--child-control"] else { emit("SWCOMPAT_NATIVE_WINDOW=CAPTURE_FAILED"); return }
+        guard args.isEmpty || args == ["--native-control"] || args == ["--browser-control"] || args == ["--child-control"] || args == ["--child-scale-control"] else { emit("SWCOMPAT_NATIVE_WINDOW=CAPTURE_FAILED"); return }
         let browser = args == ["--browser-control"]
-        let child = args == ["--child-control"]
+        let scaledChild = args == ["--child-scale-control"]
+        let child = args == ["--child-control"] || scaledChild
         let title = child ? "SWCOMPAT cross-process composition control" : (browser ? "SWCOMPAT local browser pixel control" : (args.isEmpty ? "Synthetic D3D11 control" : "SWCOMPAT native capture control"))
         _ = NSApplication.shared
         emit("SWCOMPAT_CAPTURE_STAGE=PREFLIGHT")
@@ -86,7 +87,8 @@ import ScreenCaptureKit
                             if browser || child {
                                 return width>=200 && height>=150 && center &&
                                     pixel(width/10,height/2,19,83,147) &&
-                                    pixel(width*9/10,height/2,19,83,147)
+                                    pixel(width*9/10,height/2,19,83,147) &&
+                                    (!scaledChild || pixel(width*42/100,height/2,223,48,28))
                             }
                             return center
                         }

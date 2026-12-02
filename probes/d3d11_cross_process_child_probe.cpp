@@ -252,10 +252,10 @@ static int child(HWND parent,DWORD expected_pid,bool copy_only){
             puts("SWCOMPAT_CHILD_OFFSET_Y_UNSUPPORTED=PASS");fflush(stdout);
             D2D_MATRIX_3X2_F translated=identity, scaled=identity, sheared=identity;
             D2D_MATRIX_3X2_F fractional=identity, reflected=identity, excessive=identity;
-            translated._31=-1.f;
-            scaled._11=2.f;
+            translated._31=-5000.f;
+            scaled._11=32.f;
             sheared._12=0.5f;
-            fractional._32=0.25f;
+            fractional._32=5000.25f;
             reflected._22=-1.f;
             excessive._31=65537.f;
             if(visual->SetTransform(translated)!=E_NOTIMPL ||
@@ -266,6 +266,13 @@ static int child(HWND parent,DWORD expected_pid,bool copy_only){
                visual->SetTransform(excessive)!=E_NOTIMPL)
                 return fail("MATRIX_UNSUPPORTED",E_FAIL);
             puts("SWCOMPAT_CHILD_MATRIX_UNSUPPORTED=PASS");fflush(stdout);
+            D2D_MATRIX_3X2_F axis=identity;
+            axis._11=axis._22=0.75f; axis._31=50.f; axis._32=15.f;
+            if(FAILED(h=visual->SetTransform(axis)))return fail("MATRIX_AXIS_ACCEPT",h);
+            wchar_t scale_flag[4]={};
+            if(!(GetEnvironmentVariableW(L"SWCOMPAT_SCALE_CONTROL",scale_flag,4)==1 && scale_flag[0]==L'1'))
+                if(FAILED(h=visual->SetTransform(identity)))return fail("MATRIX_AXIS_RESET",h);
+            puts("SWCOMPAT_CHILD_MATRIX_AXIS=PASS");fflush(stdout);
         }
     }
     if(copy_only){
@@ -282,6 +289,9 @@ static int child(HWND parent,DWORD expected_pid,bool copy_only){
     if(copy_only){
         // Alpha is deliberately zero: IGNORE must display opaque RGB.
         std::vector<UINT> pixels(240*160,0x001dcd5b);
+        wchar_t scale_flag[4]={};
+        if(GetEnvironmentVariableW(L"SWCOMPAT_SCALE_CONTROL",scale_flag,4)==1 && scale_flag[0]==L'1')
+            for(UINT y=0;y<160;++y)for(UINT x=20;x<60;++x) pixels[y*240+x]=0x00df301c;
         ctx->UpdateSubresource(back.Get(),0,nullptr,pixels.data(),240*4,0);
     }else{
         if(FAILED(h=dev->CreateRenderTargetView(back.Get(),nullptr,&view)))return fail("BUFFER",h);

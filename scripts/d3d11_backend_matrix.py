@@ -66,12 +66,16 @@ def main():
                 phases.append(("cross_process_nested", ["--nested"]))
                 phases.append(("cross_process_copy", ["--nested-copy"]))
                 phases.append(("cross_process_three", ["--three-process"]))
+                phases.append(("cross_process_scaled", ["--nested-copy"]))
         for phase, arguments in phases:
             details = 0
             observer = None
             env.pop("SWCOMPAT_NATIVE_CAPTURE", None)
             env.pop("SWCOMPAT_SYNTHETIC_DCOMP_EVIDENCE", None)
             env.pop("SWCOMPAT_FRAME_AUTH_CONTROL", None)
+            env.pop("SWCOMPAT_SCALE_CONTROL", None)
+            if phase == "cross_process_scaled":
+                env["SWCOMPAT_SCALE_CONTROL"] = "1"
             if phase == "cross_process_three":
                 env["SWCOMPAT_FRAME_AUTH_CONTROL"] = "1"
             if profile == "dxmt" and phase == "window" and os.environ.get("SWCOMPAT_DXMT_PUBLIC_FACTORY") == "1":
@@ -81,12 +85,12 @@ def main():
                 env["SWCOMPAT_NATIVE_CAPTURE"] = "1"
                 observer = subprocess.Popen(["build/metal_window_capture"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             env["WINEDEBUG"] = env["WINEDEBUG"].replace(",warn+swcompatframe", "")
-            if phase in ("cross_process_copy", "cross_process_three"):
+            if phase in ("cross_process_copy", "cross_process_three", "cross_process_scaled"):
                 env["SWCOMPAT_SYNTHETIC_DCOMP_EVIDENCE"] = "1"
                 env["WINEDEBUG"] += ",warn+swcompatframe"
-            if phase in ("cross_process_child", "cross_process_nested", "cross_process_copy", "cross_process_three"):
-                observer = subprocess.Popen(["build/metal_window_capture", "--child-control"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-            executable = "d3d11_cross_process_child_probe.exe" if phase in ("cross_process_child", "cross_process_nested", "cross_process_copy", "cross_process_three") else "d3d11_present_probe.exe"
+            if phase in ("cross_process_child", "cross_process_nested", "cross_process_copy", "cross_process_three", "cross_process_scaled"):
+                observer = subprocess.Popen(["build/metal_window_capture", "--child-scale-control" if phase == "cross_process_scaled" else "--child-control"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            executable = "d3d11_cross_process_child_probe.exe" if phase in ("cross_process_child", "cross_process_nested", "cross_process_copy", "cross_process_three", "cross_process_scaled") else "d3d11_present_probe.exe"
             with tempfile.TemporaryFile() as log:
                 try:
                     p = subprocess.run([str(wine), str((Path("build") / executable).resolve()), *arguments], env=env, stdout=log, stderr=subprocess.STDOUT, timeout=90, check=False)
@@ -112,8 +116,8 @@ def main():
                 if not matched_observer:
                     print("Native macOS", profile, "CAPTURE_PROCESS_NO_RESULT", observer.returncode)
                 native_verified = observer.returncode == 0 and captured.decode("ascii", "replace").splitlines().count("SWCOMPAT_NATIVE_WINDOW=MATCH") == 1
-            child_marker = re.compile(r"SWCOMPAT_CHILD_(?:OWNER=SEPARATE_PROCESS|TOPOLOGY=(?:DIRECT|NESTED|NESTED_COPY|THREE_PROCESS)|MIDDLE_RESULT=COMPLETE|AUTH_(?:MALFORMED|SPOOF|ROOT|TYPE|HIDDEN|RESTORED|LOCAL_HANDLE|TIMEOUT|TIMEOUT_RECOVERY)=(?:PASS|FAIL)|TREE_CALLER_RELEASED=YES|TREE_REMOVED=PASS|TRANSFORM_CLEAR=PASS|OFFSET_Y_ZERO=PASS|OFFSET_Y_UNSUPPORTED=PASS|MATRIX_IDENTITY=PASS|MATRIX_UNSUPPORTED=PASS|CONTENT_REATTACH=PASS|CONTENT_TYPE_REJECT=PASS|DEVICE3=PASS|DEVICE3_EFFECT=(?:SUPPORTED|NOT_IMPLEMENTED)|PRESENT=PASS|RESULT=COMPLETE|HOST_OWNERSHIP=(?:PASS|FAIL)|HOST_RESULT=COMPLETE|DESKTOP=(?:MATCH|NOT_VERIFIED)|GPU_TEXTURE=(?:MATCH|NO_MATCH)|GDI_CLIP=(?:ERROR|EMPTY|NONEMPTY)|GDI_WRITE=(?:PASS|FAIL)|GDI_READ=(?:MATCH|UNAVAILABLE|NO_MATCH)|GDI_DESKTOP=(?:MATCH|NOT_VERIFIED)|FAILURE=[A-Z_]{1,32}|HRESULT=[0-9A-F]{8})")
-            safe = [line for line in raw.decode("ascii", "replace").splitlines() if MARKER.fullmatch(line) or (phase in ("cross_process_child", "cross_process_nested", "cross_process_copy", "cross_process_three") and child_marker.fullmatch(line))] if len(raw) <= 262144 else []
+            child_marker = re.compile(r"SWCOMPAT_CHILD_(?:OWNER=SEPARATE_PROCESS|TOPOLOGY=(?:DIRECT|NESTED|NESTED_COPY|THREE_PROCESS)|MIDDLE_RESULT=COMPLETE|AUTH_(?:MALFORMED|SPOOF|ROOT|TYPE|HIDDEN|RESTORED|LOCAL_HANDLE|TIMEOUT|TIMEOUT_RECOVERY)=(?:PASS|FAIL)|TREE_CALLER_RELEASED=YES|TREE_REMOVED=PASS|TRANSFORM_CLEAR=PASS|OFFSET_Y_ZERO=PASS|OFFSET_Y_UNSUPPORTED=PASS|MATRIX_IDENTITY=PASS|MATRIX_UNSUPPORTED=PASS|MATRIX_AXIS=PASS|CONTENT_REATTACH=PASS|CONTENT_TYPE_REJECT=PASS|DEVICE3=PASS|DEVICE3_EFFECT=(?:SUPPORTED|NOT_IMPLEMENTED)|PRESENT=PASS|RESULT=COMPLETE|HOST_OWNERSHIP=(?:PASS|FAIL)|HOST_RESULT=COMPLETE|DESKTOP=(?:MATCH|NOT_VERIFIED)|GPU_TEXTURE=(?:MATCH|NO_MATCH)|GDI_CLIP=(?:ERROR|EMPTY|NONEMPTY)|GDI_WRITE=(?:PASS|FAIL)|GDI_READ=(?:MATCH|UNAVAILABLE|NO_MATCH)|GDI_DESKTOP=(?:MATCH|NOT_VERIFIED)|FAILURE=[A-Z_]{1,32}|HRESULT=[0-9A-F]{8})")
+            safe = [line for line in raw.decode("ascii", "replace").splitlines() if MARKER.fullmatch(line) or (phase in ("cross_process_child", "cross_process_nested", "cross_process_copy", "cross_process_three", "cross_process_scaled") and child_marker.fullmatch(line))] if len(raw) <= 262144 else []
             decoded = raw.decode("ascii", "replace") if len(raw) <= 262144 else ""
             print("Graphics profile:", profile, phase, "exit:", rc)
             if profile == "dxmt" and os.environ.get("SWCOMPAT_DXMT_IOSURFACE") == "1":
@@ -169,28 +173,31 @@ def main():
             if phase == "dcomp_adapter":
                 complete = rc == 0 and all(safe.count("SWCOMPAT_D3D_DCOMPADAPTER_"+x)==1 for x in ("FIRST=MATCH","UNSUBMITTED=MATCH","SECOND=MATCH","RESULT=COMPLETE"))
                 print("Composition adapter window regression:", "PASS" if complete else "FAIL")
-            if phase in ("cross_process_child", "cross_process_nested", "cross_process_copy", "cross_process_three"):
+            if phase in ("cross_process_child", "cross_process_nested", "cross_process_copy", "cross_process_three", "cross_process_scaled"):
                 transfer = "SWCOMPAT foreign child transfer PASS." in decoded
                 print("Owner-side child transfer:", "OBSERVED" if transfer else "NOT_OBSERVED")
                 lifecycle = rc == 0 and all(safe.count("SWCOMPAT_CHILD_"+marker)==1 for marker in (
                     "OWNER=SEPARATE_PROCESS", "GPU_TEXTURE=MATCH", "PRESENT=PASS", "RESULT=COMPLETE",
                     "HOST_OWNERSHIP=PASS", "HOST_RESULT=COMPLETE"))
-                expected = "THREE_PROCESS" if phase == "cross_process_three" else "NESTED_COPY" if phase == "cross_process_copy" else "NESTED" if phase == "cross_process_nested" else "DIRECT"
+                expected = "THREE_PROCESS" if phase == "cross_process_three" else "NESTED_COPY" if phase in ("cross_process_copy", "cross_process_scaled") else "NESTED" if phase == "cross_process_nested" else "DIRECT"
                 topology = safe.count("SWCOMPAT_CHILD_TOPOLOGY="+expected)==1
-                if phase in ("cross_process_nested", "cross_process_copy", "cross_process_three"):
+                if phase in ("cross_process_nested", "cross_process_copy", "cross_process_three", "cross_process_scaled"):
                     topology = topology and safe.count("SWCOMPAT_CHILD_DEVICE3=PASS")==1
                 complete = lifecycle and topology and native_verified and (transfer or os.environ.get("SWCOMPAT_BUILD_CHILD_TRANSFER") != "1")
-                if phase in ("cross_process_copy", "cross_process_three"):
+                if phase in ("cross_process_copy", "cross_process_three", "cross_process_scaled"):
                     direct_copy = "SWCOMPAT_DCOMP_API=COPY_ONLY_TRANSFER_OK." in decoded
                     print("Copy-only native transfer:", "PASS" if direct_copy else "FAIL")
-                    retained = all(safe.count("SWCOMPAT_CHILD_"+event)==1 for event in ("TREE_CALLER_RELEASED=YES", "TREE_REMOVED=PASS", "TRANSFORM_CLEAR=PASS", "OFFSET_Y_ZERO=PASS", "OFFSET_Y_UNSUPPORTED=PASS", "MATRIX_IDENTITY=PASS", "MATRIX_UNSUPPORTED=PASS", "CONTENT_REATTACH=PASS", "CONTENT_TYPE_REJECT=PASS"))
+                    retained = all(safe.count("SWCOMPAT_CHILD_"+event)==1 for event in ("TREE_CALLER_RELEASED=YES", "TREE_REMOVED=PASS", "TRANSFORM_CLEAR=PASS", "OFFSET_Y_ZERO=PASS", "OFFSET_Y_UNSUPPORTED=PASS", "MATRIX_IDENTITY=PASS", "MATRIX_UNSUPPORTED=PASS", "MATRIX_AXIS=PASS", "CONTENT_REATTACH=PASS", "CONTENT_TYPE_REJECT=PASS"))
                     retained = retained and "SWCOMPAT_DCOMP_API=VISUAL_TREE_RETAIN." in decoded
                     print("Retained child visual lifetime:", "PASS" if retained else "FAIL")
                     subsize = all("SWCOMPAT_DCOMP_API="+event+"." in decoded for event in ("CHILD_SUBSIZE_FRAME", "TRANSFORM_CLEAR", "OFFSET_Y_ZERO", "OFFSET_Y_UNSUPPORTED", "MATRIX_IDENTITY", "MATRIX_UNSUPPORTED"))
                     print("Subsize native transfer and identity transform:", "PASS" if subsize else "FAIL")
                     matrix_categories = all("SWCOMPAT_DCOMP_API="+event+"." in decoded for event in (
                         "MATRIX_TRANSLATION_INTEGRAL", "MATRIX_TRANSLATION_FRACTIONAL", "MATRIX_SCALE_POSITIVE", "MATRIX_AXIS_NONPOSITIVE", "MATRIX_AFFINE_OTHER", "MATRIX_OUT_OF_RANGE"))
-                    print("Unsupported matrix categories:", "PASS" if matrix_categories else "FAIL")
+                    matrix_categories = matrix_categories and "SWCOMPAT_DCOMP_API=MATRIX_AXIS_ACCEPTED." in decoded
+                    if phase == "cross_process_scaled":
+                        matrix_categories = matrix_categories and "SWCOMPAT_DCOMP_API=MATRIX_RASTERIZED." in decoded
+                    print("Unsupported matrix categories and supported axis:", "PASS" if matrix_categories else "FAIL")
                     content_lifecycle = all("SWCOMPAT_DCOMP_API="+event+"." in decoded for event in (
                         "CONTENT_ATTACHED", "CONTENT_CLEARED", "CONTENT_TYPE_UNSUPPORTED"))
                     print("Content clear, reattach and invalid type rejection:", "PASS" if content_lifecycle else "FAIL")
