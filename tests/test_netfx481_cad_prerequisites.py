@@ -1,7 +1,7 @@
 """Synthetic strict protocol and same-prefix wiring tests."""
 from pathlib import Path
 import unittest
-from scripts.netfx481_cad_prerequisites import parse, wpf_diagnostic, MAX_WPF_STDERR
+from scripts.netfx481_cad_prerequisites import parse, wpf_diagnostic, winforms_diagnostic, MAX_WPF_STDERR
 
 
 def packet(mode="core", bits=64, native="YES", result="PASS", hr="00000000"):
@@ -52,6 +52,20 @@ class CadPrerequisiteTests(unittest.TestCase):
         self.assertEqual(r["inner_hresult"], "80004005")
         self.assertEqual(wpf_diagnostic(b"SWCOMPAT_WPF_STAGE=VISUAL\n", 0)["last_stage"], "INVALID_MARKERS")
         self.assertEqual(wpf_diagnostic(b"x" * (MAX_WPF_STDERR + 1), 1)["last_stage"], "TRUNCATED")
+
+    def test_winforms_stage_census_is_bounded_and_keeps_original_bitmap_gate(self):
+        start = (b"SWCOMPAT_WINFORMS_STAGE=ENTER\n"
+                 b"SWCOMPAT_WINFORMS_STAGE=HANDLE_CREATED\n"
+                 b"SWCOMPAT_WINFORMS_STAGE=DRAWN\n")
+        self.assertEqual(winforms_diagnostic(start + b"SWCOMPAT_WINFORMS_STAGE=UNIFORM\n"),
+                         dict(last_stage="UNIFORM", handle="HANDLE_CREATED", bitmap="UNIFORM"))
+        self.assertEqual(winforms_diagnostic(start + b"SWCOMPAT_WINFORMS_STAGE=NONUNIFORM\n")["bitmap"], "NONUNIFORM")
+        self.assertEqual(winforms_diagnostic(start + b"SWCOMPAT_WINFORMS_STAGE=MANAGED_EXCEPTION\n")["last_stage"], "MANAGED_EXCEPTION")
+        self.assertEqual(winforms_diagnostic(b"SWCOMPAT_WINFORMS_STAGE=DRAWN\n")["last_stage"], "INVALID_MARKERS")
+        self.assertEqual(winforms_diagnostic(start + start)["last_stage"], "INVALID_MARKERS")
+        self.assertEqual(winforms_diagnostic(b"x" * (MAX_WPF_STDERR + 1))["last_stage"], "TRUNCATED")
+        self.assertNotIn("private", str(winforms_diagnostic(start + b"private details\n")))
+        self.assertEqual(parse(packet(mode="winforms", result="FAIL"), 1, "winforms", 64)["result"], "FAIL")
 
     def test_disposable_gdi_marker_precedes_gdi_reference_and_webview(self):
         body = (Path(__file__).resolve().parents[1] / ".github/workflows/netfx40-legacy-ci.yml").read_text()

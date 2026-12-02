@@ -2404,6 +2404,7 @@ jobs:
         env:
           SWCOMPAT_BUILD_DCOMP_SURFACE: '1'
           SWCOMPAT_BUILD_CHILD_TRANSFER: '1'
+          SWCOMPAT_PRESERVE_FREETYPE: '1'
         run: bash scripts/build_wiage_dxmt_bridge.sh
       - name: Verify all matched native components and existing prefix copy
         if: inputs.try_matched_graphics_after_ipd

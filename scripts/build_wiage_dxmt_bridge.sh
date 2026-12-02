@@ -37,16 +37,50 @@ fi
 brew install bison flex mingw-w64
 export PATH="$(brew --prefix bison)/bin:$(brew --prefix flex)/bin:$PATH"
 export MACOSX_DEPLOYMENT_TARGET=26.0
+font_option=--without-freetype
+if [ "${SWCOMPAT_PRESERVE_FREETYPE:-0}" = 1 ]; then
+  # win32u owns the GDI font backend. The standalone solid-color controls
+  # did not exercise it. Reuse the authenticated runtime's x86_64 library;
+  # Homebrew on the arm64 host supplies headers only, never its arm64 dylib.
+  brew install freetype
+  font_library=$(python3 - "$engine" <<'PY'
+from pathlib import Path
+import sys
+root = Path(sys.argv[1]).resolve(strict=True)
+candidates = {p.resolve(strict=True) for p in root.rglob("libfreetype.6.dylib")
+              if p.is_file()}
+if len(candidates) != 1:
+    raise SystemExit("Expected one original runtime FreeType library")
+library = candidates.pop()
+if not library.is_relative_to(root):
+    raise SystemExit("FreeType library escapes authenticated engine")
+print(library)
+PY
+  )
+  lipo "$font_library" -verify_arch x86_64
+  font_links="$root/wiage-freetype-link"
+  mkdir "$font_links"
+  ln -s "$font_library" "$font_links/libfreetype.dylib"
+  export FREETYPE_CFLAGS="-I$(brew --prefix freetype)/include/freetype2"
+  export FREETYPE_LIBS="-L$font_links -Wl,-rpath,$(dirname "$font_library") -lfreetype"
+  font_option=--with-freetype
+  echo "Authenticated x86_64 FreeType library and development headers selected"
+fi
 mkdir "$build"
 (
  cd "$build"
  "$src/configure" --host=x86_64-apple-darwin --enable-archs=i386,x86_64 \
   --disable-tests CC="clang -arch x86_64" CXX="clang++ -arch x86_64" OBJC="clang -arch x86_64" \
-  --without-x --without-wayland --without-freetype --without-fontconfig --without-gstreamer \
+  --without-x --without-wayland "$font_option" --without-fontconfig --without-gstreamer \
   --without-sdl --without-gnutls --without-cups --without-sane --without-gphoto \
   --without-ffmpeg --without-krb5 --without-netapi --without-pcap --without-usb \
   --without-inotify --without-capi --without-v4l2 \
   ac_cv_func_pipe2=no >configure.log 2>&1 || { tail -80 configure.log; exit 1; }
+ if [ "${SWCOMPAT_PRESERVE_FREETYPE:-0}" = 1 ]; then
+   # Do not allow configure to silently fall back to the no-font stub.
+   grep -E '^#define SONAME_LIBFREETYPE "libfreetype\.[0-9A-Za-z.]+dylib"$' include/config.h
+   echo "Matched win32u FreeType backend configured: PASS"
+ fi
  targets=(dlls/winemac.drv/winemac.so)
  if [ "${SWCOMPAT_BUILD_CHILD_TRANSFER:-0}" = 1 ]; then targets+=(server/wineserver dlls/win32u/win32u.so); fi
  if [ "${SWCOMPAT_BUILD_DCOMP_SURFACE:-0}" = 1 ]; then targets+=(dlls/dcomp/x86_64-windows/dcomp.dll); fi

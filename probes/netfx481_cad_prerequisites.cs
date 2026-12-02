@@ -22,19 +22,33 @@ class CadPrerequisites
                 && Environment.Version.Major == 4 && System.Threading.Tasks.Task.Factory.StartNew(() => 42).Result == 42;
     }
 
+    static void WinFormsStage(string stage)
+    {
+        Console.Error.WriteLine("SWCOMPAT_WINFORMS_STAGE=" + stage);
+        Console.Error.Flush();
+    }
+
     static bool WinForms()
     {
+        WinFormsStage("ENTER");
         using (var button = new Button())
         using (var image = new Bitmap(128, 48))
         {
             button.Size = new Size(128, 48);
             button.Text = "SWCOMPAT";
             button.CreateControl();
+            WinFormsStage(button.IsHandleCreated ? "HANDLE_CREATED" : "HANDLE_MISSING");
             button.DrawToBitmap(image, new Rectangle(0, 0, 128, 48));
+            WinFormsStage("DRAWN");
             int first = image.GetPixel(0, 0).ToArgb();
             for (int y = 0; y < 48; y++)
                 for (int x = 0; x < 128; x++)
-                    if (image.GetPixel(x, y).ToArgb() != first) return true;
+                    if (image.GetPixel(x, y).ToArgb() != first)
+                    {
+                        WinFormsStage("NONUNIFORM");
+                        return true;
+                    }
+            WinFormsStage("UNIFORM");
             return false;
         }
     }
@@ -117,6 +131,7 @@ class CadPrerequisites
         }
         catch (Exception ex) {
             error = unchecked((uint)Marshal.GetHRForException(ex)).ToString("X8");
+            if (mode == "winforms") WinFormsStage("MANAGED_EXCEPTION");
             if (mode == "wpf")
             {
                 WpfStage("MANAGED_EXCEPTION");

@@ -106,6 +106,12 @@ class SolidworksGateTests(unittest.TestCase):
         posix = body.split("  absolute-path-regressions:", 1)[1].split("    steps:", 1)[0]
         self.assertIn("inputs.try_matched_graphics_after_ipd && 25", posix)
         self.assertIn("inputs.try_481_ipd_apply_candidate && 12 || 5", posix)
+        build_step = body.split("      - name: Build matched graphics components in already verified CLR prefix", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("SWCOMPAT_PRESERVE_FREETYPE: '1'", build_step)
+        bridge = (root / "scripts/build_wiage_dxmt_bridge.sh").read_text()
+        self.assertIn('font_option=--with-freetype', bridge)
+        self.assertIn('lipo "$font_library" -verify_arch x86_64', bridge)
+        self.assertIn('SONAME_LIBFREETYPE', bridge)
         # Both fresh prefixes must use the same bounded original setup mode.
         first_webview = (root / "scripts/netfx481_webview2_first.sh").read_text()
         self.assertEqual(body.count('bash scripts/netfx481_webview2_first.sh build/solidworks-webview2-prerequisite.json '

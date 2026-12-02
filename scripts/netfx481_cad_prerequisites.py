@@ -80,6 +80,38 @@ def wpf_diagnostic(raw: bytes, rc: int | None) -> dict:
     return result
 
 
+def winforms_diagnostic(raw: bytes) -> dict:
+    result = {"last_stage": "NOT_OBSERVED", "handle": "NOT_VERIFIED",
+              "bitmap": "NOT_VERIFIED"}
+    if len(raw) > MAX_WPF_STDERR:
+        result["last_stage"] = "TRUNCATED"
+        return result
+    allowed = ({"ENTER"}, {"HANDLE_CREATED", "HANDLE_MISSING"},
+               {"DRAWN"}, {"NONUNIFORM", "UNIFORM"})
+    seen = []
+    for line in raw.splitlines():
+        match = re.fullmatch(rb"SWCOMPAT_WINFORMS_STAGE=([A-Z_]+)", line)
+        if not match:
+            continue
+        stage = match.group(1).decode("ascii")
+        if stage == "MANAGED_EXCEPTION" and seen and seen[-1] not in {
+                "MANAGED_EXCEPTION", "NONUNIFORM", "UNIFORM"}:
+            seen.append(stage)
+        elif (len(seen) < len(allowed) and
+              "MANAGED_EXCEPTION" not in seen and stage in allowed[len(seen)]):
+            seen.append(stage)
+        else:
+            result["last_stage"] = "INVALID_MARKERS"
+            return result
+    if seen:
+        result["last_stage"] = seen[-1]
+        if len(seen) >= 2 and seen[1] in allowed[1]:
+            result["handle"] = seen[1]
+        if seen[-1] in allowed[3]:
+            result["bitmap"] = seen[-1]
+    return result
+
+
 def execute(wine: Path, prefix: Path, fixture: Path, mode: str, bits: int,
             *, native_only: bool) -> dict:
     env = os.environ.copy()
@@ -99,7 +131,7 @@ def execute(wine: Path, prefix: Path, fixture: Path, mode: str, bits: int,
         try:
             p = subprocess.run([str(wine), str(fixture), mode, win_packet], cwd=fixture.parent,
                                env=env, stdin=subprocess.DEVNULL, stdout=out,
-                               stderr=err if mode == "wpf" else subprocess.DEVNULL,
+                               stderr=err if mode in ("wpf", "winforms") else subprocess.DEVNULL,
                                timeout=35, check=False)
             rc = p.returncode
             if packet.is_symlink() or not packet.is_file():
@@ -114,6 +146,9 @@ def execute(wine: Path, prefix: Path, fixture: Path, mode: str, bits: int,
         if mode == "wpf":
             err.seek(0)
             result["diagnostic"] = wpf_diagnostic(err.read(MAX_WPF_STDERR + 1), rc)
+        elif mode == "winforms":
+            err.seek(0)
+            result["diagnostic"] = winforms_diagnostic(err.read(MAX_WPF_STDERR + 1))
         return result
 
 
