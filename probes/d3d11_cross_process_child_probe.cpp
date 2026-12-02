@@ -251,12 +251,19 @@ static int child(HWND parent,DWORD expected_pid,bool copy_only){
                 return fail("OFFSET_Y_UNSUPPORTED",E_FAIL);
             puts("SWCOMPAT_CHILD_OFFSET_Y_UNSUPPORTED=PASS");fflush(stdout);
             D2D_MATRIX_3X2_F translated=identity, scaled=identity, sheared=identity;
-            translated._31=1.f;
+            D2D_MATRIX_3X2_F fractional=identity, reflected=identity, excessive=identity;
+            translated._31=-1.f;
             scaled._11=2.f;
             sheared._12=0.5f;
+            fractional._32=0.25f;
+            reflected._22=-1.f;
+            excessive._31=65537.f;
             if(visual->SetTransform(translated)!=E_NOTIMPL ||
                visual->SetTransform(scaled)!=E_NOTIMPL ||
-               visual->SetTransform(sheared)!=E_NOTIMPL)
+               visual->SetTransform(sheared)!=E_NOTIMPL ||
+               visual->SetTransform(fractional)!=E_NOTIMPL ||
+               visual->SetTransform(reflected)!=E_NOTIMPL ||
+               visual->SetTransform(excessive)!=E_NOTIMPL)
                 return fail("MATRIX_UNSUPPORTED",E_FAIL);
             puts("SWCOMPAT_CHILD_MATRIX_UNSUPPORTED=PASS");fflush(stdout);
         }

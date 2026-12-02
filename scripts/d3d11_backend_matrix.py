@@ -188,6 +188,9 @@ def main():
                     print("Retained child visual lifetime:", "PASS" if retained else "FAIL")
                     subsize = all("SWCOMPAT_DCOMP_API="+event+"." in decoded for event in ("CHILD_SUBSIZE_FRAME", "TRANSFORM_CLEAR", "OFFSET_Y_ZERO", "OFFSET_Y_UNSUPPORTED", "MATRIX_IDENTITY", "MATRIX_UNSUPPORTED"))
                     print("Subsize native transfer and identity transform:", "PASS" if subsize else "FAIL")
+                    matrix_categories = all("SWCOMPAT_DCOMP_API="+event+"." in decoded for event in (
+                        "MATRIX_TRANSLATION_INTEGRAL", "MATRIX_TRANSLATION_FRACTIONAL", "MATRIX_SCALE_POSITIVE", "MATRIX_AXIS_NONPOSITIVE", "MATRIX_AFFINE_OTHER", "MATRIX_OUT_OF_RANGE"))
+                    print("Unsupported matrix categories:", "PASS" if matrix_categories else "FAIL")
                     content_lifecycle = all("SWCOMPAT_DCOMP_API="+event+"." in decoded for event in (
                         "CONTENT_ATTACHED", "CONTENT_CLEARED", "CONTENT_TYPE_UNSUPPORTED"))
                     print("Content clear, reattach and invalid type rejection:", "PASS" if content_lifecycle else "FAIL")
@@ -198,7 +201,7 @@ def main():
                     root_flush = ("SWCOMPAT_DCOMP_API=CHILD_ROOT_SURFACE_FLUSH_CALLED." in decoded
                                   and "SWCOMPAT_DCOMP_API=CHILD_RECV_RETURN_OK." in decoded)
                     print("Authenticated receiver root surface flush:", "PASS" if root_flush else "FAIL")
-                    complete = complete and direct_copy and retained and subsize and content_lifecycle and lock_scope and tree_scope and root_flush
+                    complete = complete and direct_copy and retained and subsize and matrix_categories and content_lifecycle and lock_scope and tree_scope and root_flush
                 if phase == "cross_process_three":
                     three = safe.count("SWCOMPAT_CHILD_MIDDLE_RESULT=COMPLETE")==1 and "SWCOMPAT_DCOMP_API=CHILD_THIRD_PROCESS." in decoded
                     print("Three-process authenticated composition:", "PASS" if complete and three else "FAIL")
