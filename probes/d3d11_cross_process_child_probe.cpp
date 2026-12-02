@@ -224,6 +224,11 @@ static int child(HWND parent,DWORD expected_pid,bool copy_only){
     ComPtr<IDCompositionVisual> container;
     if(FAILED(h=visual->SetContent(swap.Get())))return fail("VISUAL_CONTENT",h);
     if(copy_only){
+        // Exercise real clear and reattachment before relinquishing the
+        // caller reference. The later native pixel gate proves recovery.
+        if(FAILED(h=visual->SetContent(nullptr)))return fail("CONTENT_CLEAR",h);
+        if(FAILED(h=visual->SetContent(swap.Get())))return fail("CONTENT_REATTACH",h);
+        puts("SWCOMPAT_CHILD_CONTENT_REATTACH=PASS");fflush(stdout);
         if(FAILED(h=visual->SetTransform(static_cast<IDCompositionTransform*>(nullptr))))return fail("TRANSFORM_CLEAR",h);
         puts("SWCOMPAT_CHILD_TRANSFORM_CLEAR=PASS");fflush(stdout);
         if(FAILED(h=visual->SetOffsetY(0.f)))return fail("OFFSET_Y_ZERO",h);
@@ -237,6 +242,11 @@ static int child(HWND parent,DWORD expected_pid,bool copy_only){
         // Windows is not subject to this deliberately scoped limitation.
         wchar_t evidence_flag[4]={};
         if(GetEnvironmentVariableW(L"SWCOMPAT_SYNTHETIC_DCOMP_EVIDENCE",evidence_flag,4)==1 && evidence_flag[0]==L'1'){
+            // A D3D device is neither a swapchain nor a composition
+            // surface. Rejection must preserve the prior attached content.
+            if(visual->SetContent(dev.Get())!=E_INVALIDARG)
+                return fail("CONTENT_TYPE_REJECT",E_FAIL);
+            puts("SWCOMPAT_CHILD_CONTENT_TYPE_REJECT=PASS");fflush(stdout);
             if(visual->SetOffsetY(1.f)!=E_NOTIMPL || visual->SetOffsetY(-1.f)!=E_NOTIMPL)
                 return fail("OFFSET_Y_UNSUPPORTED",E_FAIL);
             puts("SWCOMPAT_CHILD_OFFSET_Y_UNSUPPORTED=PASS");fflush(stdout);
