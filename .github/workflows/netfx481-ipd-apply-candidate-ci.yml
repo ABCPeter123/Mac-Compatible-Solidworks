@@ -15,6 +15,7 @@ on:
       - '.github/workflows/netfx481-ipd-apply-candidate-ci.yml'
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: ipd-apply-candidate-${{ github.ref }}
   cancel-in-progress: false
