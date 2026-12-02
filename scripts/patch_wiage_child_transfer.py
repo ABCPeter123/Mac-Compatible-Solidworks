@@ -367,6 +367,11 @@ static void swcompat_api_evidence(LONG *seen, const char *event)
                 '    else SWCOMPAT_API("CONTENT_CLEARED");\n'
                 "    dcomp_unlock();\n    return S_OK;\n}")
             source = source[:start] + content + source[end:]
+            # Offset X is now read by the transformed private-frame path
+            # under the tree lock. Serialize its original setter too.
+            source = once(source,
+                "    visual->offset_x = offset_x;\n    return S_OK;",
+                "    dcomp_lock();\n    visual->offset_x = offset_x;\n    dcomp_unlock();\n    return S_OK;")
             # The current renderer never applies a vertical translation.
             # Zero is the actual representable state, not an ignored offset.
             # Never claim support for any nonzero (including NaN) value.

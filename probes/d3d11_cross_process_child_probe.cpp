@@ -270,8 +270,15 @@ static int child(HWND parent,DWORD expected_pid,bool copy_only){
             axis._11=axis._22=0.75f; axis._31=50.f; axis._32=15.f;
             if(FAILED(h=visual->SetTransform(axis)))return fail("MATRIX_AXIS_ACCEPT",h);
             wchar_t scale_flag[4]={};
-            if(!(GetEnvironmentVariableW(L"SWCOMPAT_SCALE_CONTROL",scale_flag,4)==1 && scale_flag[0]==L'1'))
+            DWORD scale_len=GetEnvironmentVariableW(L"SWCOMPAT_SCALE_CONTROL",scale_flag,4);
+            if(scale_len==1 && scale_flag[0]==L'2'){
+                // Parent matrix later maps (.5*x+24,.5*y+20) to
+                // (.75*x+50,.75*y+15). Both matrices must be applied.
+                axis._11=axis._22=0.5f; axis._31=24.f; axis._32=20.f;
+                if(FAILED(h=visual->SetTransform(axis)))return fail("MATRIX_CHILD_AXIS",h);
+            }else if(!(scale_len==1 && scale_flag[0]==L'1')){
                 if(FAILED(h=visual->SetTransform(identity)))return fail("MATRIX_AXIS_RESET",h);
+            }
             puts("SWCOMPAT_CHILD_MATRIX_AXIS=PASS");fflush(stdout);
         }
     }
@@ -282,6 +289,14 @@ static int child(HWND parent,DWORD expected_pid,bool copy_only){
         if(FAILED(h=device3->CreateVisual(&v2))||FAILED(h=v2.As(&container))||
             FAILED(h=container->AddVisual(visual.Get(),TRUE,nullptr))||
             FAILED(h=target->SetRoot(container.Get())))return fail("TREE",h);
+        wchar_t inherited_flag[4]={};
+        if(GetEnvironmentVariableW(L"SWCOMPAT_SCALE_CONTROL",inherited_flag,4)==1 && inherited_flag[0]==L'2'){
+            D2D_MATRIX_3X2_F parent_axis={};
+            parent_axis._11=parent_axis._22=1.5f;
+            parent_axis._31=14.f; parent_axis._32=-15.f;
+            if(FAILED(h=container->SetTransform(parent_axis)))return fail("MATRIX_PARENT_AXIS",h);
+            puts("SWCOMPAT_CHILD_MATRIX_INHERITED=PASS");fflush(stdout);
+        }
         visual.Reset();
         puts("SWCOMPAT_CHILD_TREE_CALLER_RELEASED=YES");fflush(stdout);
     }else if(FAILED(h=target->SetRoot(visual.Get())))return fail("VISUAL",h);
@@ -290,7 +305,8 @@ static int child(HWND parent,DWORD expected_pid,bool copy_only){
         // Alpha is deliberately zero: IGNORE must display opaque RGB.
         std::vector<UINT> pixels(240*160,0x001dcd5b);
         wchar_t scale_flag[4]={};
-        if(GetEnvironmentVariableW(L"SWCOMPAT_SCALE_CONTROL",scale_flag,4)==1 && scale_flag[0]==L'1')
+        if(GetEnvironmentVariableW(L"SWCOMPAT_SCALE_CONTROL",scale_flag,4)==1 &&
+            (scale_flag[0]==L'1'||scale_flag[0]==L'2'))
             for(UINT y=0;y<160;++y)for(UINT x=20;x<60;++x) pixels[y*240+x]=0x00df301c;
         ctx->UpdateSubresource(back.Get(),0,nullptr,pixels.data(),240*4,0);
     }else{
