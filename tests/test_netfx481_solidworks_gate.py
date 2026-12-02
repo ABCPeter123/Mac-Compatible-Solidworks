@@ -88,6 +88,21 @@ class SolidworksGateTests(unittest.TestCase):
         self.assertIn("!inputs.try_solidworks_after_ipd", integration_caller)
         self.assertIn("try_solidworks_after_ipd: false", integration_caller)
         self.assertNotIn("secrets:", integration_caller)
+        self.assertIn("try_matched_graphics_after_ipd: true", integration_caller)
+        self.assertIn("github.event_name == 'push'", integration_caller)
+        self.assertIn("github.repository == 'ABCPeter123/Mac-Compatible-Solidworks'", integration_caller)
+        self.assertIn("github.ref == 'refs/heads/experiment/ipd-stage9-integration'", integration_caller)
+        self.assertIn("branches: [experiment/ipd-stage9-integration]", caller)
+        original_caller = caller.split("  original-native-clr4-ipd:", 1)[1].split("  stage9-same-prefix:", 1)[0]
+        self.assertIn("if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.try_matched_graphics_after_ipd)", original_caller)
+        guard = body.split("      - name: Validate isolated matched graphics integration request", 1)[1].split("      - name:", 1)[0]
+        self.assertIn('case "$GITHUB_EVENT_NAME" in', guard)
+        self.assertIn("workflow_dispatch) ;;", guard)
+        self.assertIn('test "$GITHUB_REPOSITORY" = ABCPeter123/Mac-Compatible-Solidworks', guard)
+        self.assertIn('test "$GITHUB_REF" = refs/heads/experiment/ipd-stage9-integration', guard)
+        self.assertIn('*) echo "Unsupported integration event"; exit 1 ;;', guard)
+        self.assertIn('test "${{ inputs.try_solidworks_after_ipd }}" = false', guard)
+        self.assertIn('cancel-in-progress: ${{ !inputs.try_matched_graphics_after_ipd &&', body)
         posix = body.split("  absolute-path-regressions:", 1)[1].split("    steps:", 1)[0]
         self.assertIn("inputs.try_matched_graphics_after_ipd && 25", posix)
         self.assertIn("inputs.try_481_ipd_apply_candidate && 12 || 5", posix)

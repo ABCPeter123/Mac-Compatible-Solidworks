@@ -1,6 +1,7 @@
 name: Original Microsoft .NET 4.0 CLR on Wine Staging A/B
 
-# Original Microsoft installer experiments require explicit workflow_dispatch.
+# Original Microsoft installer experiments require explicit workflow_dispatch,
+# except the dedicated, no-private-media Stage 9 integration push control.
 # A separately gated, main-only one-shot reusable caller may select the
 # host-provenance-only mode. It cannot request any .NET 4.8 installation.
 # All pull requests use compatibility-ci.yml for non-proprietary regressions.
@@ -336,7 +337,7 @@ concurrency:
   # workflow is called on the same branch and shares the workflow name.
   # Preserve existing cancellation behavior for ordinary non-experiment CI.
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.try_wow64_managed && format('wow64-{0}-{1}-{2}-{3}', github.sha, inputs.wine_baseline, inputs.use_macos26_runner, inputs.wow64_host_stack64) || inputs.try_40_core_msi_recovery && format('core-{0}-{1}-{2}', github.sha, inputs.probe_native40_ngen_if_ready, inputs.use_macos26_runner) || inputs.try_481_ipd_apply_candidate && format('ipd-{0}', github.sha) || (inputs.try_48_msi || inputs.try_48_direct || inputs.try_48_intermediate) && github.sha || 'shared' }}
-  cancel-in-progress: ${{ !inputs.try_48_msi && !inputs.try_48_direct && !inputs.try_48_intermediate && !inputs.try_wow64_managed && !inputs.try_40_core_msi_recovery }}
+  cancel-in-progress: ${{ !inputs.try_matched_graphics_after_ipd && !inputs.try_48_msi && !inputs.try_48_direct && !inputs.try_48_intermediate && !inputs.try_wow64_managed && !inputs.try_40_core_msi_recovery }}
 
 jobs:
   absolute-path-regressions:
@@ -355,7 +356,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "${{ github.event_name }}" = workflow_dispatch
+          case "$GITHUB_EVENT_NAME" in
+            workflow_dispatch) ;;
+            push)
+              test "$GITHUB_REPOSITORY" = ABCPeter123/Mac-Compatible-Solidworks
+              test "$GITHUB_REF" = refs/heads/experiment/ipd-stage9-integration
+              ;;
+            *) echo "Unsupported integration event"; exit 1 ;;
+          esac
           test "${{ inputs.try_481_ipd_apply_candidate }}" = true
           test "${{ inputs.try_webview2_after_ipd }}" = true
           test "${{ inputs.try_solidworks_after_ipd }}" = false

@@ -1,5 +1,15 @@
 name: Experimental verified IPD WUSA servicing on native CLR4
 on:
+  push:
+    branches: [experiment/ipd-stage9-integration]
+    paths:
+      - '.github/workflows/netfx481-ipd-apply-candidate-ci.yml'
+      - '.github/workflows/netfx40-legacy-ci.yml'
+      - 'scripts/**'
+      - 'patches/**'
+      - 'probes/**'
+      - 'swcompat/**'
+      - 'tests/**'
   workflow_dispatch:
     inputs:
       try_matched_graphics_after_ipd:
@@ -26,7 +36,7 @@ jobs:
   # After verified dual-architecture CLR/GAC, test marked GDI and WebView2.
   # Measure local DOM and browser composition in the same verified prefix.
   original-native-clr4-ipd:
-    if: github.event_name != 'workflow_dispatch' || !inputs.try_matched_graphics_after_ipd
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.try_matched_graphics_after_ipd)
     uses: ./.github/workflows/netfx40-legacy-ci.yml
     with:
       wine_baseline: 'wiage-11.13'
@@ -46,7 +56,7 @@ jobs:
       SWCOMPAT_INSTALLER_SHA256: ${{ secrets.SWCOMPAT_INSTALLER_SHA256 }}
 
   stage9-same-prefix:
-    if: github.event_name == 'workflow_dispatch' && inputs.try_matched_graphics_after_ipd && !inputs.try_solidworks_after_ipd
+    if: (github.event_name == 'push' && github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/ipd-stage9-integration') || (github.event_name == 'workflow_dispatch' && inputs.try_matched_graphics_after_ipd && !inputs.try_solidworks_after_ipd)
     uses: ./.github/workflows/netfx40-legacy-ci.yml
     with:
       wine_baseline: 'wiage-11.13'
