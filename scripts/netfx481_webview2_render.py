@@ -166,6 +166,42 @@ def presentation_phase_ready(raw: bytes, phase: str) -> bool:
                     and not any(m in lines for _, m in PRESENT_PHASES[len(positions):]))
     return False
 
+def phase_compositor_evidence(log: str) -> dict:
+    """Fixed first-observed categories by log interval; not per-frame causality."""
+    if len(log) > render.MAX_LOG_BYTES:
+        return {}
+    lines = log.splitlines()
+    markers = [marker.decode("ascii") for _, marker in PRESENT_PHASES]
+    if any(lines.count(marker) != 1 for marker in markers):
+        return {}
+    bounds = [lines.index(marker) for marker in markers]
+    if bounds != sorted(bounds):
+        return {}
+    names = ["before_early", "early_to_pre_gdi", "pre_to_post_gdi",
+             "post_gdi_to_late", "after_late"]
+    points = [-1, *bounds, len(lines)]
+    result = {}
+    for name, lo, hi in zip(names, points, points[1:]):
+        segment = "\n".join(lines[lo+1:hi])
+        evidence = compositor_evidence(segment)
+        result[name] = {"dcomp_calls": evidence["dcomp_calls"],
+                        "dxgi_calls": evidence["dxgi_calls"],
+                        "owner_transfer": evidence["owner_transfer"]}
+    return result
+
+def gdi_order_verified(log: str, deferred: bool) -> bool:
+    lines = log.splitlines()
+    mode = "SWCOMPAT_WV2_HOST_GDI_ORDER=" + ("DEFERRED" if deferred else "NORMAL")
+    pre = "SWCOMPAT_WV2_HOST_NATIVE_PRE_GDI_READY=YES"
+    post = "SWCOMPAT_WV2_HOST_NATIVE_POST_GDI_READY=YES"
+    done = "SWCOMPAT_WV2_GDI_PROBE=COMPLETE"
+    late = "SWCOMPAT_WV2_HOST_NATIVE_LATE_READY=YES"
+    if sum(line.startswith("SWCOMPAT_WV2_HOST_GDI_ORDER=") for line in lines) != 1:
+        return False
+    expected = [pre, mode, post, done, late] if deferred else [pre, mode, done, post, late]
+    return all(lines.count(marker) == 1 for marker in expected) and \
+        [lines.index(marker) for marker in expected] == sorted(lines.index(marker) for marker in expected)
+
 def native_stages(raw: bytes) -> list[str]:
     if len(raw) > 65536:
         return []
@@ -175,7 +211,7 @@ def native_stages(raw: bytes) -> list[str]:
         if s.startswith("SWCOMPAT_CAPTURE_STAGE=")
         and s.removeprefix("SWCOMPAT_CAPTURE_STAGE=") in NATIVE_STAGES))
 
-def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, profile: str = "default", native_capture: Path | None = None) -> dict:
+def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, profile: str = "default", native_capture: Path | None = None, defer_gdi: bool = False) -> dict:
     validate_prefix(prefix)
     root = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
     if (os.name == "nt" or prefix.is_symlink()
@@ -200,7 +236,12 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
     env.pop("SWCOMPAT_SYNTHETIC_NATIVE_CAPTURE", None)
     env.pop("SWCOMPAT_SYNTHETIC_DCOMP_EVIDENCE", None)
     env.pop("SWCOMPAT_SYNTHETIC_PRESENT_PHASES", None)
+    env.pop("SWCOMPAT_SYNTHETIC_DEFER_GDI", None)
     phase_trial = native_capture is not None and profile in ("dxmt", "dxmt_cpu_canvas")
+    if defer_gdi and not phase_trial:
+        raise ValueError("Deferred GDI requires a synthetic native DXMT phase trial")
+    if defer_gdi:
+        env["SWCOMPAT_SYNTHETIC_DEFER_GDI"] = "1"
     if phase_trial:
         env["SWCOMPAT_SYNTHETIC_PRESENT_PHASES"] = "1"
     if native_capture is not None:
@@ -374,9 +415,13 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
                     phase: {"status": statuses[phase], "stages": capture_stages[phase]}
                     for phase in ("pre_gdi", "post_gdi")
                 }
-                print("Synthetic presentation phases", profile,
+                result["gdi_order"] = ("DEFERRED" if defer_gdi else "NORMAL") if gdi_order_verified(log, defer_gdi) and code == 0 else "NOT_VERIFIED"
+                result["phase_compositor_evidence"] = phase_compositor_evidence(log) if code == 0 else {}
+                print("Synthetic presentation phases", profile, result["gdi_order"],
                       result["pre_canvas_request_animation_frame"],
                       json.dumps(result["presentation_phase_diagnostics"], sort_keys=True))
+                print("Synthetic phase compositor evidence", profile,
+                      json.dumps(result["phase_compositor_evidence"], sort_keys=True))
             result["compositor_evidence"] = compositor_evidence(log)
             print("Synthetic compositor evidence", profile, json.dumps(result["compositor_evidence"], sort_keys=True))
             print("Synthetic native observer stages", profile, ",".join(stages) or "NONE")
@@ -399,7 +444,10 @@ def main() -> int:
     p.add_argument("--synthetic-focus", action="store_true", help="Activate only the synthetic probe window")
     p.add_argument("--compare-compositor-profiles", action="store_true", help="Synthetic diagnostic only; restart Wine between profiles")
     p.add_argument("--native-capture", type=Path, help="Independent exact-title synthetic browser pixel observer (macOS only)")
+    p.add_argument("--defer-gdi-control", action="store_true", help="Synthetic DXMT diagnostic: defer GDI until after the matched observation window")
     a = p.parse_args()
+    if a.defer_gdi_control and (a.native_capture is None or not (a.synthetic_dxmt or a.synthetic_dxmt_profile == "dxmt_cpu_canvas")):
+        p.error("Deferred GDI requires a synthetic native DXMT phase trial")
     if a.native_capture is not None and a.compare_compositor_profiles:
         p.error("Select a single native capture profile")
     if sum(bool(v) for v in (a.synthetic_dxmt_profile, a.synthetic_dxmt, a.synthetic_dxmt_software, a.synthetic_focus, a.compare_compositor_profiles)) > 1:
@@ -437,7 +485,7 @@ def main() -> int:
         return 0 if (cleaned and len(profiles) == 2
                      and all(v["session"] == "COMPLETED" and v["result"] is not None
                              for v in profiles.values())) else 1
-    result = run(a.wine, a.prefix, a.probe, runtime, restart, profile=a.synthetic_dxmt_profile or ("dxmt_software" if a.synthetic_dxmt_software else "dxmt" if a.synthetic_dxmt else "focus" if a.synthetic_focus else "default"), native_capture=a.native_capture)
+    result = run(a.wine, a.prefix, a.probe, runtime, restart, profile=a.synthetic_dxmt_profile or ("dxmt_software" if a.synthetic_dxmt_software else "dxmt" if a.synthetic_dxmt else "focus" if a.synthetic_focus else "default"), native_capture=a.native_capture, defer_gdi=a.defer_gdi_control)
     a.output.parent.mkdir(parents=True, exist_ok=True)
     a.output.write_text(json.dumps(result, sort_keys=True) + "\n", encoding="ascii")
     print("Same-prefix WebView2 rendering " + json.dumps(result, sort_keys=True))

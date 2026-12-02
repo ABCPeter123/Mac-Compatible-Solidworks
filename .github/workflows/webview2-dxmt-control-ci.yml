@@ -273,6 +273,7 @@ jobs:
             --probe build/webview2_render_probe.exe --runtime build/wiage-webview-runtime.json \
             --restart build/wiage-webview-dxmt-restart.json --output build/wiage-webview-dxmt-render.json --synthetic-dxmt --native-capture build/metal_window_capture
       - name: Verify native pixels and frame scheduling with CPU canvas and GPU composition
+        id: cpu_render
         if: ${{ !cancelled() && steps.dxmt_render.outcome != 'skipped' }}
         shell: bash
         run: |
@@ -284,6 +285,18 @@ jobs:
             --probe build/webview2_render_probe.exe --runtime build/wiage-webview-runtime.json \
             --restart build/wiage-webview-dxmt_cpu_canvas-restart.json --output build/wiage-webview-dxmt_cpu_canvas-render.json \
             --synthetic-dxmt-profile dxmt_cpu_canvas --native-capture build/metal_window_capture
+      - name: Compare accelerated presentation with GDI deferred
+        if: ${{ !cancelled() && steps.cpu_render.outcome != 'skipped' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          PREFIX="$RUNNER_TEMP/netfx40-msxml3-prefix"
+          python3 -m scripts.netfx481_webview2_restart_gate --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" \
+            --probe build/webview2_controller_probe.exe --initial build/wiage-webview-runtime.json --output build/wiage-webview-dxmt-deferred-restart.json
+          python3 -m scripts.netfx481_webview2_render --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" \
+            --probe build/webview2_render_probe.exe --runtime build/wiage-webview-runtime.json \
+            --restart build/wiage-webview-dxmt-deferred-restart.json --output build/wiage-webview-dxmt-deferred-render.json \
+            --synthetic-dxmt --native-capture build/metal_window_capture --defer-gdi-control
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -295,6 +308,8 @@ jobs:
             build/wiage-webview-default-render.json
             build/wiage-webview-dxmt-restart.json
             build/wiage-webview-dxmt-render.json
+            build/wiage-webview-dxmt-deferred-restart.json
+            build/wiage-webview-dxmt-deferred-render.json
             build/wiage-webview-dxmt-software-restart.json
             build/wiage-webview-dxmt-software-render.json
             build/wiage-webview-dxmt_cpu_canvas*-restart.json

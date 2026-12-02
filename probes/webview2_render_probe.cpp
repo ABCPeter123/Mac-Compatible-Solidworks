@@ -632,12 +632,21 @@ int main() {
         puts("SWCOMPAT_WV2_HOST_NATIVE_PRE_GDI_READY=YES");fflush(stdout);
         pump_for(20000);
     }
-    // Read the synthetic window only after browser-internal layout diagnostics.
-    capture_gdi_diagnostic(window);
+    // Compare the same observation window with and without GDI stimulation.
+    // In the passive arm run the original GDI diagnostics afterwards.
+    wchar_t passive_flag[4]={};
+    const bool passive_gdi=phase_trial &&
+        GetEnvironmentVariableW(L"SWCOMPAT_SYNTHETIC_DEFER_GDI",passive_flag,4)==1 && passive_flag[0]==L'1';
+    if(phase_trial){
+        puts(passive_gdi?"SWCOMPAT_WV2_HOST_GDI_ORDER=DEFERRED":"SWCOMPAT_WV2_HOST_GDI_ORDER=NORMAL");
+        fflush(stdout);
+    }
+    if(!passive_gdi) capture_gdi_diagnostic(window);
     if(phase_trial){
         puts("SWCOMPAT_WV2_HOST_NATIVE_POST_GDI_READY=YES");fflush(stdout);
         pump_for(20000);
     }
+    if(passive_gdi) capture_gdi_diagnostic(window);
     ComPtr<IStream> png;
     hr = CreateStreamOnHGlobal(nullptr, TRUE, &png);
     if (FAILED(hr) || !png) return fail("PREVIEW_STREAM", FAILED(hr) ? hr : E_POINTER);

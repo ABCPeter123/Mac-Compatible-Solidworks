@@ -1,7 +1,7 @@
 from pathlib import Path
 import unittest
 
-from scripts.netfx481_webview2_render import measure, PROFILES, native_result, native_ready, native_stages, compositor_evidence, native_late_ready, presentation_phase_ready, PRESENT_PHASES
+from scripts.netfx481_webview2_render import measure, PROFILES, native_result, native_ready, native_stages, compositor_evidence, native_late_ready, presentation_phase_ready, PRESENT_PHASES, phase_compositor_evidence, gdi_order_verified
 
 
 class SamePrefixRenderTests(unittest.TestCase):
@@ -66,6 +66,27 @@ class SamePrefixRenderTests(unittest.TestCase):
                 self.assertFalse(presentation_phase_ready(markers[i] + b"".join(markers[:i]), phase))
         self.assertFalse(presentation_phase_ready(b"prefix:" + markers[0], "early"))
         self.assertFalse(presentation_phase_ready(b"".join(markers), "unknown"))
+
+    def test_phase_evidence_and_gdi_order(self):
+        early, pre, post, late = (marker.decode("ascii") for _, marker in PRESENT_PHASES)
+        event = "warn:dcomp: SWCOMPAT_DCOMP_API=COMMIT."
+        owner = "warn:dcomp: SWCOMPAT foreign child transfer PASS."
+        gdi = "SWCOMPAT_WV2_GDI_PROBE=COMPLETE"
+        mode = "SWCOMPAT_WV2_HOST_GDI_ORDER="
+        normal = "\n".join([early, event, pre, mode+"NORMAL", gdi, post, owner, late])
+        deferred = "\n".join([early, event, pre, mode+"DEFERRED", post, owner, gdi, late])
+        self.assertTrue(gdi_order_verified(normal, False))
+        self.assertTrue(gdi_order_verified(deferred, True))
+        self.assertFalse(gdi_order_verified(normal, True))
+        self.assertFalse(gdi_order_verified(deferred, False))
+        self.assertFalse(gdi_order_verified(deferred+"\n"+gdi, True))
+        self.assertFalse(gdi_order_verified(deferred+"\n"+mode+"NORMAL", True))
+        evidence = phase_compositor_evidence(normal)
+        self.assertEqual(evidence["early_to_pre_gdi"]["dcomp_calls"], ["COMMIT"])
+        self.assertEqual(evidence["post_gdi_to_late"]["owner_transfer"], "OBSERVED")
+        self.assertEqual(evidence["before_early"]["dcomp_calls"], [])
+        self.assertEqual(phase_compositor_evidence(normal+"\n"+early), {})
+        self.assertEqual(phase_compositor_evidence(normal.replace(pre,"")), {})
 
     def test_native_capture_requires_single_successful_fixed_marker(self):
         valid = b'SWCOMPAT_CAPTURE_STAGE=PIXEL_READBACK\nSWCOMPAT_NATIVE_WINDOW=MATCH\n'
