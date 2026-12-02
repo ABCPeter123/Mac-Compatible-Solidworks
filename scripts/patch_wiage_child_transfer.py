@@ -381,9 +381,9 @@ static void swcompat_api_evidence(LONG *seen, const char *event)
                 '    SWCOMPAT_API("OFFSET_Y_UNSUPPORTED");\n'
                 '    FIXME("iface %p, offset_y %f stub!\\n", iface, offset_y);\n    return E_NOTIMPL;')
             # The matrix overload is distinct from the object overload.
-            # Identity is the only matrix the existing renderer represents.
-            # Exact comparison rejects fractional translation, scale, shear,
-            # rotation and NaNs rather than silently drawing wrong pixels.
+            # Classify geometry independently of its acceptance. Positive
+            # diagonal matrices are rendered through the bounded raster;
+            # shear, reflection and nonfinite matrices remain unsupported.
             source = once(source,
                 '    FIXME("iface %p, matrix %p stub!\\n", iface, matrix);\n    return E_NOTIMPL;',
                 '    struct composition_visual *visual = impl_from_IDCompositionVisualUnknown(iface);\n'
@@ -391,14 +391,6 @@ static void swcompat_api_evidence(LONG *seen, const char *event)
                 '    if (matrix->_11 == 1.0f && matrix->_12 == 0.0f && matrix->_21 == 0.0f &&\n'
                 '            matrix->_22 == 1.0f && matrix->_31 == 0.0f && matrix->_32 == 0.0f)\n'
                 '    {\n        dcomp_lock();\n        visual->swcompat_matrix_active = FALSE;\n        dcomp_unlock();\n        SWCOMPAT_API("MATRIX_IDENTITY");\n        return S_OK;\n    }\n'
-                '    if (matrix->_12 == 0 && matrix->_21 == 0 &&\n'
-                '        matrix->_11 >= 1.0f/16 && matrix->_11 <= 16 && matrix->_22 >= 1.0f/16 && matrix->_22 <= 16 &&\n'
-                '        matrix->_31 >= -4096 && matrix->_31 <= 4096 && matrix->_32 >= -4096 && matrix->_32 <= 4096)\n'
-                '    {\n        dcomp_lock();\n        visual->swcompat_sx = matrix->_11;\n'
-                '        visual->swcompat_sy = matrix->_22;\n        visual->swcompat_tx = matrix->_31;\n'
-                '        visual->swcompat_ty = matrix->_32;\n        visual->swcompat_matrix_active = TRUE;\n'
-                '        dcomp_unlock();\n        SWCOMPAT_API("MATRIX_AXIS_ACCEPTED");\n        return S_OK;\n    }\n'
-                '    SWCOMPAT_API("MATRIX_UNSUPPORTED");\n'
                 '    if (!(matrix->_11 >= -65536.0f && matrix->_11 <= 65536.0f &&\n'
                 '          matrix->_12 >= -65536.0f && matrix->_12 <= 65536.0f &&\n'
                 '          matrix->_21 >= -65536.0f && matrix->_21 <= 65536.0f &&\n'
@@ -419,6 +411,19 @@ static void swcompat_api_evidence(LONG *seen, const char *event)
                 '        else SWCOMPAT_API("MATRIX_AXIS_NONPOSITIVE");\n'
                 '    }\n'
                 '    else SWCOMPAT_API("MATRIX_AFFINE_OTHER");\n'
+                '    if (matrix->_12 == 0 && matrix->_21 == 0 &&\n'
+                '        matrix->_11 > 0 && matrix->_11 <= 65536 && matrix->_22 > 0 && matrix->_22 <= 65536 &&\n'
+                '        matrix->_31 >= -65536 && matrix->_31 <= 65536 && matrix->_32 >= -65536 && matrix->_32 <= 65536)\n'
+                '    {\n'
+                '        if (matrix->_11 < 1.0f/16 || matrix->_22 < 1.0f/16) SWCOMPAT_API("MATRIX_AXIS_SMALL_SCALE");\n'
+                '        if (matrix->_11 > 16 || matrix->_22 > 16) SWCOMPAT_API("MATRIX_AXIS_LARGE_SCALE");\n'
+                '        if (matrix->_31 < -4096 || matrix->_31 > 4096 || matrix->_32 < -4096 || matrix->_32 > 4096)\n'
+                '            SWCOMPAT_API("MATRIX_AXIS_LARGE_TRANSLATION");\n'
+                '        dcomp_lock();\n        visual->swcompat_sx = matrix->_11;\n'
+                '        visual->swcompat_sy = matrix->_22;\n        visual->swcompat_tx = matrix->_31;\n'
+                '        visual->swcompat_ty = matrix->_32;\n        visual->swcompat_matrix_active = TRUE;\n'
+                '        dcomp_unlock();\n        SWCOMPAT_API("MATRIX_AXIS_ACCEPTED");\n        return S_OK;\n    }\n'
+                '    SWCOMPAT_API("MATRIX_UNSUPPORTED");\n'
                 '    return E_NOTIMPL;')
             # Null restores the only representable transform: identity.
             source = once(source,

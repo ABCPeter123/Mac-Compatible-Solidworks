@@ -140,6 +140,10 @@ jobs:
         with:
           name: self-authored-d3d11-present-control
           path: build
+      - name: Verify portable axis raster arithmetic with sanitizers
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined tests/axis_raster_control.c -o "$RUNNER_TEMP/axis-raster-control"
+          "$RUNNER_TEMP/axis-raster-control"
       - name: Verify matched-component installation and rollback
         run: python3 -m unittest discover -s tests -p test_install_wiage_matched_components.py -v
       - name: Authenticate same pinned Wiage as IPD

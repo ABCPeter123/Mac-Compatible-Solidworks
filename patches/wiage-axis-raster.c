@@ -47,9 +47,14 @@ static BOOL swcompat_axis_raster(HWND hwnd, const struct swcompat_axis_matrix *a
     BYTE *dst;
     const BYTE *src = map->pData;
     SIZE_T pitch = map->RowPitch;
-    if (!(a->sx >= 1.0/64 && a->sx <= 64 && a->sy >= 1.0/64 && a->sy <= 64 &&
-          a->tx >= -65536 && a->tx <= 65536 && a->ty >= -65536 && a->ty <= 65536) ||
-        iw > SWCOMPAT_CHILD_FRAME_LIMIT || ih > SWCOMPAT_CHILD_FRAME_LIMIT ||
+    /* Destination allocation is limited by the client, not by the
+     * transformed extent. Large/tiny positive scales are safe to sample
+     * after clipping; bound composed doubles before multiplication/division. */
+    if (!(a->sx >= 1e-100 && a->sx <= 1e100 && a->sy >= 1e-100 && a->sy <= 1e100 &&
+          a->tx >= -1e100 && a->tx <= 1e100 && a->ty >= -1e100 && a->ty <= 1e100) ||
+        !iw || !ih || iw > SWCOMPAT_CHILD_FRAME_LIMIT || ih > SWCOMPAT_CHILD_FRAME_LIMIT ||
+        !src || pitch < (SIZE_T)iw*4 ||
+        (desc->Format != DXGI_FORMAT_B8G8R8A8_UNORM && desc->Format != DXGI_FORMAT_R8G8B8A8_UNORM) ||
         !GetClientRect(hwnd,&rect) || rect.left || rect.top || rect.right <= 0 || rect.bottom <= 0 ||
         rect.right > SWCOMPAT_CHILD_FRAME_LIMIT || rect.bottom > SWCOMPAT_CHILD_FRAME_LIMIT)
         return FALSE;
@@ -63,12 +68,12 @@ static BOOL swcompat_axis_raster(HWND hwnd, const struct swcompat_axis_matrix *a
     for (y=0;y<h;++y)
     {
         double sy = (y+0.5-a->ty)/a->sy;
-        if (sy < 0 || sy >= ih) continue;
+        if (!(sy >= 0 && sy < ih)) continue;
         for (x=0;x<w;++x)
         {
             double sx = (x+0.5-a->tx)/a->sx;
             BYTE *d = dst+((SIZE_T)y*w+x)*4;
-            if (sx < 0 || sx >= iw) continue;
+            if (!(sx >= 0 && sx < iw)) continue;
             if (a->nearest)
             {
                 const BYTE *p = src+(SIZE_T)(UINT)sy*pitch+(UINT)sx*4;

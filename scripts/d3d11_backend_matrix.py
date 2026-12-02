@@ -119,7 +119,7 @@ def main():
                 if not matched_observer:
                     print("Native macOS", profile, "CAPTURE_PROCESS_NO_RESULT", observer.returncode)
                 native_verified = observer.returncode == 0 and captured.decode("ascii", "replace").splitlines().count("SWCOMPAT_NATIVE_WINDOW=MATCH") == 1
-            child_marker = re.compile(r"SWCOMPAT_CHILD_(?:OWNER=SEPARATE_PROCESS|TOPOLOGY=(?:DIRECT|NESTED|NESTED_COPY|THREE_PROCESS)|MIDDLE_RESULT=COMPLETE|AUTH_(?:MALFORMED|SPOOF|ROOT|TYPE|HIDDEN|RESTORED|LOCAL_HANDLE|TIMEOUT|TIMEOUT_RECOVERY)=(?:PASS|FAIL)|TREE_CALLER_RELEASED=YES|TREE_REMOVED=PASS|TRANSFORM_CLEAR=PASS|OFFSET_Y_ZERO=PASS|OFFSET_Y_UNSUPPORTED=PASS|MATRIX_IDENTITY=PASS|MATRIX_UNSUPPORTED=PASS|MATRIX_AXIS=PASS|MATRIX_INHERITED=PASS|CONTENT_REATTACH=PASS|CONTENT_TYPE_REJECT=PASS|DEVICE3=PASS|DEVICE3_EFFECT=(?:SUPPORTED|NOT_IMPLEMENTED)|PRESENT=PASS|RESULT=COMPLETE|HOST_OWNERSHIP=(?:PASS|FAIL)|HOST_RESULT=COMPLETE|DESKTOP=(?:MATCH|NOT_VERIFIED)|GPU_TEXTURE=(?:MATCH|NO_MATCH)|GDI_CLIP=(?:ERROR|EMPTY|NONEMPTY)|GDI_WRITE=(?:PASS|FAIL)|GDI_READ=(?:MATCH|UNAVAILABLE|NO_MATCH)|GDI_DESKTOP=(?:MATCH|NOT_VERIFIED)|FAILURE=[A-Z_]{1,32}|HRESULT=[0-9A-F]{8})")
+            child_marker = re.compile(r"SWCOMPAT_CHILD_(?:OWNER=SEPARATE_PROCESS|TOPOLOGY=(?:DIRECT|NESTED|NESTED_COPY|THREE_PROCESS)|MIDDLE_RESULT=COMPLETE|AUTH_(?:MALFORMED|SPOOF|ROOT|TYPE|HIDDEN|RESTORED|LOCAL_HANDLE|TIMEOUT|TIMEOUT_RECOVERY)=(?:PASS|FAIL)|TREE_CALLER_RELEASED=YES|TREE_REMOVED=PASS|TRANSFORM_CLEAR=PASS|OFFSET_Y_ZERO=PASS|OFFSET_Y_UNSUPPORTED=PASS|MATRIX_IDENTITY=PASS|MATRIX_UNSUPPORTED=PASS|MATRIX_AXIS=PASS|MATRIX_AXIS_RANGE=PASS|MATRIX_INHERITED=PASS|CONTENT_REATTACH=PASS|CONTENT_TYPE_REJECT=PASS|DEVICE3=PASS|DEVICE3_EFFECT=(?:SUPPORTED|NOT_IMPLEMENTED)|PRESENT=PASS|RESULT=COMPLETE|HOST_OWNERSHIP=(?:PASS|FAIL)|HOST_RESULT=COMPLETE|DESKTOP=(?:MATCH|NOT_VERIFIED)|GPU_TEXTURE=(?:MATCH|NO_MATCH)|GDI_CLIP=(?:ERROR|EMPTY|NONEMPTY)|GDI_WRITE=(?:PASS|FAIL)|GDI_READ=(?:MATCH|UNAVAILABLE|NO_MATCH)|GDI_DESKTOP=(?:MATCH|NOT_VERIFIED)|FAILURE=[A-Z_]{1,32}|HRESULT=[0-9A-F]{8})")
             safe = [line for line in raw.decode("ascii", "replace").splitlines() if MARKER.fullmatch(line) or (phase in ("cross_process_child", "cross_process_nested", "cross_process_copy", "cross_process_three", "cross_process_scaled", "cross_process_inherited_scale") and child_marker.fullmatch(line))] if len(raw) <= 262144 else []
             decoded = raw.decode("ascii", "replace") if len(raw) <= 262144 else ""
             print("Graphics profile:", profile, phase, "exit:", rc)
@@ -190,19 +190,20 @@ def main():
                 if phase in ("cross_process_copy", "cross_process_three", "cross_process_scaled", "cross_process_inherited_scale"):
                     direct_copy = "SWCOMPAT_DCOMP_API=COPY_ONLY_TRANSFER_OK." in decoded
                     print("Copy-only native transfer:", "PASS" if direct_copy else "FAIL")
-                    retained = all(safe.count("SWCOMPAT_CHILD_"+event)==1 for event in ("TREE_CALLER_RELEASED=YES", "TREE_REMOVED=PASS", "TRANSFORM_CLEAR=PASS", "OFFSET_Y_ZERO=PASS", "OFFSET_Y_UNSUPPORTED=PASS", "MATRIX_IDENTITY=PASS", "MATRIX_UNSUPPORTED=PASS", "MATRIX_AXIS=PASS", "CONTENT_REATTACH=PASS", "CONTENT_TYPE_REJECT=PASS"))
+                    retained = all(safe.count("SWCOMPAT_CHILD_"+event)==1 for event in ("TREE_CALLER_RELEASED=YES", "TREE_REMOVED=PASS", "TRANSFORM_CLEAR=PASS", "OFFSET_Y_ZERO=PASS", "OFFSET_Y_UNSUPPORTED=PASS", "MATRIX_IDENTITY=PASS", "MATRIX_UNSUPPORTED=PASS", "MATRIX_AXIS=PASS", "MATRIX_AXIS_RANGE=PASS", "CONTENT_REATTACH=PASS", "CONTENT_TYPE_REJECT=PASS"))
                     retained = retained and "SWCOMPAT_DCOMP_API=VISUAL_TREE_RETAIN." in decoded
                     print("Retained child visual lifetime:", "PASS" if retained else "FAIL")
                     subsize = all("SWCOMPAT_DCOMP_API="+event+"." in decoded for event in ("CHILD_SUBSIZE_FRAME", "TRANSFORM_CLEAR", "OFFSET_Y_ZERO", "OFFSET_Y_UNSUPPORTED", "MATRIX_IDENTITY", "MATRIX_UNSUPPORTED"))
                     print("Subsize native transfer and identity transform:", "PASS" if subsize else "FAIL")
                     matrix_categories = all("SWCOMPAT_DCOMP_API="+event+"." in decoded for event in (
                         "MATRIX_TRANSLATION_INTEGRAL", "MATRIX_TRANSLATION_FRACTIONAL", "MATRIX_SCALE_POSITIVE", "MATRIX_AXIS_NONPOSITIVE", "MATRIX_AFFINE_OTHER", "MATRIX_OUT_OF_RANGE"))
-                    matrix_categories = matrix_categories and "SWCOMPAT_DCOMP_API=MATRIX_AXIS_ACCEPTED." in decoded
+                    matrix_categories = matrix_categories and all("SWCOMPAT_DCOMP_API="+event+"." in decoded for event in (
+                        "MATRIX_AXIS_ACCEPTED", "MATRIX_AXIS_SMALL_SCALE", "MATRIX_AXIS_LARGE_SCALE", "MATRIX_AXIS_LARGE_TRANSLATION"))
                     if phase in ("cross_process_scaled", "cross_process_inherited_scale"):
                         matrix_categories = matrix_categories and "SWCOMPAT_DCOMP_API=MATRIX_RASTERIZED." in decoded
                     if phase == "cross_process_inherited_scale":
                         matrix_categories = matrix_categories and safe.count("SWCOMPAT_CHILD_MATRIX_INHERITED=PASS")==1
-                    print("Unsupported matrix categories and supported axis:", "PASS" if matrix_categories else "FAIL")
+                    print("Matrix classification and supported axis range:", "PASS" if matrix_categories else "FAIL")
                     content_lifecycle = all("SWCOMPAT_DCOMP_API="+event+"." in decoded for event in (
                         "CONTENT_ATTACHED", "CONTENT_CLEARED", "CONTENT_TYPE_UNSUPPORTED"))
                     print("Content clear, reattach and invalid type rejection:", "PASS" if content_lifecycle else "FAIL")

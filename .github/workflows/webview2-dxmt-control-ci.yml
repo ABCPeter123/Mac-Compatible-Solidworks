@@ -119,6 +119,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Verify portable axis raster arithmetic with sanitizers
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined tests/axis_raster_control.c -o "$RUNNER_TEMP/axis-raster-control"
+          "$RUNNER_TEMP/axis-raster-control"
       - name: Test fixed-marker presentation phase classification
         run: python3 -m unittest discover -s tests -p test_netfx481_webview2_render.py
       - uses: actions/download-artifact@v4

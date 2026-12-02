@@ -251,17 +251,21 @@ static int child(HWND parent,DWORD expected_pid,bool copy_only){
                 return fail("OFFSET_Y_UNSUPPORTED",E_FAIL);
             puts("SWCOMPAT_CHILD_OFFSET_Y_UNSUPPORTED=PASS");fflush(stdout);
             D2D_MATRIX_3X2_F translated=identity, scaled=identity, sheared=identity;
-            D2D_MATRIX_3X2_F fractional=identity, reflected=identity, excessive=identity;
+            D2D_MATRIX_3X2_F fractional=identity, reflected=identity, excessive=identity, tiny=identity;
+            tiny._11=tiny._22=1.f/1024.f;
             translated._31=-5000.f;
             scaled._11=32.f;
             sheared._12=0.5f;
             fractional._32=5000.25f;
             reflected._22=-1.f;
             excessive._31=65537.f;
-            if(visual->SetTransform(translated)!=E_NOTIMPL ||
-               visual->SetTransform(scaled)!=E_NOTIMPL ||
-               visual->SetTransform(sheared)!=E_NOTIMPL ||
-               visual->SetTransform(fractional)!=E_NOTIMPL ||
+            if(FAILED(h=visual->SetTransform(translated)) ||
+               FAILED(h=visual->SetTransform(scaled)) ||
+               FAILED(h=visual->SetTransform(fractional)) ||
+               FAILED(h=visual->SetTransform(tiny)))
+                return fail("MATRIX_AXIS_RANGE",h);
+            puts("SWCOMPAT_CHILD_MATRIX_AXIS_RANGE=PASS");fflush(stdout);
+            if(visual->SetTransform(sheared)!=E_NOTIMPL ||
                visual->SetTransform(reflected)!=E_NOTIMPL ||
                visual->SetTransform(excessive)!=E_NOTIMPL)
                 return fail("MATRIX_UNSUPPORTED",E_FAIL);

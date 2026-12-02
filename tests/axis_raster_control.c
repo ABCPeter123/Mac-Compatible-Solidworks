@@ -82,6 +82,24 @@ int main(void)
     pixel(raster,4,2,0,0,0,96,96);
     pixel(raster,4,3,0,0,0,128,128);
     free(raster);
+    /* Newly supported large magnification clips to the client; it
+     * cannot allocate a surface proportional to the requested scale. */
+    desc=(D3D11_TEXTURE2D_DESC){2,2,DXGI_FORMAT_R8G8B8A8_UNORM};
+    map=(D3D11_MAPPED_SUBRESOURCE){rgba,12}; raster=NULL;
+    a=(struct swcompat_axis_matrix){65536,65536,0,0,TRUE};
+    assert(swcompat_axis_raster(&bounds,&a,&desc,&map,TRUE,&raster));
+    assert(desc.Width==8 && desc.Height==4);
+    pixel(raster,8,7,3,10,20,200,255);
+    free(raster);
+    /* A tiny scale may cover a pixel center only after translation.
+     * Do not substitute an identity image for a subpixel frame. */
+    desc=(D3D11_TEXTURE2D_DESC){2,2,DXGI_FORMAT_R8G8B8A8_UNORM};
+    map=(D3D11_MAPPED_SUBRESOURCE){rgba,12}; raster=NULL;
+    a=(struct swcompat_axis_matrix){1.0/1024,1.0/1024,0.5-1.0/2048,0.5-1.0/2048,TRUE};
+    assert(swcompat_axis_raster(&bounds,&a,&desc,&map,TRUE,&raster));
+    assert(desc.Width==1 && desc.Height==1);
+    pixel(raster,1,0,0,10,20,200,255);
+    free(raster);
     /* Failure must not mutate the caller's map or dimensions. */
     desc=(D3D11_TEXTURE2D_DESC){2,1,DXGI_FORMAT_B8G8R8A8_UNORM};
     map=(D3D11_MAPPED_SUBRESOURCE){bgra,8}; raster=NULL;
@@ -89,6 +107,10 @@ int main(void)
     assert(!swcompat_axis_raster(&bounds,&a,&desc,&map,FALSE,&raster));
     assert(!raster && map.pData==bgra && desc.Width==2);
     a=(struct swcompat_axis_matrix){1,1,99,0,FALSE};
+    assert(!swcompat_axis_raster(&bounds,&a,&desc,&map,FALSE,&raster));
+    assert(!raster && map.pData==bgra && desc.Width==2);
+    a=(struct swcompat_axis_matrix){1,1,0,0,FALSE};
+    map.RowPitch=1;
     assert(!swcompat_axis_raster(&bounds,&a,&desc,&map,FALSE,&raster));
     assert(!raster && map.pData==bgra && desc.Width==2);
     /* Inherited order, local offset before matrix, inherited nearest mode. */
