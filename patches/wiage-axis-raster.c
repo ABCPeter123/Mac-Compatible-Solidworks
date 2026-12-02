@@ -38,6 +38,23 @@ static BYTE swcompat_axis_channel(const BYTE *p, UINT channel, DXGI_FORMAT forma
         channel = 2 - channel;
     return p[channel];
 }
+/* A separable axis transform has independent X and Y sample taps.
+ * Keep exact inverse-coordinate arithmetic, but evaluate X once per
+ * column and Y once per row rather than dividing inside the pixel loop. */
+struct swcompat_axis_tap { UINT lo, hi; double fraction; BOOL valid; };
+static struct swcompat_axis_tap swcompat_axis_tap(UINT dst, UINT extent,
+        double scale, double translation, BOOL nearest)
+{
+    struct swcompat_axis_tap t = {0};
+    double s = (dst+0.5-translation)/scale;
+    if (!(s >= 0 && s < extent)) return t;
+    if (!nearest) s = s < 0.5 ? 0 : s-0.5;
+    t.lo = (UINT)s;
+    t.hi = !nearest && t.lo+1 < extent ? t.lo+1 : t.lo;
+    t.fraction = nearest ? 0 : s-t.lo;
+    t.valid = TRUE;
+    return t;
+}
 static BOOL swcompat_axis_raster(HWND hwnd, const struct swcompat_axis_matrix *a,
         D3D11_TEXTURE2D_DESC *desc, D3D11_MAPPED_SUBRESOURCE *map, BOOL opaque, BYTE **storage)
 {
@@ -45,6 +62,7 @@ static BOOL swcompat_axis_raster(HWND hwnd, const struct swcompat_axis_matrix *a
     UINT x,y,k,w,h,iw=desc->Width,ih=desc->Height;
     double right,bottom;
     BYTE *dst;
+    struct swcompat_axis_tap *columns;
     const BYTE *src = map->pData;
     SIZE_T pitch = map->RowPitch;
     /* Destination allocation is limited by the client, not by the
@@ -64,44 +82,47 @@ static BOOL swcompat_axis_raster(HWND hwnd, const struct swcompat_axis_matrix *a
     w = right >= rect.right ? rect.right : (UINT)right + (right != (UINT)right);
     h = bottom >= rect.bottom ? rect.bottom : (UINT)bottom + (bottom != (UINT)bottom);
     if (!w || !h) return FALSE;
-    if (!(dst = calloc((SIZE_T)w*h,4))) return FALSE;
+    if (!(columns = calloc(w, sizeof(*columns)))) return FALSE;
+    if (!(dst = calloc((SIZE_T)w*h,4)))
+    {
+        free(columns);
+        return FALSE;
+    }
+    for (x=0;x<w;++x)
+        columns[x] = swcompat_axis_tap(x, iw, a->sx, a->tx, a->nearest);
     for (y=0;y<h;++y)
     {
-        double sy = (y+0.5-a->ty)/a->sy;
-        if (!(sy >= 0 && sy < ih)) continue;
+        struct swcompat_axis_tap row = swcompat_axis_tap(y, ih, a->sy, a->ty, a->nearest);
+        const BYTE *r0, *r1;
+        if (!row.valid) continue;
+        r0 = src+(SIZE_T)row.lo*pitch;
+        r1 = src+(SIZE_T)row.hi*pitch;
         for (x=0;x<w;++x)
         {
-            double sx = (x+0.5-a->tx)/a->sx;
+            const struct swcompat_axis_tap *col = columns+x;
             BYTE *d = dst+((SIZE_T)y*w+x)*4;
-            if (!(sx >= 0 && sx < iw)) continue;
+            const BYTE *p00,*p10,*p01,*p11;
+            double fx,fy;
+            if (!col->valid) continue;
+            p00 = r0+col->lo*4;
             if (a->nearest)
             {
-                const BYTE *p = src+(SIZE_T)(UINT)sy*pitch+(UINT)sx*4;
-                for (k=0;k<4;++k) d[k]=swcompat_axis_channel(p,k,desc->Format,opaque);
+                for (k=0;k<4;++k) d[k]=swcompat_axis_channel(p00,k,desc->Format,opaque);
+                continue;
             }
-            else
-            {
-                UINT x0,x1,y0,y1;
-                double fx,fy;
-                const BYTE *p00,*p10,*p01,*p11;
-                sx = sx < 0.5 ? 0 : sx-0.5;
-                sy = (y+0.5-a->ty)/a->sy;
-                sy = sy < 0.5 ? 0 : sy-0.5;
-                x0=(UINT)sx; y0=(UINT)sy;
-                x1=x0+1<iw?x0+1:x0; y1=y0+1<ih?y0+1:y0;
-                fx=sx-x0; fy=sy-y0;
-                p00=src+(SIZE_T)y0*pitch+x0*4; p10=src+(SIZE_T)y0*pitch+x1*4;
-                p01=src+(SIZE_T)y1*pitch+x0*4; p11=src+(SIZE_T)y1*pitch+x1*4;
-                for (k=0;k<4;++k)
-                    d[k]=(BYTE)(0.5+(1-fy)*((1-fx)*swcompat_axis_channel(p00,k,desc->Format,opaque)+
-                        fx*swcompat_axis_channel(p10,k,desc->Format,opaque))+
-                        fy*((1-fx)*swcompat_axis_channel(p01,k,desc->Format,opaque)+
-                        fx*swcompat_axis_channel(p11,k,desc->Format,opaque)));
-                /* sy is reused for subsequent pixels in this row. */
-                sy=(y+0.5-a->ty)/a->sy;
-            }
+            p10=r0+col->hi*4;
+            p01=r1+col->lo*4;
+            p11=r1+col->hi*4;
+            fx=col->fraction;
+            fy=row.fraction;
+            for (k=0;k<4;++k)
+                d[k]=(BYTE)(0.5+(1-fy)*((1-fx)*swcompat_axis_channel(p00,k,desc->Format,opaque)+
+                    fx*swcompat_axis_channel(p10,k,desc->Format,opaque))+
+                    fy*((1-fx)*swcompat_axis_channel(p01,k,desc->Format,opaque)+
+                    fx*swcompat_axis_channel(p11,k,desc->Format,opaque)));
         }
     }
+    free(columns);
     *storage=dst;
     desc->Width=w; desc->Height=h; desc->Format=DXGI_FORMAT_B8G8R8A8_UNORM;
     map->pData=dst; map->RowPitch=w*4;

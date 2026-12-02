@@ -113,6 +113,24 @@ int main(void)
     map.RowPitch=1;
     assert(!swcompat_axis_raster(&bounds,&a,&desc,&map,FALSE,&raster));
     assert(!raster && map.pData==bgra && desc.Width==2);
+    /* Two-dimensional bilinear weights, nonuniform scale and row padding.
+     * The old per-pixel inverse formula yields these exact values. */
+    desc=(D3D11_TEXTURE2D_DESC){2,2,DXGI_FORMAT_R8G8B8A8_UNORM};
+    map=(D3D11_MAPPED_SUBRESOURCE){rgba,12}; raster=NULL;
+    a=(struct swcompat_axis_matrix){2,2,0,0,FALSE};
+    assert(swcompat_axis_raster(&bounds,&a,&desc,&map,TRUE,&raster));
+    assert(desc.Width==4 && desc.Height==4);
+    pixel(raster,4,1,1,26,40,144,255);
+    pixel(raster,4,2,2,66,80,55,255);
+    pixel(raster,4,3,3,90,100,20,255);
+    free(raster);
+    /* Tap computation rejects outside samples before unsigned casts. */
+    struct swcompat_axis_tap tap=swcompat_axis_tap(0,2,1,1,TRUE);
+    assert(!tap.valid);
+    tap=swcompat_axis_tap(1,2,2,0,FALSE);
+    assert(tap.valid && tap.lo==0 && tap.hi==1 && tap.fraction==0.25);
+    tap=swcompat_axis_tap(3,2,2,0,FALSE);
+    assert(tap.valid && tap.lo==1 && tap.hi==1 && tap.fraction==0.25);
     /* Inherited order, local offset before matrix, inherited nearest mode. */
     struct composition_visual root={NULL,TRUE,1.5f,1.5f,14,-15,0,
         DCOMPOSITION_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR};

@@ -372,6 +372,11 @@ static void swcompat_api_evidence(LONG *seen, const char *event)
             source = once(source,
                 "    visual->offset_x = offset_x;\n    return S_OK;",
                 "    dcomp_lock();\n    visual->offset_x = offset_x;\n    dcomp_unlock();\n    return S_OK;")
+            # Transformed readback also inherits this original property
+            # under the tree lock; serialize writers with readers.
+            source = once(source,
+                "    visual->interpolation_mode = interpolation_mode;\n    return S_OK;",
+                "    dcomp_lock();\n    visual->interpolation_mode = interpolation_mode;\n    dcomp_unlock();\n    return S_OK;")
             # The current renderer never applies a vertical translation.
             # Zero is the actual representable state, not an ignored offset.
             # Never claim support for any nonzero (including NaN) value.
