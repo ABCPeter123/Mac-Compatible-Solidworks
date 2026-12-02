@@ -226,6 +226,17 @@ static int child(HWND parent,DWORD expected_pid,bool copy_only){
     if(copy_only){
         if(FAILED(h=visual->SetTransform(static_cast<IDCompositionTransform*>(nullptr))))return fail("TRANSFORM_CLEAR",h);
         puts("SWCOMPAT_CHILD_TRANSFORM_CLEAR=PASS");fflush(stdout);
+        if(FAILED(h=visual->SetOffsetY(0.f)))return fail("OFFSET_Y_ZERO",h);
+        if(FAILED(h=visual->SetOffsetY(-0.f)))return fail("OFFSET_Y_ZERO",h);
+        puts("SWCOMPAT_CHILD_OFFSET_Y_ZERO=PASS");fflush(stdout);
+        // The patched renderer has no nonzero Y translation yet. Native
+        // Windows is not subject to this deliberately scoped limitation.
+        wchar_t evidence_flag[4]={};
+        if(GetEnvironmentVariableW(L"SWCOMPAT_SYNTHETIC_DCOMP_EVIDENCE",evidence_flag,4)==1 && evidence_flag[0]==L'1'){
+            if(visual->SetOffsetY(1.f)!=E_NOTIMPL || visual->SetOffsetY(-1.f)!=E_NOTIMPL)
+                return fail("OFFSET_Y_UNSUPPORTED",E_FAIL);
+            puts("SWCOMPAT_CHILD_OFFSET_Y_UNSUPPORTED=PASS");fflush(stdout);
+        }
     }
     if(copy_only){
         // Exercise the actual tree's ownership, not just a root visual.

@@ -309,6 +309,14 @@ static void swcompat_api_evidence(LONG *seen, const char *event)
         child_visual_impl->parent = NULL;
         IUnknown_Release(&child_visual_impl->IDCompositionVisualUnknown_iface);
     }""")
+            # The current renderer never applies a vertical translation.
+            # Zero is the actual representable state, not an ignored offset.
+            # Never claim support for any nonzero (including NaN) value.
+            source = once(source,
+                '    FIXME("iface %p, offset_y %f stub!\\n", iface, offset_y);\n    return E_NOTIMPL;',
+                '    if (offset_y == 0.0f)\n    {\n        SWCOMPAT_API("OFFSET_Y_ZERO");\n        return S_OK;\n    }\n'
+                '    SWCOMPAT_API("OFFSET_Y_UNSUPPORTED");\n'
+                '    FIXME("iface %p, offset_y %f stub!\\n", iface, offset_y);\n    return E_NOTIMPL;')
             # Null restores the only representable transform: identity.
             source = once(source,
                 '    FIXME("iface %p, transform %p stub!\\n", iface, transform);\n    return E_NOTIMPL;',

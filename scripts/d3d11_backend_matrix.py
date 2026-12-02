@@ -112,7 +112,7 @@ def main():
                 if not matched_observer:
                     print("Native macOS", profile, "CAPTURE_PROCESS_NO_RESULT", observer.returncode)
                 native_verified = observer.returncode == 0 and captured.decode("ascii", "replace").splitlines().count("SWCOMPAT_NATIVE_WINDOW=MATCH") == 1
-            child_marker = re.compile(r"SWCOMPAT_CHILD_(?:OWNER=SEPARATE_PROCESS|TOPOLOGY=(?:DIRECT|NESTED|NESTED_COPY|THREE_PROCESS)|MIDDLE_RESULT=COMPLETE|AUTH_(?:MALFORMED|SPOOF|ROOT|TYPE|HIDDEN|RESTORED|LOCAL_HANDLE|TIMEOUT|TIMEOUT_RECOVERY)=(?:PASS|FAIL)|TREE_CALLER_RELEASED=YES|TREE_REMOVED=PASS|TRANSFORM_CLEAR=PASS|DEVICE3=PASS|DEVICE3_EFFECT=(?:SUPPORTED|NOT_IMPLEMENTED)|PRESENT=PASS|RESULT=COMPLETE|HOST_OWNERSHIP=(?:PASS|FAIL)|HOST_RESULT=COMPLETE|DESKTOP=(?:MATCH|NOT_VERIFIED)|GPU_TEXTURE=(?:MATCH|NO_MATCH)|GDI_CLIP=(?:ERROR|EMPTY|NONEMPTY)|GDI_WRITE=(?:PASS|FAIL)|GDI_READ=(?:MATCH|UNAVAILABLE|NO_MATCH)|GDI_DESKTOP=(?:MATCH|NOT_VERIFIED)|FAILURE=[A-Z_]{1,32}|HRESULT=[0-9A-F]{8})")
+            child_marker = re.compile(r"SWCOMPAT_CHILD_(?:OWNER=SEPARATE_PROCESS|TOPOLOGY=(?:DIRECT|NESTED|NESTED_COPY|THREE_PROCESS)|MIDDLE_RESULT=COMPLETE|AUTH_(?:MALFORMED|SPOOF|ROOT|TYPE|HIDDEN|RESTORED|LOCAL_HANDLE|TIMEOUT|TIMEOUT_RECOVERY)=(?:PASS|FAIL)|TREE_CALLER_RELEASED=YES|TREE_REMOVED=PASS|TRANSFORM_CLEAR=PASS|OFFSET_Y_ZERO=PASS|OFFSET_Y_UNSUPPORTED=PASS|DEVICE3=PASS|DEVICE3_EFFECT=(?:SUPPORTED|NOT_IMPLEMENTED)|PRESENT=PASS|RESULT=COMPLETE|HOST_OWNERSHIP=(?:PASS|FAIL)|HOST_RESULT=COMPLETE|DESKTOP=(?:MATCH|NOT_VERIFIED)|GPU_TEXTURE=(?:MATCH|NO_MATCH)|GDI_CLIP=(?:ERROR|EMPTY|NONEMPTY)|GDI_WRITE=(?:PASS|FAIL)|GDI_READ=(?:MATCH|UNAVAILABLE|NO_MATCH)|GDI_DESKTOP=(?:MATCH|NOT_VERIFIED)|FAILURE=[A-Z_]{1,32}|HRESULT=[0-9A-F]{8})")
             safe = [line for line in raw.decode("ascii", "replace").splitlines() if MARKER.fullmatch(line) or (phase in ("cross_process_child", "cross_process_nested", "cross_process_copy", "cross_process_three") and child_marker.fullmatch(line))] if len(raw) <= 262144 else []
             decoded = raw.decode("ascii", "replace") if len(raw) <= 262144 else ""
             print("Graphics profile:", profile, phase, "exit:", rc)
@@ -183,10 +183,10 @@ def main():
                 if phase in ("cross_process_copy", "cross_process_three"):
                     direct_copy = "SWCOMPAT_DCOMP_API=COPY_ONLY_TRANSFER_OK." in decoded
                     print("Copy-only native transfer:", "PASS" if direct_copy else "FAIL")
-                    retained = all(safe.count("SWCOMPAT_CHILD_"+event)==1 for event in ("TREE_CALLER_RELEASED=YES", "TREE_REMOVED=PASS", "TRANSFORM_CLEAR=PASS"))
+                    retained = all(safe.count("SWCOMPAT_CHILD_"+event)==1 for event in ("TREE_CALLER_RELEASED=YES", "TREE_REMOVED=PASS", "TRANSFORM_CLEAR=PASS", "OFFSET_Y_ZERO=PASS", "OFFSET_Y_UNSUPPORTED=PASS"))
                     retained = retained and "SWCOMPAT_DCOMP_API=VISUAL_TREE_RETAIN." in decoded
                     print("Retained child visual lifetime:", "PASS" if retained else "FAIL")
-                    subsize = all("SWCOMPAT_DCOMP_API="+event+"." in decoded for event in ("CHILD_SUBSIZE_FRAME", "TRANSFORM_CLEAR"))
+                    subsize = all("SWCOMPAT_DCOMP_API="+event+"." in decoded for event in ("CHILD_SUBSIZE_FRAME", "TRANSFORM_CLEAR", "OFFSET_Y_ZERO", "OFFSET_Y_UNSUPPORTED"))
                     print("Subsize native transfer and identity transform:", "PASS" if subsize else "FAIL")
                     lock_scope = "SWCOMPAT_DCOMP_API=READBACK_UNLOCK_BEFORE_DELIVERY." in decoded
                     print("GPU lock released before child delivery:", "PASS" if lock_scope else "FAIL")

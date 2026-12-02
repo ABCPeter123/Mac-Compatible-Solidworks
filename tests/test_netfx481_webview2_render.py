@@ -21,9 +21,11 @@ class SamePrefixRenderTests(unittest.TestCase):
                "warn:swcompatframe: SWCOMPAT_DCOMP_API=CHILD_RECV_RETURN_OK.\n"
                "warn:swcompatframe: SWCOMPAT_DCOMP_API=CHILD_RECV_CLIP.\n"
                "warn:swcompatframe: SWCOMPAT_DCOMP_API=CHILD_RECV_PRIVATE.\n"
-               "warn:swcompatframe: SWCOMPAT_DCOMP_API=CHILD_ROOT_SURFACE_FLUSH_CALLED.\n")
+               "warn:swcompatframe: SWCOMPAT_DCOMP_API=CHILD_ROOT_SURFACE_FLUSH_CALLED.\n"
+               "warn:dcomp: SWCOMPAT_DCOMP_API=OFFSET_Y_ZERO.\n"
+               "warn:dcomp: SWCOMPAT_DCOMP_API=OFFSET_Y_UNSUPPORTED.\n")
         self.assertEqual(compositor_evidence(log)["dcomp_calls"],
-                         ["CHILD_RECV_CLIP", "CHILD_RECV_RETURN_OK", "CHILD_ROOT_SURFACE_FLUSH_CALLED"])
+                         ["CHILD_RECV_CLIP", "CHILD_RECV_RETURN_OK", "CHILD_ROOT_SURFACE_FLUSH_CALLED", "OFFSET_Y_ZERO", "OFFSET_Y_UNSUPPORTED"])
 
     def test_compositor_evidence_sanitizes_and_bounds_topology(self):
         log = ("SWCOMPAT_WV2_HOST_TOPOLOGY=3,2,1,3,1,0,0\n"

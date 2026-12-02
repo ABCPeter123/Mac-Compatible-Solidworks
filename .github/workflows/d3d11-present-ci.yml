@@ -106,7 +106,7 @@ jobs:
             if ($rc -ne 0) { throw "Native child lifecycle failed" }
             if ($mode -eq 'THREE_PROCESS' -and @($lines | Where-Object { $_ -eq 'SWCOMPAT_CHILD_MIDDLE_RESULT=COMPLETE' }).Count -ne 1) { throw 'Missing intermediate process completion' }
             if ($mode -eq 'NESTED_COPY' -or $mode -eq 'THREE_PROCESS') {
-              foreach ($marker in @('TREE_CALLER_RELEASED=YES','TREE_REMOVED=PASS','TRANSFORM_CLEAR=PASS')) {
+              foreach ($marker in @('TREE_CALLER_RELEASED=YES','TREE_REMOVED=PASS','TRANSFORM_CLEAR=PASS','OFFSET_Y_ZERO=PASS')) {
                 if (@($lines | Where-Object { $_ -eq "SWCOMPAT_CHILD_$marker" }).Count -ne 1) { throw "Missing tree lifetime marker" }
               }
             }
