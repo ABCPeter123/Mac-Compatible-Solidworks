@@ -25,9 +25,18 @@ class SamePrefixRenderTests(unittest.TestCase):
                "warn:dcomp: SWCOMPAT_DCOMP_API=OFFSET_Y_ZERO.\n"
                "warn:dcomp: SWCOMPAT_DCOMP_API=OFFSET_Y_UNSUPPORTED.\n"
                 "warn:dcomp: SWCOMPAT_DCOMP_API=MATRIX_IDENTITY.\n"
-                "warn:dcomp: SWCOMPAT_DCOMP_API=MATRIX_UNSUPPORTED.\n")
+                "warn:dcomp: SWCOMPAT_DCOMP_API=MATRIX_UNSUPPORTED.\n"
+                "warn:dcomp: SWCOMPAT_DCOMP_API=CONTENT_SWAPCHAIN_DEVICE_FAILED.\n"
+                "warn:dcomp: SWCOMPAT_DCOMP_API=CONTENT_SURFACE_DEVICE_FAILED.\n"
+                "warn:dcomp: SWCOMPAT_DCOMP_API=CONTENT_SURFACE_UNSUPPORTED.\n"
+                "warn:dcomp: SWCOMPAT_DCOMP_API=CONTENT_TYPE_UNSUPPORTED.\n"
+                "warn:dcomp: SWCOMPAT_DCOMP_API=CONTENT_D2D_DEVICE_FAILED.\n"
+                "warn:dcomp: SWCOMPAT_DCOMP_API=CONTENT_D2D_CONTEXT_FAILED.\n"
+                "warn:dcomp: SWCOMPAT_DCOMP_API=CONTENT_D2D_INTEROP_FAILED.\n"
+                "warn:dcomp: SWCOMPAT_DCOMP_API=CONTENT_ATTACHED.\n"
+                "warn:dcomp: SWCOMPAT_DCOMP_API=CONTENT_CLEARED.\n")
         self.assertEqual(compositor_evidence(log)["dcomp_calls"],
-                         ["CHILD_RECV_CLIP", "CHILD_RECV_RETURN_OK", "CHILD_ROOT_SURFACE_FLUSH_CALLED", "OFFSET_Y_ZERO", "OFFSET_Y_UNSUPPORTED", "MATRIX_IDENTITY", "MATRIX_UNSUPPORTED"])
+                         ["CHILD_RECV_CLIP", "CHILD_RECV_RETURN_OK", "CHILD_ROOT_SURFACE_FLUSH_CALLED", "OFFSET_Y_ZERO", "OFFSET_Y_UNSUPPORTED", "MATRIX_IDENTITY", "MATRIX_UNSUPPORTED", "CONTENT_SWAPCHAIN_DEVICE_FAILED", "CONTENT_SURFACE_DEVICE_FAILED", "CONTENT_SURFACE_UNSUPPORTED", "CONTENT_TYPE_UNSUPPORTED", "CONTENT_D2D_DEVICE_FAILED", "CONTENT_D2D_CONTEXT_FAILED", "CONTENT_D2D_INTEROP_FAILED", "CONTENT_ATTACHED", "CONTENT_CLEARED"])
 
     def test_compositor_evidence_sanitizes_and_bounds_topology(self):
         log = ("SWCOMPAT_WV2_HOST_TOPOLOGY=3,2,1,3,1,0,0\n"

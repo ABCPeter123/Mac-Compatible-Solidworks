@@ -186,7 +186,7 @@ def main():
                     retained = all(safe.count("SWCOMPAT_CHILD_"+event)==1 for event in ("TREE_CALLER_RELEASED=YES", "TREE_REMOVED=PASS", "TRANSFORM_CLEAR=PASS", "OFFSET_Y_ZERO=PASS", "OFFSET_Y_UNSUPPORTED=PASS", "MATRIX_IDENTITY=PASS", "MATRIX_UNSUPPORTED=PASS"))
                     retained = retained and "SWCOMPAT_DCOMP_API=VISUAL_TREE_RETAIN." in decoded
                     print("Retained child visual lifetime:", "PASS" if retained else "FAIL")
-                    subsize = all("SWCOMPAT_DCOMP_API="+event+"." in decoded for event in ("CHILD_SUBSIZE_FRAME", "TRANSFORM_CLEAR", "OFFSET_Y_ZERO", "OFFSET_Y_UNSUPPORTED", "MATRIX_IDENTITY", "MATRIX_UNSUPPORTED"))
+                    subsize = all("SWCOMPAT_DCOMP_API="+event+"." in decoded for event in ("CHILD_SUBSIZE_FRAME", "TRANSFORM_CLEAR", "OFFSET_Y_ZERO", "OFFSET_Y_UNSUPPORTED", "MATRIX_IDENTITY", "MATRIX_UNSUPPORTED", "CONTENT_ATTACHED"))
                     print("Subsize native transfer and identity transform:", "PASS" if subsize else "FAIL")
                     lock_scope = "SWCOMPAT_DCOMP_API=READBACK_UNLOCK_BEFORE_DELIVERY." in decoded
                     print("GPU lock released before child delivery:", "PASS" if lock_scope else "FAIL")
