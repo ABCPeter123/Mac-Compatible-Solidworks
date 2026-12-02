@@ -229,6 +229,10 @@ static int child(HWND parent,DWORD expected_pid,bool copy_only){
         if(FAILED(h=visual->SetOffsetY(0.f)))return fail("OFFSET_Y_ZERO",h);
         if(FAILED(h=visual->SetOffsetY(-0.f)))return fail("OFFSET_Y_ZERO",h);
         puts("SWCOMPAT_CHILD_OFFSET_Y_ZERO=PASS");fflush(stdout);
+        D2D_MATRIX_3X2_F identity={};
+        identity._11=identity._22=1.f;
+        if(FAILED(h=visual->SetTransform(identity)))return fail("MATRIX_IDENTITY",h);
+        puts("SWCOMPAT_CHILD_MATRIX_IDENTITY=PASS");fflush(stdout);
         // The patched renderer has no nonzero Y translation yet. Native
         // Windows is not subject to this deliberately scoped limitation.
         wchar_t evidence_flag[4]={};
@@ -236,6 +240,15 @@ static int child(HWND parent,DWORD expected_pid,bool copy_only){
             if(visual->SetOffsetY(1.f)!=E_NOTIMPL || visual->SetOffsetY(-1.f)!=E_NOTIMPL)
                 return fail("OFFSET_Y_UNSUPPORTED",E_FAIL);
             puts("SWCOMPAT_CHILD_OFFSET_Y_UNSUPPORTED=PASS");fflush(stdout);
+            D2D_MATRIX_3X2_F translated=identity, scaled=identity, sheared=identity;
+            translated._31=1.f;
+            scaled._11=2.f;
+            sheared._12=0.5f;
+            if(visual->SetTransform(translated)!=E_NOTIMPL ||
+               visual->SetTransform(scaled)!=E_NOTIMPL ||
+               visual->SetTransform(sheared)!=E_NOTIMPL)
+                return fail("MATRIX_UNSUPPORTED",E_FAIL);
+            puts("SWCOMPAT_CHILD_MATRIX_UNSUPPORTED=PASS");fflush(stdout);
         }
     }
     if(copy_only){

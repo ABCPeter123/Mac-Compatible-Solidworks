@@ -317,6 +317,18 @@ static void swcompat_api_evidence(LONG *seen, const char *event)
                 '    if (offset_y == 0.0f)\n    {\n        SWCOMPAT_API("OFFSET_Y_ZERO");\n        return S_OK;\n    }\n'
                 '    SWCOMPAT_API("OFFSET_Y_UNSUPPORTED");\n'
                 '    FIXME("iface %p, offset_y %f stub!\\n", iface, offset_y);\n    return E_NOTIMPL;')
+            # The matrix overload is distinct from the object overload.
+            # Identity is the only matrix the existing renderer represents.
+            # Exact comparison rejects fractional translation, scale, shear,
+            # rotation and NaNs rather than silently drawing wrong pixels.
+            source = once(source,
+                '    FIXME("iface %p, matrix %p stub!\\n", iface, matrix);\n    return E_NOTIMPL;',
+                '    if (!matrix) return E_INVALIDARG;\n'
+                '    if (matrix->_11 == 1.0f && matrix->_12 == 0.0f && matrix->_21 == 0.0f &&\n'
+                '            matrix->_22 == 1.0f && matrix->_31 == 0.0f && matrix->_32 == 0.0f)\n'
+                '    {\n        SWCOMPAT_API("MATRIX_IDENTITY");\n        return S_OK;\n    }\n'
+                '    SWCOMPAT_API("MATRIX_UNSUPPORTED");\n'
+                '    return E_NOTIMPL;')
             # Null restores the only representable transform: identity.
             source = once(source,
                 '    FIXME("iface %p, transform %p stub!\\n", iface, transform);\n    return E_NOTIMPL;',
