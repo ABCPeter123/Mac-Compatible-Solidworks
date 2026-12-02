@@ -180,6 +180,32 @@ def sample_window_census(wine: Path, probe: Path, prefix: Path, env: dict) -> di
         return None
 
 
+def launch_environment(base: dict, prefix: Path, profile: str = "existing") -> dict:
+    """Prepare process-local settings; a profile request is not runtime evidence.
+
+    The matched profile is reserved for a subsequent verified integration
+    caller. This helper never installs components or grants media authorization.
+    """
+    if profile not in {"existing", "matched-native-dxmt"}:
+        raise ValueError("Unknown controlled installer launch profile")
+    env = dict(base)
+    env.update({"WINEPREFIX": str(prefix), "WINEARCH": "win64", "WINEDEBUG": "-all"})
+    # The downloaded executable needs neither its private retrieval URL nor
+    # its expected digest. Do not pass them to the installer or census.
+    for key in ("SWCOMPAT_INSTALLER_URL", "SWCOMPAT_INSTALLER_SHA256"):
+        env.pop(key, None)
+    if profile == "matched-native-dxmt":
+        # No diagnostic browser switches, synthetic rendering controls or
+        # previous renderer selection may leak into the genuine installer.
+        for key in tuple(env):
+            if key.startswith(("SWCOMPAT_SYNTHETIC_", "WEBVIEW2_")) or key in {
+                "WINE_D3D_CONFIG", "DXMT_LOG_LEVEL", "DXVK_LOG_LEVEL", "DXVK_LOG_PATH",
+            }:
+                env.pop(key, None)
+        env["WINEDLLOVERRIDES"] = "mscoree=n;clr=n;d3d11,dxgi,d3d10core,winemetal=b"
+    return env
+
+
 def attempt_launch(wine: Path, prefix: Path, installer: Path, *, timeout: int, window_probe: Path | None = None) -> dict:
     """Run only inside marked disposable Wine, never native Windows."""
     if os.name == "nt":
@@ -192,8 +218,7 @@ def attempt_launch(wine: Path, prefix: Path, installer: Path, *, timeout: int, w
     if window_probe is not None and (not window_probe.is_file() or window_probe.suffix.lower() != ".exe"):
         raise ValueError("Missing original Win32 window census executable")
 
-    env = os.environ.copy()
-    env.update({"WINEPREFIX": str(prefix), "WINEARCH": "win64", "WINEDEBUG": "-all"})
+    env = launch_environment(os.environ, prefix)
     observation = "START_FAILED"
     process_started = False
     process = None
