@@ -342,7 +342,9 @@ jobs:
   absolute-path-regressions:
     name: Verify .NET 4.0 native CLR false-positive regressions on POSIX
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ inputs.try_481_ipd_apply_candidate && 12 || 5 }}
+    # The pinned Wine source compile reached the old 12-minute limit
+    # in manual integration run 46958382825 despite completing its steps.
+    timeout-minutes: ${{ inputs.try_matched_graphics_after_ipd && 25 || inputs.try_481_ipd_apply_candidate && 12 || 5 }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

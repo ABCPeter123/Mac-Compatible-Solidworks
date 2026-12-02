@@ -88,6 +88,9 @@ class SolidworksGateTests(unittest.TestCase):
         self.assertIn("!inputs.try_solidworks_after_ipd", integration_caller)
         self.assertIn("try_solidworks_after_ipd: false", integration_caller)
         self.assertNotIn("secrets:", integration_caller)
+        posix = body.split("  absolute-path-regressions:", 1)[1].split("    steps:", 1)[0]
+        self.assertIn("inputs.try_matched_graphics_after_ipd && 25", posix)
+        self.assertIn("inputs.try_481_ipd_apply_candidate && 12 || 5", posix)
         self.assertIn('PREFIX="$RUNNER_TEMP/netfx40-msxml3-prefix"', block)
         self.assertIn("scripts.solidworks_runtime_gate", block)
         self.assertIn("--require-ready", block)
