@@ -150,8 +150,39 @@ struct message_result
     # paths must ignore this message without interpreting its arguments.
     p = source / "dlls/win32u/message.c"
     s = p.read_text()
+    s = once(s, "WINE_DECLARE_DEBUG_CHANNEL(relay);",
+             "WINE_DECLARE_DEBUG_CHANNEL(relay);\nWINE_DECLARE_DEBUG_CHANNEL(swcompatframe);")
     s = once(s, "static LRESULT handle_internal_message( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam )\n{",
         """#define SWCOMPAT_CHILD_FRAME_MESSAGE 0x80001004u
+#define SWCOMPAT_CHILD_FRAME_MAGIC 0x53434632u
+
+/* The authenticated receiver has finished blending and releasing its DC.
+ * NtGdiFlush is a no-op in this pinned build; publish dirty bounds of the
+ * actual local top-level surface, as the normal idle flush would.
+ * Take a reference under the window lock, then flush outside that lock.
+ * Do not invalidate or manufacture dirty pixels, and do not touch any
+ * other window or foreign surface. */
+static void swcompat_flush_root_surface( HWND hwnd )
+{
+    static unsigned int seen;
+    struct window_surface *surface = NULL;
+    WND *win = get_win_ptr( hwnd );
+
+    if (win && win != WND_DESKTOP && win != WND_OTHER_PROCESS)
+    {
+        if ((surface = win->surface)) window_surface_add_ref( surface );
+        release_win_ptr( win );
+    }
+    if (surface && surface != &dummy_surface)
+    {
+        window_surface_flush( surface );
+        if (WARN_ON(swcompatframe) && !(__atomic_fetch_or(&seen, 1u, __ATOMIC_RELAXED) & 1u))
+            WARN_(swcompatframe)("SWCOMPAT_DCOMP_API=CHILD_ROOT_SURFACE_FLUSH_CALLED.\\n");
+    }
+    else if (WARN_ON(swcompatframe) && !(__atomic_fetch_or(&seen, 2u, __ATOMIC_RELAXED) & 2u))
+        WARN_(swcompatframe)("SWCOMPAT_DCOMP_API=CHILD_ROOT_SURFACE_MISSING.\\n");
+    if (surface) window_surface_release( surface );
+}
 
 static LRESULT handle_internal_message( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam )
 {
@@ -175,6 +206,8 @@ static LRESULT handle_internal_message( HWND hwnd, UINT msg, WPARAM wparam, LPAR
                         result = user_driver->pWindowMessage( info.msg.hwnd, info.msg.message,
                                                               info.msg.wParam, info.msg.lParam );
                     NtClose( section );
+                    if (result == SWCOMPAT_CHILD_FRAME_MAGIC && is_current_thread_window( info.msg.hwnd ))
+                        swcompat_flush_root_surface( info.msg.hwnd );
                 }
                 if (thread_info->receive_info == &info)
                     reply_winproc_result( result, info.msg.hwnd, info.msg.message,

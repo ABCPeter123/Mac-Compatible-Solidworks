@@ -80,8 +80,10 @@ def main():
             if phase == "window":
                 env["SWCOMPAT_NATIVE_CAPTURE"] = "1"
                 observer = subprocess.Popen(["build/metal_window_capture"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            env["WINEDEBUG"] = env["WINEDEBUG"].replace(",warn+swcompatframe", "")
             if phase in ("cross_process_copy", "cross_process_three"):
                 env["SWCOMPAT_SYNTHETIC_DCOMP_EVIDENCE"] = "1"
+                env["WINEDEBUG"] += ",warn+swcompatframe"
             if phase in ("cross_process_child", "cross_process_nested", "cross_process_copy", "cross_process_three"):
                 observer = subprocess.Popen(["build/metal_window_capture", "--child-control"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             executable = "d3d11_cross_process_child_probe.exe" if phase in ("cross_process_child", "cross_process_nested", "cross_process_copy", "cross_process_three") else "d3d11_present_probe.exe"
@@ -110,7 +112,7 @@ def main():
                 if not matched_observer:
                     print("Native macOS", profile, "CAPTURE_PROCESS_NO_RESULT", observer.returncode)
                 native_verified = observer.returncode == 0 and captured.decode("ascii", "replace").splitlines().count("SWCOMPAT_NATIVE_WINDOW=MATCH") == 1
-            child_marker = re.compile(r"SWCOMPAT_CHILD_(?:OWNER=SEPARATE_PROCESS|TOPOLOGY=(?:DIRECT|NESTED|NESTED_COPY|THREE_PROCESS)|MIDDLE_RESULT=COMPLETE|AUTH_(?:MALFORMED|SPOOF|ROOT|TYPE|HIDDEN|RESTORED|LOCAL_HANDLE)=(?:PASS|FAIL)|TREE_CALLER_RELEASED=YES|TREE_REMOVED=PASS|TRANSFORM_CLEAR=PASS|DEVICE3=PASS|DEVICE3_EFFECT=(?:SUPPORTED|NOT_IMPLEMENTED)|PRESENT=PASS|RESULT=COMPLETE|HOST_OWNERSHIP=(?:PASS|FAIL)|HOST_RESULT=COMPLETE|DESKTOP=(?:MATCH|NOT_VERIFIED)|GPU_TEXTURE=(?:MATCH|NO_MATCH)|GDI_CLIP=(?:ERROR|EMPTY|NONEMPTY)|GDI_WRITE=(?:PASS|FAIL)|GDI_READ=(?:MATCH|UNAVAILABLE|NO_MATCH)|GDI_DESKTOP=(?:MATCH|NOT_VERIFIED)|FAILURE=[A-Z_]{1,32}|HRESULT=[0-9A-F]{8})")
+            child_marker = re.compile(r"SWCOMPAT_CHILD_(?:OWNER=SEPARATE_PROCESS|TOPOLOGY=(?:DIRECT|NESTED|NESTED_COPY|THREE_PROCESS)|MIDDLE_RESULT=COMPLETE|AUTH_(?:MALFORMED|SPOOF|ROOT|TYPE|HIDDEN|RESTORED|LOCAL_HANDLE|TIMEOUT|TIMEOUT_RECOVERY)=(?:PASS|FAIL)|TREE_CALLER_RELEASED=YES|TREE_REMOVED=PASS|TRANSFORM_CLEAR=PASS|DEVICE3=PASS|DEVICE3_EFFECT=(?:SUPPORTED|NOT_IMPLEMENTED)|PRESENT=PASS|RESULT=COMPLETE|HOST_OWNERSHIP=(?:PASS|FAIL)|HOST_RESULT=COMPLETE|DESKTOP=(?:MATCH|NOT_VERIFIED)|GPU_TEXTURE=(?:MATCH|NO_MATCH)|GDI_CLIP=(?:ERROR|EMPTY|NONEMPTY)|GDI_WRITE=(?:PASS|FAIL)|GDI_READ=(?:MATCH|UNAVAILABLE|NO_MATCH)|GDI_DESKTOP=(?:MATCH|NOT_VERIFIED)|FAILURE=[A-Z_]{1,32}|HRESULT=[0-9A-F]{8})")
             safe = [line for line in raw.decode("ascii", "replace").splitlines() if MARKER.fullmatch(line) or (phase in ("cross_process_child", "cross_process_nested", "cross_process_copy", "cross_process_three") and child_marker.fullmatch(line))] if len(raw) <= 262144 else []
             decoded = raw.decode("ascii", "replace") if len(raw) <= 262144 else ""
             print("Graphics profile:", profile, phase, "exit:", rc)
@@ -190,11 +192,14 @@ def main():
                     print("GPU lock released before child delivery:", "PASS" if lock_scope else "FAIL")
                     tree_scope = "SWCOMPAT_DCOMP_API=READBACK_TREE_UNLOCK_BEFORE_DELIVERY." in decoded
                     print("Composition tree lock released before child delivery:", "PASS" if tree_scope else "FAIL")
-                    complete = complete and direct_copy and retained and subsize and lock_scope and tree_scope
+                    root_flush = ("SWCOMPAT_DCOMP_API=CHILD_ROOT_SURFACE_FLUSH_CALLED." in decoded
+                                  and "SWCOMPAT_DCOMP_API=CHILD_RECV_RETURN_OK." in decoded)
+                    print("Authenticated receiver root surface flush:", "PASS" if root_flush else "FAIL")
+                    complete = complete and direct_copy and retained and subsize and lock_scope and tree_scope and root_flush
                 if phase == "cross_process_three":
                     three = safe.count("SWCOMPAT_CHILD_MIDDLE_RESULT=COMPLETE")==1 and "SWCOMPAT_DCOMP_API=CHILD_THIRD_PROCESS." in decoded
                     print("Three-process authenticated composition:", "PASS" if complete and three else "FAIL")
-                    auth = all(safe.count("SWCOMPAT_CHILD_AUTH_"+name+"=PASS")==1 for name in ("MALFORMED","SPOOF","ROOT","TYPE","HIDDEN","RESTORED","LOCAL_HANDLE"))
+                    auth = all(safe.count("SWCOMPAT_CHILD_AUTH_"+name+"=PASS")==1 for name in ("MALFORMED","SPOOF","ROOT","TYPE","HIDDEN","RESTORED","LOCAL_HANDLE","TIMEOUT","TIMEOUT_RECOVERY"))
                     print("Frame authorization negative controls:", "PASS" if auth else "FAIL")
                     complete = complete and three and auth
                 print("Cross-process child lifecycle:", "PASS" if lifecycle else "FAIL")

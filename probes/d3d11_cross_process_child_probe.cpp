@@ -34,6 +34,36 @@ static bool register_window(const wchar_t *name,HBRUSH brush){
     wc.lpszClassName=name;wc.hbrBackground=brush;
     return RegisterClassW(&wc)!=0;
 }
+// Three process-local test synchronization events. The names identify only
+// our own synthetic root, not any vendor window or external application.
+// The host creates them before spawning descendants and rejects collisions.
+struct PauseEvents {
+    HANDLE request=nullptr, paused=nullptr, resumed=nullptr;
+    ~PauseEvents(){
+        if(request)CloseHandle(request);
+        if(paused)CloseHandle(paused);
+        if(resumed)CloseHandle(resumed);
+    }
+    static HANDLE open(HWND root,const wchar_t *suffix,bool create){
+        DWORD pid=0;
+        if(!GetWindowThreadProcessId(root,&pid)||!pid)return nullptr;
+        wchar_t name[128]={};
+        if(swprintf_s(name,128,L"Local\\SWCompatFramePause_%lu_%llx_%ls",
+            static_cast<unsigned long>(pid),
+            static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(root)),suffix)<0)return nullptr;
+        if(!create)return OpenEventW(SYNCHRONIZE|EVENT_MODIFY_STATE,FALSE,name);
+        SetLastError(ERROR_SUCCESS);
+        HANDLE h=CreateEventW(nullptr,TRUE,FALSE,name);
+        if(h&&GetLastError()==ERROR_ALREADY_EXISTS){CloseHandle(h);return nullptr;}
+        return h;
+    }
+    bool init(HWND root,bool create){
+        request=open(root,L"request",create);
+        paused=open(root,L"paused",create);
+        resumed=open(root,L"resumed",create);
+        return request&&paused&&resumed;
+    }
+};
 // Only exercised by the isolated patched-Wine synthetic control. The
 // messages reference self-authored test windows and local test objects;
 // no external application data or handles are accessed.
@@ -64,14 +94,34 @@ static bool authorization_controls(HWND w,HWND parent,HWND root){
     bool hidden=!IsWindowVisible(w)&&!send(root,w,section,reply)&&GetLastError()==ERROR_ACCESS_DENIED;
     ShowWindow(w,SW_SHOW);UpdateWindow(w);pump();
     bool restored=IsWindowVisible(w)&&send(root,w,section,reply)&&reply==0;
+    // Establish ordinary delivery first, then hold the receiver's actual
+    // window thread out of its message pump. A malformed section ensures
+    // this control never paints pixels, even on an unexpected late dispatch.
+    PauseEvents pause;
+    bool timeout=false,recovered=false;
+    if(restored&&pause.init(root,false)&&SetEvent(pause.request)&&
+        WaitForSingleObject(pause.paused,5000)==WAIT_OBJECT_0){
+        reply=0;
+        SetLastError(ERROR_SUCCESS);
+        BOOL sent=SendMessageTimeoutW(root,message,reinterpret_cast<WPARAM>(w),
+            reinterpret_cast<LPARAM>(section),SMTO_ABORTIFHUNG|SMTO_BLOCK,100,&reply);
+        DWORD send_error=GetLastError();
+        timeout=!sent&&send_error==ERROR_TIMEOUT;
+        // Never retry until the receiver has explicitly left its blocked
+        // interval. A successful zero reply verifies a fresh dispatch.
+        if(WaitForSingleObject(pause.resumed,5000)==WAIT_OBJECT_0)
+            recovered=send(root,w,section,reply)&&reply==0;
+    }
     CloseHandle(event);CloseHandle(section);
+    printf("SWCOMPAT_CHILD_AUTH_TIMEOUT=%s\n",timeout?"PASS":"FAIL");
+    printf("SWCOMPAT_CHILD_AUTH_TIMEOUT_RECOVERY=%s\n",recovered?"PASS":"FAIL");
     printf("SWCOMPAT_CHILD_AUTH_MALFORMED=%s\n",malformed?"PASS":"FAIL");
     printf("SWCOMPAT_CHILD_AUTH_SPOOF=%s\n",spoof?"PASS":"FAIL");
     printf("SWCOMPAT_CHILD_AUTH_ROOT=%s\n",wrong_root?"PASS":"FAIL");
     printf("SWCOMPAT_CHILD_AUTH_TYPE=%s\n",wrong_type?"PASS":"FAIL");
     printf("SWCOMPAT_CHILD_AUTH_HIDDEN=%s\n",hidden?"PASS":"FAIL");
     printf("SWCOMPAT_CHILD_AUTH_RESTORED=%s\n",restored?"PASS":"FAIL");fflush(stdout);
-    return malformed&&spoof&&wrong_root&&wrong_type&&hidden&&restored;
+    return malformed&&spoof&&wrong_root&&wrong_type&&hidden&&restored&&timeout&&recovered;
 }
 static int child(HWND parent,DWORD expected_pid,bool copy_only){
     DWORD owner=0;
@@ -286,7 +336,8 @@ static int host(bool nested,bool copy_only=false,bool three=false){
     if(!w)return fail("HOST_WINDOW",HRESULT_FROM_WIN32(GetLastError()));
     ShowWindow(w,SW_SHOWNORMAL);UpdateWindow(w);pump();
     wchar_t auth_flag[4]={};
-    if(three&&GetEnvironmentVariableW(L"SWCOMPAT_FRAME_AUTH_CONTROL",auth_flag,4)==1&&auth_flag[0]==L'1'){
+    const bool auth_trial=three&&GetEnvironmentVariableW(L"SWCOMPAT_FRAME_AUTH_CONTROL",auth_flag,4)==1&&auth_flag[0]==L'1';
+    if(auth_trial){
         // Self-owned event must survive an unauthenticated same-thread
         // private message. Never use a handle belonging to another process.
         HANDLE sentinel=CreateEventW(nullptr,TRUE,FALSE,nullptr);
@@ -300,6 +351,9 @@ static int host(bool nested,bool copy_only=false,bool three=false){
         fflush(stdout);
         if(!intact)return fail("LOCAL_HANDLE",E_FAIL);
     }
+    PauseEvents pause;
+    if(auth_trial&&!pause.init(w,true))return fail("PAUSE_EVENTS",E_FAIL);
+    bool pause_serviced=false;
     HWND parent=w;
     if(nested&&!three){
         parent=CreateWindowExW(0,host_class,L"",WS_CHILD|WS_VISIBLE|WS_CLIPCHILDREN,
@@ -333,6 +387,15 @@ static int host(bool nested,bool copy_only=false,bool three=false){
     bool seen=false,desktop_match=false,gdi_match=false;DWORD code=1;ULONGLONG start=GetTickCount64();
     DWORD wait=WAIT_TIMEOUT;
     while(GetTickCount64()-start<35000){
+        if(auth_trial&&!pause_serviced&&WaitForSingleObject(pause.request,0)==WAIT_OBJECT_0){
+            pause_serviced=true;
+            // This is deliberately the root HWND's owning thread.
+            // Wait on no external operation and resume after a fixed bound.
+            if(SetEvent(pause.paused)){
+                Sleep(700);
+                SetEvent(pause.resumed);
+            }
+        }
         pump();
         HWND actual_parent=parent;
         if(three)actual_parent=FindWindowExW(w,nullptr,middle_class,nullptr);
