@@ -1,9 +1,10 @@
-name: Synthetic foreign-window GDI differential
+name: Synthetic foreign GDI and native visibility differential
 on:
   push:
-    branches: [experiment/stage10-foreign-gdi-control]
+    branches: [experiment/stage10-native-gdi-visibility]
     paths:
       - 'probes/solidworks_installer_ui_probe.cpp'
+      - 'probes/metal_window_capture.swift'
       - '.github/workflows/stage10-foreign-gdi-control.yml'
 permissions:
   contents: read
@@ -47,6 +48,8 @@ jobs:
         with:
           name: synthetic-foreign-gdi-probe
           path: build
+      - name: Compile independent native capture
+        run: xcrun swiftc -parse-as-library probes/metal_window_capture.swift -o build/metal_window_capture
       - name: Authenticate exact original Wiage runtime
         shell: bash
         run: |
@@ -74,7 +77,14 @@ jobs:
           python3 -m swcompat --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" --logs-dir "$RUNNER_TEMP/synthetic-gdi-logs" set-winver win11
           export WINEPREFIX="$PREFIX" WINEARCH=win64 WINEDEBUG=-all
           "$SWCOMPAT_WINE" "$PWD/build/solidworks_installer_ui_probe.exe" --self-test
-          "$SWCOMPAT_WINE" "$PWD/build/solidworks_installer_ui_probe.exe" --foreign-control
+          OBS="$RUNNER_TEMP/foreign-gdi-native-original.txt"
+          build/metal_window_capture --foreign-gdi-control > "$OBS" &
+          observer=$!
+          trap 'kill "$observer" 2>/dev/null || true' EXIT
+          "$SWCOMPAT_WINE" "$PWD/build/solidworks_installer_ui_probe.exe" --foreign-native-control
+          wait "$observer"
+          trap - EXIT
+          cat "$OBS"
           "$RUNNER_TEMP/msxml3-wine-build/wiage/bin/wineserver" -k
           "$RUNNER_TEMP/msxml3-wine-build/wiage/bin/wineserver" -w
       - name: Build same matched Wine components with FreeType
@@ -92,4 +102,20 @@ jobs:
           python3 -m swcompat --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" --logs-dir "$RUNNER_TEMP/synthetic-gdi-logs" set-winver win11
           export WINEPREFIX="$PREFIX" WINEARCH=win64 WINEDEBUG=-all
           "$SWCOMPAT_WINE" "$PWD/build/solidworks_installer_ui_probe.exe" --self-test
-          "$SWCOMPAT_WINE" "$PWD/build/solidworks_installer_ui_probe.exe" --foreign-control
+          OBS="$RUNNER_TEMP/foreign-gdi-native-matched.txt"
+          build/metal_window_capture --foreign-gdi-control > "$OBS" &
+          observer=$!
+          trap 'kill "$observer" 2>/dev/null || true' EXIT
+          "$SWCOMPAT_WINE" "$PWD/build/solidworks_installer_ui_probe.exe" --foreign-native-control
+          wait "$observer"
+          trap - EXIT
+          cat "$OBS"
+      - name: Require independent native pixels on both synthetic engines
+        shell: bash
+        run: |
+          set -euo pipefail
+          for engine in original matched; do
+            OBS="$RUNNER_TEMP/foreign-gdi-native-$engine.txt"
+            test "$(grep -c '^SWCOMPAT_NATIVE_WINDOW=' "$OBS")" = 1
+            grep -Fxq 'SWCOMPAT_NATIVE_WINDOW=MATCH' "$OBS"
+          done
