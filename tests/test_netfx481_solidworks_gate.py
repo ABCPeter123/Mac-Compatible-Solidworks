@@ -140,6 +140,20 @@ class SolidworksGateTests(unittest.TestCase):
         self.assertIn("scripts.solidworks_runtime_gate", block)
         self.assertIn("--require-ready", block)
         self.assertIn("scripts.solidworks_bootstrap_trial", block)
+        # Only exact, public archive files may enter GitHub's cache.
+        import re
+        cache_steps = re.findall(r"      - name: (?:Restore pinned|Save authenticated) public .*?\n(?=      - |\Z)", body, re.S)
+        self.assertEqual(len(cache_steps), 4)
+        for step in cache_steps:
+            self.assertNotIn("restore-keys:", step)
+            self.assertNotIn("secrets.", step)
+            self.assertNotIn("SolidworksSetup", step)
+            self.assertNotIn("path: build", step)
+            self.assertRegex(step, r"path: \$\{\{ runner.temp \}\}/(?:wiage-11\.13-runtime\.tar\.gz|dxmt-dev\.zip)\n")
+            self.assertRegex(step, r"key: public-(?:wiage-arm64-host|dxmt-x64)-v1-[a-f0-9]{64}")
+        self.assertIn('printf \'%s  %s\\n\' "$EXPECTED_SHA" "$ARCHIVE" | shasum -a 256 -c -', body)
+        self.assertIn('a2414712c02a77b990e1a2fc998d6520e4b35c0015fd8e717c24eeef279bfa1a "$RUNNER_TEMP/dxmt-dev.zip" | shasum -a 256 -c -', body)
+        self.assertNotIn("--reuse-existing", body)
         self.assertNotIn("--serial", block)
         self.assertNotIn("AcceptEULA", block)
         self.assertNotIn("path: build/SolidworksSetup.exe", block)

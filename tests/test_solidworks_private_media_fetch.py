@@ -1,6 +1,7 @@
 """Regression coverage for private R2 installer transfers and redaction."""
 from datetime import datetime, timezone
 import io
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -57,6 +58,62 @@ class FetchTests(unittest.TestCase):
             self.assertEqual((folder / "Setup.exe").read_bytes(), b"Private licensed file")
             self.assertNotIn("TOP_SECRET", json.dumps(result))
             self.assertNotIn("abc123", json.dumps(result))
+
+    def test_local_exact_digest_reuses_existing_bytes_without_network(self):
+        with tempfile.TemporaryDirectory() as t:
+            path = Path(t) / "Setup.exe"
+            content = b"test fixture" * 65536
+            path.write_bytes(content)
+            client = Client()
+            result = fetch("", path, opener=client,
+                           reuse_existing_sha256=hashlib.sha256(content).hexdigest())
+            self.assertEqual(result["result"], "REUSED_VERIFIED")
+            self.assertEqual(result["digest_check"], "SHA256_VERIFIED")
+            self.assertFalse(result["download_verified"])
+            self.assertEqual(client.calls, 0)
+            self.assertEqual(path.read_bytes(), content)
+
+    def test_local_wrong_digest_fails_without_network_or_overwrite(self):
+        with tempfile.TemporaryDirectory() as t:
+            path = Path(t) / "Setup.exe"
+            content = b"x" * 65536
+            path.write_bytes(content)
+            client = Client()
+            for digest in ("0" * 64, ""):
+                result = fetch(SECRET, path, opener=client, reuse_existing_sha256=digest)
+                self.assertEqual(result["result"], "LOCAL_MEDIA_MISMATCH")
+            self.assertEqual(client.calls, 0)
+            self.assertEqual(path.read_bytes(), content)
+
+    def test_local_reuse_rejects_symlink(self):
+        with tempfile.TemporaryDirectory() as t:
+            folder = Path(t)
+            target = folder / "target.exe"
+            target.write_bytes(b"x" * 65536)
+            link = folder / "Setup.exe"
+            try:
+                link.symlink_to(target)
+            except (OSError, NotImplementedError):
+                self.skipTest("Symlink unavailable")
+            client = Client()
+            result = fetch(SECRET, link, opener=client,
+                           reuse_existing_sha256=hashlib.sha256(target.read_bytes()).hexdigest())
+            self.assertEqual(result["result"], "LOCAL_MEDIA_MISMATCH")
+            self.assertEqual(client.calls, 0)
+
+    def test_local_reuse_disallowed_in_github_actions(self):
+        with tempfile.TemporaryDirectory() as t:
+            folder = Path(t)
+            result = subprocess.run(
+                [sys.executable, "-m", "scripts.solidworks_private_media_fetch",
+                 "--destination", str(folder / "Setup.exe"),
+                 "--output", str(folder / "result.json"), "--reuse-existing"],
+                env={"PATH": __import__("os").environ.get("PATH", ""),
+                     "GITHUB_ACTIONS": "true"},
+                text=True, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse((folder / "Setup.exe").exists())
+            self.assertFalse((folder / "result.json").exists())
 
     def test_404_is_not_retried_and_partial_file_is_absent(self):
         with tempfile.TemporaryDirectory() as t:

@@ -7,6 +7,8 @@ A 404 is a permanent missing-object response, not a retryable Wine failure.
 from __future__ import annotations
 
 import argparse
+import hashlib
+import re
 from datetime import datetime, timedelta, timezone
 import json
 import os
@@ -25,7 +27,8 @@ ALLOWED = {
     "PRESIGNED_URL_EXPIRED", "HTTP_401_UNAUTHORIZED",
     "HTTP_403_FORBIDDEN", "HTTP_404_NOT_FOUND",
     "HTTP_429_RATE_LIMITED", "HTTP_5XX", "HTTP_OTHER",
-    "TRANSPORT_ERROR", "DOWNLOAD_TOO_LARGE",
+    "TRANSPORT_ERROR", "DOWNLOAD_TOO_LARGE", "REUSED_VERIFIED",
+    "LOCAL_MEDIA_MISMATCH",
 }
 
 
@@ -74,7 +77,8 @@ def http_status(code: int) -> str:
     }.get(code, "HTTP_5XX" if 500 <= code <= 599 else "HTTP_OTHER")
 
 
-def fetch(url: str, dest: Path, *, opener=None, sleep=time.sleep) -> dict:
+def fetch(url: str, dest: Path, *, opener=None, sleep=time.sleep,
+          reuse_existing_sha256: str | None = None) -> dict:
     """Download to a temporary file, then atomically install on complete transfer."""
     result = {
         "schema": 1,
@@ -86,6 +90,27 @@ def fetch(url: str, dest: Path, *, opener=None, sleep=time.sleep) -> dict:
         "secret_url_logged": False,
         "solidworks_compatibility": "NOT_DEMONSTRATED",
     }
+    # Explicit local-only reuse of an already authorized copy. Never create
+    # a persistent cache or transfer private media to GitHub cache/artifacts.
+    # A present but invalid file is not silently replaced or trusted.
+    if reuse_existing_sha256 is not None:
+        if not re.fullmatch(r"[a-fA-F0-9]{64}", reuse_existing_sha256):
+            result["result"] = "LOCAL_MEDIA_MISMATCH"
+            return result
+        if dest.exists() or dest.is_symlink():
+            try:
+                if dest.is_symlink() or not dest.is_file() or not 65536 <= dest.stat().st_size <= MAX_BYTES:
+                    raise ValueError("Invalid local media")
+                with dest.open("rb") as stream:
+                    digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                if digest != reuse_existing_sha256.lower():
+                    raise ValueError("Local digest mismatch")
+            except (OSError, ValueError):
+                result["result"] = "LOCAL_MEDIA_MISMATCH"
+                return result
+            result["result"] = "REUSED_VERIFIED"
+            result["digest_check"] = "SHA256_VERIFIED"
+            return result
     invalid = check_url(url)
     if invalid:
         result["result"] = invalid
@@ -136,8 +161,14 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Fetch installer from secret environment URL without logging it")
     parser.add_argument("--output", type=Path, required=True, help="Sanitized status report")
     parser.add_argument("--destination", type=Path, required=True)
+    parser.add_argument("--reuse-existing", action="store_true",
+                        help="Local authorized copy only; verify exact SHA256 before reuse")
     args = parser.parse_args(argv)
-    result = fetch(os.environ.get("SWCOMPAT_INSTALLER_URL", ""), args.destination)
+    if args.reuse_existing and os.environ.get("GITHUB_ACTIONS", "").lower() == "true":
+        parser.error("Local media reuse is not permitted on hosted CI")
+    result = fetch(os.environ.get("SWCOMPAT_INSTALLER_URL", ""), args.destination,
+                   reuse_existing_sha256=os.environ.get("SWCOMPAT_INSTALLER_SHA256", "")
+                   if args.reuse_existing else None)
     try:
         out = args.output.expanduser().resolve()
         dest = args.destination.expanduser().resolve()
@@ -154,7 +185,7 @@ def main(argv: list[str] | None = None) -> int:
         print("Verify R2 signed URL expiration, method GET and token permissions; generate a fresh URL.")
     elif result["result"] == "MISSING_CONFIGURATION":
         print("Set SWCOMPAT_INSTALLER_URL in GitHub Actions repository secrets.")
-    return 0 if result["result"] == "DOWNLOADED" else 1
+    return 0 if result["result"] in {"DOWNLOADED", "REUSED_VERIFIED"} else 1
 
 
 if __name__ == "__main__":

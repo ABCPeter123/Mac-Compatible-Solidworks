@@ -1370,6 +1370,16 @@ jobs:
           command -v winetricks >/dev/null
           winetricks --version | grep -F '20260125'
           echo "SWCOMPAT_WINETRICKS=$(realpath "$(command -v winetricks)")" >> "$GITHUB_ENV"
+      # Public upstream archives only. Never cache build/, Wine prefixes,
+      # private media, or secrets. Exact content-pinned keys, no fallback.
+      - name: Restore pinned public Wiage archive
+        if: inputs.try_matched_graphics_after_ipd
+        uses: actions/cache/restore@v4
+        id: public_wiage_cache
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/wiage-11.13-runtime.tar.gz
+          key: public-wiage-arm64-host-v1-d0cea7ff492dd3801dfa26a2a7d5ed1331e60f65929318d17301a3ce9cbba56c
       - name: Download and authenticate allowlisted Wine Staging environment
         shell: bash
         env:
@@ -1408,8 +1418,13 @@ jobs:
             esac
             EXPECTED_SHA=d0cea7ff492dd3801dfa26a2a7d5ed1331e60f65929318d17301a3ce9cbba56c
             ARCHIVE="$RUNNER_TEMP/wiage-11.13-runtime.tar.gz"
-            curl --fail --location --retry 3 --max-time 600 --output "$ARCHIVE" \
-              "https://github.com/dttdrv/mage/releases/download/preview-2026-08-02/wiage-runtime.tar.gz"
+            if [[ -L "$ARCHIVE" ]]; then exit 1; fi
+            if [[ ! -f "$ARCHIVE" ]]; then
+              curl --fail --location --retry 3 --max-time 600 --output "$ARCHIVE" \
+                "https://github.com/dttdrv/mage/releases/download/preview-2026-08-02/wiage-runtime.tar.gz"
+            else
+              echo "Reusing pinned public Wiage archive"
+            fi
             printf '%s  %s\n' "$EXPECTED_SHA" "$ARCHIVE" | shasum -a 256 -c -
             mkdir -p "$RUNNER_TEMP/msxml3-wine-build"
             # Independently reject archive traversal, malformed metadata,
@@ -1450,6 +1465,13 @@ jobs:
           WINE_BIN="$(find "$RUNNER_TEMP/msxml3-wine-build" -path '*/bin/wine' -print -quit)"
           test -n "$WINE_BIN" && test -x "$WINE_BIN"
           echo "SWCOMPAT_WINE=$WINE_BIN" >> "$GITHUB_ENV"
+      - name: Save authenticated public Wiage archive
+        if: inputs.try_matched_graphics_after_ipd && steps.public_wiage_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/wiage-11.13-runtime.tar.gz
+          key: public-wiage-arm64-host-v1-d0cea7ff492dd3801dfa26a2a7d5ed1331e60f65929318d17301a3ce9cbba56c
       - name: Initialize new marked Wine x64 prefix for msxml3 fix
         shell: bash
         env:
@@ -2430,6 +2452,14 @@ jobs:
             test -f "$engine/$component.swcompat-original"
           done
           echo "Integrated matched native component bytes and backups: PASS"
+      - name: Restore pinned public DXMT archive
+        if: inputs.try_matched_graphics_after_ipd
+        uses: actions/cache/restore@v4
+        id: public_dxmt_cache
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/dxmt-dev.zip
+          key: public-dxmt-x64-v1-a2414712c02a77b990e1a2fc998d6520e4b35c0015fd8e717c24eeef279bfa1a
       - name: Fetch authenticated DXMT and compile native capture control
         if: inputs.try_matched_graphics_after_ipd
         shell: bash
@@ -2437,9 +2467,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api repos/3Shain/dxmt/actions/artifacts/14899531741/zip > "$RUNNER_TEMP/dxmt-dev.zip"
+          test ! -L "$RUNNER_TEMP/dxmt-dev.zip"
+          if [[ ! -f "$RUNNER_TEMP/dxmt-dev.zip" ]]; then
+            gh api repos/3Shain/dxmt/actions/artifacts/14899531741/zip > "$RUNNER_TEMP/dxmt-dev.zip"
+          else
+            echo "Reusing pinned public DXMT archive"
+          fi
           printf '%s  %s\n' a2414712c02a77b990e1a2fc998d6520e4b35c0015fd8e717c24eeef279bfa1a "$RUNNER_TEMP/dxmt-dev.zip" | shasum -a 256 -c -
           xcrun swiftc -parse-as-library probes/metal_window_capture.swift -o build/metal_window_capture
+      - name: Save authenticated public DXMT archive
+        if: inputs.try_matched_graphics_after_ipd && steps.public_dxmt_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/dxmt-dev.zip
+          key: public-dxmt-x64-v1-a2414712c02a77b990e1a2fc998d6520e4b35c0015fd8e717c24eeef279bfa1a
       - name: Run all native graphics and authorization gates in verified CLR prefix
         id: integrated_graphics
         if: inputs.try_matched_graphics_after_ipd
