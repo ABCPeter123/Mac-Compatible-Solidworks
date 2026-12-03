@@ -207,8 +207,41 @@ def launch_environment(base: dict, prefix: Path, profile: str = "existing") -> d
     return env
 
 
+NATIVE_OWNER_STATES = {
+    "INVALID", "PERMISSION_UNAVAILABLE", "NO_DIRECT_OWNER_WINDOW", "AMBIGUOUS",
+    "INVALID_GEOMETRY", "CAPTURE_FAILED", "INCONCLUSIVE_ALPHA", "OWNER_CHANGED",
+    "INTERIOR_VARIATION", "NO_INTERIOR_VARIATION",
+}
+
+
+def sample_native_owner(observer: Path, process: subprocess.Popen, env: dict) -> str:
+    """Local pipe and fixed status only; never retain raw output or identifiers."""
+    if process.poll() is not None or not isinstance(process.pid, int) or process.pid <= 1:
+        return "PROCESS_EXITED"
+    try:
+        result = subprocess.run(
+            [str(observer)], input=f"{process.pid}\n".encode("ascii"),
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
+            timeout=8, check=False, start_new_session=True,
+        )
+    except subprocess.TimeoutExpired:
+        return "OBSERVER_TIMEOUT"
+    except OSError:
+        return "CAPTURE_FAILED"
+    if process.poll() is not None:
+        return "PROCESS_EXITED"
+    if result.returncode or len(result.stdout) > 128:
+        return "UNEXPECTED_OUTPUT"
+    line = result.stdout.decode("ascii", errors="replace").strip()
+    key, sep, value = line.partition("=")
+    if key != "SWCOMPAT_OWNER_CAPTURE" or not sep or value not in NATIVE_OWNER_STATES:
+        return "UNEXPECTED_OUTPUT"
+    return value
+
+
 def attempt_launch(wine: Path, prefix: Path, installer: Path, *, timeout: int, window_probe: Path | None = None,
-                   launch_profile: str = "existing") -> dict:
+                   launch_profile: str = "existing", native_observer: Path | None = None,
+                   agree_native_observation: bool = False) -> dict:
     """Run only inside marked disposable Wine, never native Windows."""
     if os.name == "nt":
         raise ValueError("Native Windows installer execution is forbidden")
@@ -220,6 +253,12 @@ def attempt_launch(wine: Path, prefix: Path, installer: Path, *, timeout: int, w
     if window_probe is not None and (not window_probe.is_file() or window_probe.suffix.lower() != ".exe"):
         raise ValueError("Missing original Win32 window census executable")
 
+    if bool(native_observer) != agree_native_observation:
+        raise ValueError("Native observation requires explicit agreement and observer")
+    if native_observer is not None and (sys.platform != "darwin" or window_probe is None
+            or native_observer.is_symlink() or not native_observer.is_file()
+            or not os.access(native_observer, os.X_OK)):
+        raise ValueError("Native observation requires macOS, a census probe and an executable observer")
     if launch_profile == "matched-native-dxmt" and sys.platform != "darwin":
         raise ValueError("Matched native graphics launch requires macOS")
     env = launch_environment(os.environ, prefix, launch_profile)
@@ -228,6 +267,7 @@ def attempt_launch(wine: Path, prefix: Path, installer: Path, *, timeout: int, w
     process = None
     stop_monitor = threading.Event()
     observations: list[dict] = []
+    native_observations: list[str] = []
     monitor_thread = None
     try:
         process = subprocess.Popen(
@@ -249,6 +289,9 @@ def attempt_launch(wine: Path, prefix: Path, installer: Path, *, timeout: int, w
                     sample = sample_window_census(wine, window_probe, prefix, env)
                     if sample is not None:
                         observations.append(sample)
+                        if (native_observer is not None and sample["candidate_windows"] == 1
+                                and sample["responsiveness"] == "RESPONSIVE" and not stop_monitor.is_set()):
+                            native_observations.append(sample_native_owner(native_observer, process, env))
 
             monitor_thread = threading.Thread(target=observe, daemon=True)
             monitor_thread.start()
@@ -274,7 +317,7 @@ def attempt_launch(wine: Path, prefix: Path, installer: Path, *, timeout: int, w
     finally:
         stop_monitor.set()
         if monitor_thread is not None:
-            monitor_thread.join(timeout=16)
+            monitor_thread.join(timeout=25 if native_observer is not None else 16)
 
     max_candidate_windows = max((s["candidate_windows"] for s in observations), default=0)
     max_owned_windows = max((s["owned_windows"] for s in observations), default=0)
@@ -322,6 +365,8 @@ def attempt_launch(wine: Path, prefix: Path, installer: Path, *, timeout: int, w
         else "NO_CANDIDATE" if observations
         else "NOT_VERIFIED"
     )
+    native_state = ("INTERIOR_VARIATION" if "INTERIOR_VARIATION" in native_observations
+                    else native_observations[-1] if native_observations else "NOT_VERIFIED")
     window_evidence = (
         "CANDIDATE_WINDOW_SEEN" if max_candidate_windows > 0
         else "NO_CANDIDATE_WINDOW_OBSERVED" if observations
@@ -349,6 +394,8 @@ def attempt_launch(wine: Path, prefix: Path, installer: Path, *, timeout: int, w
         "installer_child_layered_max": child_layered_max,
         "installer_child_no_redirection_max": child_no_redirection_max,
         "installer_child_gdi": child_gdi,
+        "native_owner_observation": native_state,
+        "native_owner_samples_complete": len(native_observations),
         "macos_onscreen_pixels": "NOT_VERIFIED",
         "installation_manager_ui": "NOT_VERIFIED",
         "full_installation": "NOT_VERIFIED",
@@ -368,6 +415,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--timeout-seconds", type=int, default=90)
     parser.add_argument("--window-probe", type=Path, help="Original self-contained Win32 process/window census executable")
     parser.add_argument("--agree-disposable-prefix", action="store_true")
+    parser.add_argument("--native-observer", type=Path)
+    parser.add_argument("--agree-native-observation", action="store_true",
+                        help="Explicitly allow local in-memory direct-owner pixel variation observation")
     parser.add_argument("--launch-profile", choices=("existing", "matched-native-dxmt"), default="existing")
     args = parser.parse_args(argv)
     try:
@@ -376,7 +426,8 @@ def main(argv: list[str] | None = None) -> int:
         if installer.resolve() == output:
             raise ValueError("Refusing to overwrite installer")
         summary = verify_media(installer, args.sha256)
-        if args.wine or args.prefix or args.agree_disposable_prefix or args.window_probe or args.launch_profile != "existing":
+        if (args.wine or args.prefix or args.agree_disposable_prefix or args.window_probe
+                or args.native_observer or args.agree_native_observation or args.launch_profile != "existing"):
             if not (args.wine and args.prefix and args.agree_disposable_prefix):
                 raise ValueError("Wine launch requires wine, prefix and explicit disposable-prefix agreement")
             prefix = args.prefix.expanduser().resolve()
@@ -386,6 +437,8 @@ def main(argv: list[str] | None = None) -> int:
                 args.wine.expanduser(), prefix, installer.resolve(),
                 timeout=args.timeout_seconds, launch_profile=args.launch_profile,
                 window_probe=args.window_probe.expanduser().resolve() if args.window_probe else None,
+                native_observer=args.native_observer.expanduser() if args.native_observer else None,
+                agree_native_observation=args.agree_native_observation,
             )
             summary.update(observation)
         else:
@@ -411,7 +464,8 @@ def main(argv: list[str] | None = None) -> int:
         print("Installer child HWNDs (max):", summary["installer_child_visible_max"])
         print("Installer child GDI:", summary["installer_child_gdi"])
         print("Installer parent no-redirection (max):", summary["installer_parent_no_redirection_max"])
-        print("macOS onscreen installer pixels: NOT_VERIFIED")
+        print("Native direct-owner interior observation:", summary["native_owner_observation"])
+        print("macOS onscreen installer UI correctness: NOT_VERIFIED")
     print("SOLIDWORKS installation: NOT_VERIFIED")
     return 0 if summary["bootstrapper_process"] in {"NOT_EXECUTED", "EXIT_ZERO", "TIMEOUT"} else 1
 
