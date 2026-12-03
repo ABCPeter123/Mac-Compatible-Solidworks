@@ -1,7 +1,7 @@
-name: Synthetic native window identity differential
+name: Synthetic native window owner binding
 on:
   push:
-    branches: [experiment/stage10-native-window-identity]
+    branches: [experiment/stage10-native-owner-binding]
     paths:
       - 'probes/solidworks_installer_ui_probe.cpp'
       - 'probes/metal_window_capture.swift'
@@ -80,7 +80,7 @@ jobs:
           export WINEPREFIX="$PREFIX" WINEARCH=win64 WINEDEBUG=-all
           "$SWCOMPAT_WINE" "$PWD/build/solidworks_installer_ui_probe.exe" --self-test
           python3 -m scripts.synthetic_native_window_identity --wine "$SWCOMPAT_WINE" \
-            --probe build/solidworks_installer_ui_probe.exe --observer build/metal_window_capture \
+            --probe build/solidworks_installer_ui_probe.exe --observer build/metal_window_capture --owner-control \
             | tee "$RUNNER_TEMP/foreign-gdi-native-original.txt"
           "$RUNNER_TEMP/msxml3-wine-build/wiage/bin/wineserver" -k
           "$RUNNER_TEMP/msxml3-wine-build/wiage/bin/wineserver" -w
@@ -100,7 +100,7 @@ jobs:
           export WINEPREFIX="$PREFIX" WINEARCH=win64 WINEDEBUG=-all
           "$SWCOMPAT_WINE" "$PWD/build/solidworks_installer_ui_probe.exe" --self-test
           python3 -m scripts.synthetic_native_window_identity --wine "$SWCOMPAT_WINE" \
-            --probe build/solidworks_installer_ui_probe.exe --observer build/metal_window_capture \
+            --probe build/solidworks_installer_ui_probe.exe --observer build/metal_window_capture --owner-control \
             | tee "$RUNNER_TEMP/foreign-gdi-native-matched.txt"
       - name: Require rejected wrong identity and verified native pixels on both engines
         shell: bash
@@ -112,4 +112,7 @@ jobs:
             grep -Fxq 'SWCOMPAT_NATIVE_IDENTITY_RESULT=PASS' "$OBS"
             grep -Fxq 'SWCOMPAT_NATIVE_IDENTITY_WRONG_DIGEST=REJECTED' "$OBS"
             grep -Fxq 'SWCOMPAT_NATIVE_IDENTITY_CORRECT_DIGEST=MATCH' "$OBS"
+            grep -Fxq 'SWCOMPAT_NATIVE_OWNER_WRONG_PID=REJECTED' "$OBS"
+            grep -Fxq 'SWCOMPAT_NATIVE_OWNER_LAUNCH_PID=MATCH' "$OBS"
+            grep -Fxq 'SWCOMPAT_NATIVE_OWNER_RESULT=PASS' "$OBS"
           done
