@@ -448,7 +448,45 @@ static int foreign_control(bool native_observation = false, const wchar_t *nonce
     return 0;
 }
 
+// Direct launch fixture: the host knows the launch PID without reading
+// any process arguments, environment, or unrelated application windows.
+static int native_owner_fixture(const wchar_t *nonce) {
+    WNDCLASSW wc = {};
+    wc.lpfnWndProc = test_wndproc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"SWCompatNativeOwnerFixture";
+    HWND hwnd = RegisterClassW(&wc) ? CreateWindowW(wc.lpszClassName,
+        L"SWCOMPAT foreign GDI control", WS_OVERLAPPEDWINDOW,
+        100, 100, 360, 280, nullptr, nullptr, wc.hInstance, nullptr) : nullptr;
+    if (!hwnd) return 1;
+    ShowWindow(hwnd, SW_SHOWNORMAL);
+    UpdateWindow(hwnd);
+    DWORD owner = 0;
+    GetWindowThreadProcessId(hwnd, &owner);
+    const GdiSample own = sample_client_gdi(hwnd);
+    if (owner != GetCurrentProcessId() || own.surface != Surface::NONUNIFORM ||
+        own.direct_pixel != Surface::NONUNIFORM || !synthetic_identity(hwnd, nonce)) {
+        DestroyWindow(hwnd);
+        return 1;
+    }
+    const ULONGLONG deadline = GetTickCount64() + 30000;
+    while (GetTickCount64() < deadline && IsWindow(hwnd)) {
+        MSG msg;
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        Sleep(10);
+    }
+    if (!IsWindow(hwnd)) return 1;
+    DestroyWindow(hwnd);
+    puts("SWCOMPAT_NATIVE_OWNER_FIXTURE=COMPLETE");
+    return 0;
+}
+
 int wmain(int argc, wchar_t **argv) {
+    if (argc == 3 && std::wcscmp(argv[1], L"--native-owner-fixture") == 0)
+        return native_owner_fixture(argv[2]);
     if (argc == 2 && std::wcscmp(argv[1], L"--foreign-control") == 0) return foreign_control();
     if (argc == 2 && std::wcscmp(argv[1], L"--foreign-native-control") == 0) return foreign_control(true);
     if (argc == 3 && std::wcscmp(argv[1], L"--foreign-identity-control") == 0) return foreign_control(true, argv[2]);
