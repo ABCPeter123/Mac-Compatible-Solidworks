@@ -1,6 +1,35 @@
 # First authentic SOLIDWORKS installer test on Apple Silicon Wine
 
-## December 3: verified combined runtime, private media renewal required
+## December 3: native observation trial in progress
+
+The active integrated Stage 10 branch is `experiment/stage10-authentic-integrated` at [d631ea2](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/commit/d631ea273202c8afd2b9b09adfe65ec84529cf8d). The complete source preflight (342 tests), platform guardrails (78 tests each) and synthetic native observation controls passed. The native observer measures only coarse interior variation in an unambiguously owned native window in memory. It does not retain screenshots, titles or pixel values.
+
+[Current manual run 47171731347](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/47171731347) has passed the Windows publisher/digest check and POSIX consent guard. The Mac job 144489546704 is still running. Do not start another run while this one is active.
+
+For any subsequent justified repeat, open [Experimental verified IPD WUSA servicing on native CLR4](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/workflows/netfx481-ipd-apply-candidate-ci.yml), select the active Stage 10 branch and enable all three inputs: `try_matched_graphics_after_ipd`, `try_solidworks_after_ipd`, and `observe_installer_native_pixels`. The third input explicitly authorizes the bounded native pixel diagnostic and defaults to false. Use a valid private URL and the exact original SHA-256. See [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md) for the latest run status; this runbook is not a live checkpoint.
+
+### Interpret the genuine native observation correctly
+
+| Result | Meaning / next action |
+| --- | --- |
+| INTERIOR_VARIATION | Native graphical variation observed for the direct launch PID; does not verify correct installer controls or interactivity. Prepare authorized interactive installation on a persistent Mac prefix. |
+| NO_INTERIOR_VARIATION | No variation at the bounded sample points; do not conclude the UI is blank. Check the sampling limitation and timing. |
+| NO_DIRECT_OWNER_WINDOW / AMBIGUOUS | Direct ownership or uniqueness not established. Do not capture other windows; independently establish descendant ownership or use local visual verification. |
+| PERMISSION_UNAVAILABLE / CAPTURE_FAILED / OWNER_CHANGED / INCONCLUSIVE_ALPHA / other failure | Native observation inconclusive; investigate the specific diagnostic failure rather than patching the installer blindly. |
+| NOT_VERIFIED | No qualifying observation, or the option was not enabled; examine prerequisite and launch evidence. |
+
+The Win32 census and native owner observation are complementary, not an exact HWND-to-native-window proof. A controlled timeout and a responsive HWND are not installation completion. No serial, EULA acceptance or activation is automated.
+
+### Stage 11 preparation
+
+1. Obtain the legitimately entitled complete installation directory, not merely the bootstrapper. Use the existing offline media scanner (see [INSTALLER_MEDIA_PREFLIGHT.md](INSTALLER_MEDIA_PREFLIGHT.md)) to determine whether the Installation Manager entrypoint and public prerequisite filenames are present. Do not upload full vendor media to public CI or reuse it via GitHub cache.
+2. Run the original Installation Manager interactively in a persistent, separately authorized Wine prefix on Apple Silicon. Do not install component MSIs independently in place of the official manager. Enter licensing information and accept terms only through the official product UI when authorized.
+3. Record the actual selected release, installation completion state, original MSI transaction outcomes, required component presence and loadability, and post-restart persistence. A registry key or a successful process exit alone is insufficient. Investigate specific original package/API failures before expanding patches.
+4. Verify the installed product executable and registration survive a Wine restart, without starting licensed CAD operation until the Stage 12 activation/startup test is separately authorized.
+
+Hosted CI's temporary prefix and current 120-second first-launch observation cannot demonstrate persistent full installation. Keep Stage 11 blocked until actual installation evidence exists. This plan does not assume any specific component failure.
+
+## Historical December 3: verified combined runtime, expired private URL
 
 [Stage 9 integration 46989307469](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/46989307469) passed the complete matched native CLR4.8.1, WinForms/WPF, DXMT graphics and original signed WebView2 controls in one disposable Apple Silicon prefix. The new Stage 10 branch is `experiment/stage10-authentic-integrated` at a7a855d. Its 338-test source preflight and synthetic installer guardrails passed. The first explicit licensed dispatch [47008309507](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/47008309507) failed before download on Windows job 143919279592 with `PRESIGNED_URL_EXPIRED`; POSIX prerequisites passed, Mac was skipped. No compatibility failure was established.
 
@@ -26,7 +55,7 @@ still uses a bounded package-local resource/prerequisite graph.
 
 [Run 46082976493](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/46082976493) passed the complete integrated test on Wiage 11.13 / Apple Silicon macOS 26. Official WebView2 installed with full Win32 exit zero before CLR servicing. The browser remained READY after Wine shutdown, restart, original CLR4 setup and 4.8.1 IPD servicing. All ten native CAD prerequisite controls and native Win32 GDI passed. DOM, Canvas and CSS layout passed; browser screenshot/window pixels remain unverified. The native framework candidate is not strict CBS equivalence.
 
-The integrated workflow is now on `main`. Open [Experimental verified IPD WUSA servicing on native CLR4](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/workflows/netfx481-ipd-apply-candidate-ci.yml), click **Run workflow**, select `main`, enable `try_solidworks_after_ipd`, and run it. Configure the private, unexpired installer URL and exact SHA-256 secrets below before starting. A failed media fetch, mismatched digest, invalid original publisher signature, unverified framework, or nonzero/timeout WebView2 installer blocks the licensed launch. A diagnostic timeout recovery never satisfies that strict installer gate. Ordinary PR validation cannot fetch licensed media.
+Historical November route (not the current Stage 10 workflow): the integrated workflow was on `main`. Open [Experimental verified IPD WUSA servicing on native CLR4](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/workflows/netfx481-ipd-apply-candidate-ci.yml), click **Run workflow**, select `main`, enable `try_solidworks_after_ipd`, and run it. Configure the private, unexpired installer URL and exact SHA-256 secrets below before starting. A failed media fetch, mismatched digest, invalid original publisher signature, unverified framework, or nonzero/timeout WebView2 installer blocks the licensed launch. A diagnostic timeout recovery never satisfies that strict installer gate. Ordinary PR validation cannot fetch licensed media.
 
 The manual run executes the unchanged bootstrapper with process-local native CLR overrides, only after the live same-prefix runtime controls. It produces fixed sanitized window/process evidence; it does not enter a serial, accept terms, activate, or install the full CAD product automatically.
 
@@ -50,7 +79,7 @@ The repository is **public**. Never commit SOLIDWORKS installation media, instal
 4. Open repository **Settings > Secrets and variables > Actions > New repository secret**. Create:
    - `SWCOMPAT_INSTALLER_URL`: the temporary HTTPS download link.
    - `SWCOMPAT_INSTALLER_SHA256`: the exact locally calculated 64-character SHA-256.
-5. Open **Actions > Experimental verified IPD WUSA servicing on native CLR4**, choose **Run workflow** on `experiment/stage10-authentic-integrated`, and enable both `try_matched_graphics_after_ipd` and `try_solidworks_after_ipd`. The older `main` route is a historical pre-matched-graphics comparison.
+5. Open **Actions > Experimental verified IPD WUSA servicing on native CLR4**, choose **Run workflow** on `experiment/stage10-authentic-integrated`, and enable `try_matched_graphics_after_ipd`, `try_solidworks_after_ipd`, and `observe_installer_native_pixels` for an explicitly authorized native observation trial. The older `main` route is a historical pre-matched-graphics comparison.
 
 You can delete both secrets and private storage object after testing. The workflow never exposes the signed URL, uploads binary bytes or captures screenshot/log data. Only sanitized JSON diagnostics are uploaded.
 
