@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts.solidworks_bootstrap_trial import (
-    SENTINEL, attempt_launch, launch_environment, validate_prefix, verify_media,
+    SENTINEL, attempt_launch, launch_environment, sample_native_owner, validate_prefix, verify_media,
 )
 
 synthetic_pe = runpy.run_path("tests/test_installer_media_preflight.py")["synthetic_pe"]
@@ -69,6 +69,46 @@ class LaunchEnvironmentTests(unittest.TestCase):
     def test_unknown_profile_rejected(self):
         with self.assertRaises(ValueError):
             launch_environment({}, Path("/fixture-prefix"), "arbitrary")
+
+
+class NativeOwnerObservationTests(unittest.TestCase):
+    def test_fixed_status_and_private_pid_pipe(self):
+        from unittest.mock import Mock
+        process = Mock(pid=42)
+        process.poll.return_value = None
+        with patch("scripts.solidworks_bootstrap_trial.subprocess.run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, b"SWCOMPAT_OWNER_CAPTURE=INTERIOR_VARIATION\n")
+            self.assertEqual(sample_native_owner(Path("observer"), process, {}), "INTERIOR_VARIATION")
+            self.assertEqual(run.call_args.kwargs["input"], b"42\n")
+            self.assertEqual(run.call_args.args[0], ["observer"])
+
+    def test_reject_unexpected_or_duplicate_output(self):
+        from unittest.mock import Mock
+        process = Mock(pid=42)
+        process.poll.return_value = None
+        with patch("scripts.solidworks_bootstrap_trial.subprocess.run") as run:
+            for output in (b"private raw data", b"SWCOMPAT_OWNER_CAPTURE=INTERIOR_VARIATION\nSWCOMPAT_OWNER_CAPTURE=INTERIOR_VARIATION"):
+                run.return_value = subprocess.CompletedProcess([], 0, output)
+                self.assertEqual(sample_native_owner(Path("observer"), process, {}), "UNEXPECTED_OUTPUT")
+
+    def test_exited_process_never_yields_evidence(self):
+        from unittest.mock import Mock
+        process = Mock(pid=42)
+        process.poll.side_effect = [None, 0]
+        with patch("scripts.solidworks_bootstrap_trial.subprocess.run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, b"SWCOMPAT_OWNER_CAPTURE=INTERIOR_VARIATION")
+            self.assertEqual(sample_native_owner(Path("observer"), process, {}), "PROCESS_EXITED")
+
+    def test_capture_requires_explicit_agreement(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            exe, _ = media_in(root)
+            prefix = prefix_in(root)
+            with patch("scripts.solidworks_bootstrap_trial.subprocess.Popen") as popen:
+                with self.assertRaises(ValueError):
+                    attempt_launch(Path(sys.executable), prefix, exe, timeout=12,
+                                   native_observer=Path(sys.executable))
+                popen.assert_not_called()
 
 
 class MediaTests(unittest.TestCase):
