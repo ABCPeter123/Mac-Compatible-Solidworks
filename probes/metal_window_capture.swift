@@ -12,21 +12,29 @@ import CryptoKit
     }
     @MainActor static func main() async {
         let args = Array(CommandLine.arguments.dropFirst())
-        guard args.isEmpty || args == ["--native-control"] || args == ["--browser-control"] || args == ["--child-control"] || args == ["--child-scale-control"] || args == ["--foreign-gdi-control"] || args == ["--foreign-identity-control"] else { emit("SWCOMPAT_NATIVE_WINDOW=CAPTURE_FAILED"); return }
-        let identity = args == ["--foreign-identity-control"]
+        guard args.isEmpty || args == ["--native-control"] || args == ["--browser-control"] || args == ["--child-control"] || args == ["--child-scale-control"] || args == ["--foreign-gdi-control"] || args == ["--foreign-identity-control"] || args == ["--foreign-owner-control"] else { emit("SWCOMPAT_NATIVE_WINDOW=CAPTURE_FAILED"); return }
+        let ownerControl = args == ["--foreign-owner-control"]
+        let identity = args == ["--foreign-identity-control"] || ownerControl
         let foreignGdi = args == ["--foreign-gdi-control"] || identity
         var challenge: (String, String)? = nil
+        var expectedOwner: Int32? = nil
         if identity {
             // Private pipe only. Never print either nonce or digest.
-            guard let line = readLine(), line.utf8.count == 97 else {
+            guard let line = readLine(), line.utf8.count <= 108 else {
                 emit("SWCOMPAT_NATIVE_WINDOW=IDENTITY_INVALID"); return
             }
             let parts = line.split(separator: ":", omittingEmptySubsequences: false)
-            guard parts.count == 2, parts[0].count == 32, parts[1].count == 64,
-                  parts.allSatisfy({ $0.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) } }) else {
+            guard parts.count == (ownerControl ? 3 : 2), parts[0].count == 32, parts[1].count == 64,
+                  parts.prefix(2).allSatisfy({ $0.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) } }) else {
                 emit("SWCOMPAT_NATIVE_WINDOW=IDENTITY_INVALID"); return
             }
             challenge = (String(parts[0]), String(parts[1]))
+            if ownerControl {
+                guard let pid = Int32(parts[2]), pid > 1 else {
+                    emit("SWCOMPAT_NATIVE_WINDOW=IDENTITY_INVALID"); return
+                }
+                expectedOwner = pid
+            }
         }
         let browser = args == ["--browser-control"]
         let scaledChild = args == ["--child-scale-control"]
@@ -64,8 +72,11 @@ import CryptoKit
                     emit("SWCOMPAT_NATIVE_WINDOW=IDENTITY_MISMATCH"); return
                 }
                 if windows.count == 1 {
-                    seen = true
                     let window = windows[0]
+                    if let pid = expectedOwner, window.owningApplication?.processID != pid {
+                        emit("SWCOMPAT_NATIVE_WINDOW=OWNER_MISMATCH"); return
+                    }
+                    seen = true
                     if !attemptedCapture { emit("SWCOMPAT_CAPTURE_STAGE=WINDOW_FOUND"); attemptedCapture = true }
                     let filter = SCContentFilter(desktopIndependentWindow: window)
                     let config = SCStreamConfiguration()
