@@ -360,7 +360,7 @@ static const char *surface_name(Surface surface) {
     return surface == Surface::NONUNIFORM ? "NONUNIFORM" :
            surface == Surface::UNIFORM ? "UNIFORM" : "READBACK_FAILED";
 }
-static int foreign_control() {
+static int foreign_control(bool native_observation = false) {
     wchar_t exe[MAX_PATH] = {};
     const DWORD len = GetModuleFileNameW(nullptr, exe, MAX_PATH);
     if (!len || len >= MAX_PATH) return 1;
@@ -396,6 +396,13 @@ static int foreign_control() {
                 std::printf("SWCOMPAT_FOREIGN_GDI_STAGE=%s\n", failure_name(sample.failure));
                 puts("SWCOMPAT_FOREIGN_GDI_OWN_REFERENCE=PASS");
                 complete = true;
+                // Keep the same painted child alive for independent native
+                // capture; ordinary Windows reference retains immediate cleanup.
+                if (native_observation) {
+                    std::fflush(stdout);
+                    Sleep(15000);
+                    complete = IsWindow(lookup.hwnd) && responds_to_null(lookup.hwnd);
+                }
                 PostMessageW(lookup.hwnd, WM_CLOSE, 0, 0);
             }
         }
@@ -416,6 +423,7 @@ static int foreign_control() {
 
 int wmain(int argc, wchar_t **argv) {
     if (argc == 2 && std::wcscmp(argv[1], L"--foreign-control") == 0) return foreign_control();
+    if (argc == 2 && std::wcscmp(argv[1], L"--foreign-native-control") == 0) return foreign_control(true);
     if (argc == 3 && std::wcscmp(argv[1], L"--foreign-fixture") == 0) return foreign_fixture(argv[2]);
     if (argc == 2 && std::wcscmp(argv[1], L"--self-test") == 0) return self_test();
     if (argc != 1) return 2;
