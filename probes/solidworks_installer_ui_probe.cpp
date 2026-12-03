@@ -7,6 +7,7 @@
  */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <bcrypt.h>
 #include <tlhelp32.h>
 #include <cstdio>
 #include <cwchar>
@@ -360,7 +361,33 @@ static const char *surface_name(Surface surface) {
     return surface == Surface::NONUNIFORM ? "NONUNIFORM" :
            surface == Surface::UNIFORM ? "UNIFORM" : "READBACK_FAILED";
 }
-static int foreign_control(bool native_observation = false) {
+// Synthetic-only challenge. Never enable this for a vendor HWND.
+static bool synthetic_identity(HWND hwnd, const wchar_t *nonce) {
+    if (!nonce || std::wcslen(nonce) != 32) return false;
+    for (const wchar_t *p = nonce; *p; ++p)
+        if (!((*p >= L'0' && *p <= L'9') || (*p >= L'a' && *p <= L'f'))) return false;
+    wchar_t title[128] = {};
+    const int count = GetWindowTextW(hwnd, title, 128);
+    if (count <= 0 || count >= 127 ||
+        std::wcscmp(title, L"SWCOMPAT foreign GDI control") != 0) return false;
+    std::wstring input = std::wstring(nonce) + L"|" + title;
+    unsigned char digest[32] = {};
+    BCRYPT_ALG_HANDLE alg = nullptr;
+    if (BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) != 0)
+        return false;
+    const NTSTATUS result = BCryptHash(alg, nullptr, 0,
+        reinterpret_cast<PUCHAR>(input.data()),
+        static_cast<ULONG>(input.size() * sizeof(wchar_t)), digest, sizeof(digest));
+    BCryptCloseAlgorithmProvider(alg, 0);
+    if (result != 0) return false;
+    // Consumed exclusively through a local pipe, never forwarded to CI logs.
+    std::printf("SWCOMPAT_SYNTHETIC_IDENTITY=");
+    for (unsigned char b : digest) std::printf("%02x", static_cast<unsigned int>(b));
+    puts("");
+    std::fflush(stdout);
+    return true;
+}
+static int foreign_control(bool native_observation = false, const wchar_t *nonce = nullptr) {
     wchar_t exe[MAX_PATH] = {};
     const DWORD len = GetModuleFileNameW(nullptr, exe, MAX_PATH);
     if (!len || len >= MAX_PATH) return 1;
@@ -395,13 +422,13 @@ static int foreign_control(bool native_observation = false) {
                 std::printf("SWCOMPAT_FOREIGN_GDI_DIRECT=%s\n", surface_name(sample.direct_pixel));
                 std::printf("SWCOMPAT_FOREIGN_GDI_STAGE=%s\n", failure_name(sample.failure));
                 puts("SWCOMPAT_FOREIGN_GDI_OWN_REFERENCE=PASS");
-                complete = true;
+                complete = !nonce || synthetic_identity(lookup.hwnd, nonce);
                 // Keep the same painted child alive for independent native
                 // capture; ordinary Windows reference retains immediate cleanup.
                 if (native_observation) {
                     std::fflush(stdout);
                     Sleep(15000);
-                    complete = IsWindow(lookup.hwnd) && responds_to_null(lookup.hwnd);
+                    complete = complete && IsWindow(lookup.hwnd) && responds_to_null(lookup.hwnd);
                 }
                 PostMessageW(lookup.hwnd, WM_CLOSE, 0, 0);
             }
@@ -424,6 +451,7 @@ static int foreign_control(bool native_observation = false) {
 int wmain(int argc, wchar_t **argv) {
     if (argc == 2 && std::wcscmp(argv[1], L"--foreign-control") == 0) return foreign_control();
     if (argc == 2 && std::wcscmp(argv[1], L"--foreign-native-control") == 0) return foreign_control(true);
+    if (argc == 3 && std::wcscmp(argv[1], L"--foreign-identity-control") == 0) return foreign_control(true, argv[2]);
     if (argc == 3 && std::wcscmp(argv[1], L"--foreign-fixture") == 0) return foreign_fixture(argv[2]);
     if (argc == 2 && std::wcscmp(argv[1], L"--self-test") == 0) return self_test();
     if (argc != 1) return 2;
