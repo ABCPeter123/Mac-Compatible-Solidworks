@@ -279,7 +279,40 @@ static int self_test() {
     return 0;
 }
 
+// Self-authored native observer fixture only; never modifies vendor windows.
+static int owner_capture_fixture() {
+    WNDCLASSW wc = {};
+    wc.lpfnWndProc = test_wndproc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"SWCompatOwnerCaptureFixture";
+    HWND hwnd = RegisterClassW(&wc) ? CreateWindowW(wc.lpszClassName,
+        L"SWCOMPAT owner capture fixture", WS_OVERLAPPEDWINDOW,
+        100, 100, 360, 280, nullptr, nullptr, wc.hInstance, nullptr) : nullptr;
+    if (!hwnd) return 1;
+    ShowWindow(hwnd, SW_SHOWNORMAL);
+    UpdateWindow(hwnd);
+    DWORD owner = 0;
+    GetWindowThreadProcessId(hwnd, &owner);
+    if (owner != GetCurrentProcessId()) { DestroyWindow(hwnd); return 1; }
+    puts("SWCOMPAT_OWNER_FIXTURE=READY");
+    std::fflush(stdout);
+    const ULONGLONG deadline = GetTickCount64() + 20000;
+    while (GetTickCount64() < deadline && IsWindow(hwnd)) {
+        MSG msg;
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        Sleep(10);
+    }
+    if (!IsWindow(hwnd)) return 1;
+    DestroyWindow(hwnd);
+    return 0;
+}
+
 int wmain(int argc, wchar_t **argv) {
+    if (argc == 2 && std::wcscmp(argv[1], L"--owner-capture-fixture") == 0)
+        return owner_capture_fixture();
     if (argc == 2 && std::wcscmp(argv[1], L"--self-test") == 0) return self_test();
     if (argc != 1) return 2;
     HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
