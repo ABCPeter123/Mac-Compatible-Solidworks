@@ -47,7 +47,11 @@ import CryptoKit
         while ProcessInfo.processInfo.systemUptime < deadline {
             do {
                 let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-                let windows = content.windows.filter { window in
+                let exactWindows = content.windows.filter { $0.title == title }
+                if identity && exactWindows.count > 1 {
+                    emit("SWCOMPAT_NATIVE_WINDOW=IDENTITY_AMBIGUOUS"); return
+                }
+                let windows = exactWindows.filter { window in
                     // This branch remains restricted to our exact synthetic title.
                     // No proprietary titles or arbitrary desktop windows are captured.
                     guard window.title == title else { return false }
@@ -56,8 +60,8 @@ import CryptoKit
                     let observed = SHA256.hash(data: data).map { String(format: "%02x", Int($0)) }.joined()
                     return observed == digest
                 }
-                if identity && windows.count > 1 {
-                    emit("SWCOMPAT_NATIVE_WINDOW=IDENTITY_AMBIGUOUS"); return
+                if identity && exactWindows.count == 1 && windows.isEmpty {
+                    emit("SWCOMPAT_NATIVE_WINDOW=IDENTITY_MISMATCH"); return
                 }
                 if windows.count == 1 {
                     seen = true
