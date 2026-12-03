@@ -26,6 +26,9 @@ MAX_INSTALLER_BYTES = 450 * 1024 * 1024
 MIN_INSTALLER_BYTES = 8 * 1024 * 1024
 DIGEST = re.compile(r"[0-9a-fA-F]{64}\Z")
 TERMINATIONS = {"EXIT_ZERO", "EXIT_NONZERO", "TIMEOUT", "PROCESS_ERROR"}
+PROBE_TRANSPORTS = {"COMPLETE", "HOST_TIMEOUT", "HOST_START_FAILED",
+                    "OUTPUT_LIMIT", "PROCESS_NONZERO", "PROCESS_SIGNAL",
+                    "MARKERS_INCOMPLETE", "NOT_RECORDED"}
 
 
 def verify_installer(installer: Path, sha256_file: Path) -> str:
@@ -70,13 +73,25 @@ def probe(wine: Path, exe: Path, env: dict[str, str], timeout_seconds: int = 75)
                 timeout=timeout_seconds, check=False,
             )
             returncode = run.returncode
-        except (subprocess.TimeoutExpired, OSError):
-            returncode = 124
+        except subprocess.TimeoutExpired:
+            return {**probe_summary("", 1), "probe_transport": "HOST_TIMEOUT"}
+        except OSError:
+            return {**probe_summary("", 1), "probe_transport": "HOST_START_FAILED"}
         log.seek(0)
         raw = log.read(MAX_BYTES + 1)
     if len(raw) > MAX_BYTES:
-        return probe_summary("", 1)
-    return probe_summary(raw.decode("utf-8", errors="replace"), returncode)
+        return {**probe_summary("", 1), "probe_transport": "OUTPUT_LIMIT"}
+    report = probe_summary(raw.decode("utf-8", errors="replace"), returncode)
+    # Diagnostic only: never promote incomplete output to a complete probe.
+    if returncode < 0:
+        state = "PROCESS_SIGNAL"
+    elif returncode != 0:
+        state = "PROCESS_NONZERO"
+    elif report["probe_result"] == "COMPLETE":
+        state = "COMPLETE"
+    else:
+        state = "MARKERS_INCOMPLETE"
+    return {**report, "probe_transport": state}
 
 
 def run_installer(
@@ -143,6 +158,10 @@ def run_installer_win32(wine: Path, prefix: Path, installer: Path, launcher: Pat
 def snapshot(report: dict) -> dict:
     return {
         "probe_result": report["probe_result"],
+        "probe_transport": (report.get("probe_transport")
+                            if isinstance(report.get("probe_transport"), str)
+                            and report["probe_transport"] in PROBE_TRANSPORTS
+                            else "NOT_RECORDED"),
         "runtime_discovery": report["runtime_discovery"],
         "environment_creation": report["environment_creation"],
         "controller_creation": report["controller_creation"],
@@ -249,6 +268,8 @@ def main(argv: list[str] | None = None) -> int:
     print("WebView2 installer exit code:", result["installer_exit_code"])
     print("WebView2 environment HRESULT:", result["after"]["environment_hresult"])
     print("WebView2 controller HRESULT:", result["after"]["controller_hresult"])
+    print("WebView2 before probe transport:", result["before"]["probe_transport"])
+    print("WebView2 after probe transport:", result["after"]["probe_transport"])
     print("Browser discovered before:", result["before"]["runtime_discovery"])
     print("Browser discovered after:", result["after"]["runtime_discovery"])
     print("Environment after:", result["after"]["environment_creation"])
