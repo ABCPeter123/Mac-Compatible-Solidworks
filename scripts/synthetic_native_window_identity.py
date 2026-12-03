@@ -7,6 +7,7 @@ import os
 import queue
 import re
 import secrets
+import select
 import signal
 import subprocess
 import threading
@@ -25,10 +26,12 @@ MARKERS = {
 }
 
 
-def observe(observer: Path, nonce: str, digest: str, expected: str) -> None:
+def observe(observer: Path, nonce: str, digest: str, expected: str, *, owner: int | None = None) -> None:
+    mode = "--foreign-identity-control" if owner is None else "--foreign-owner-control"
+    challenge = f"{nonce}:{digest}" if owner is None else f"{nonce}:{digest}:{owner}"
     run = subprocess.run(
-        [str(observer), "--foreign-identity-control"],
-        input=f"{nonce}:{digest}\n".encode("ascii"), stdout=subprocess.PIPE,
+        [str(observer), mode],
+        input=(challenge + "\n").encode("ascii"), stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL, timeout=12, check=False,
     )
     if run.returncode or len(run.stdout) > 8192:
@@ -104,13 +107,57 @@ def run_control(wine: Path, probe: Path, observer: Path) -> None:
                 pass
 
 
+def run_owner_control(wine: Path, probe: Path, observer: Path) -> None:
+    nonce = secrets.token_hex(16)
+    digest = hashlib.sha256(
+        (nonce + "|SWCOMPAT foreign GDI control").encode("utf-16-le")
+    ).hexdigest()
+    proc = subprocess.Popen(
+        [str(wine), str(probe), "--native-owner-fixture", nonce],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    try:
+        assert proc.stdout is not None
+        if not select.select([proc.stdout], [], [], 25)[0]:
+            raise ValueError("Owner fixture readiness timed out")
+        ready = proc.stdout.readline(256)
+        if ready.strip() != f"SWCOMPAT_SYNTHETIC_IDENTITY={digest}".encode("ascii") or proc.poll() is not None:
+            raise ValueError("Owner fixture did not establish Win32 identity")
+        # Our Python process is live and distinct from the launched Wine process.
+        # Require rejection of that unrelated native owner before any pixel request.
+        observe(observer, nonce, digest, "OWNER_MISMATCH", owner=os.getpid())
+        print("SWCOMPAT_NATIVE_OWNER_WRONG_PID=REJECTED", flush=True)
+        observe(observer, nonce, digest, "MATCH", owner=proc.pid)
+        if proc.poll() is not None:
+            raise ValueError("Launched process exited during observation")
+        print("SWCOMPAT_NATIVE_OWNER_LAUNCH_PID=MATCH", flush=True)
+        rest, _ = proc.communicate(timeout=40)
+        if proc.returncode != 0 or rest.strip() != b"SWCOMPAT_NATIVE_OWNER_FIXTURE=COMPLETE":
+            raise ValueError("Owner fixture did not complete")
+    finally:
+        if proc.poll() is None:
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait(timeout=5)
+            except ProcessLookupError:
+                pass
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("wine", "probe", "observer"):
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--owner-control", action="store_true")
     args = parser.parse_args()
     try:
         run_control(args.wine.resolve(), args.probe.resolve(), args.observer.resolve())
+        if args.owner_control:
+            run_owner_control(args.wine.resolve(), args.probe.resolve(), args.observer.resolve())
+            print("SWCOMPAT_NATIVE_OWNER_RESULT=PASS")
     except (OSError, ValueError, subprocess.SubprocessError, queue.Empty):
         print("SWCOMPAT_NATIVE_IDENTITY_RESULT=FAIL")
         return 1
