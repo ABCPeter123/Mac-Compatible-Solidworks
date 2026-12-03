@@ -114,6 +114,11 @@ on:
         type: boolean
         required: false
         default: false
+      start_without_msync:
+        description: 'Use independently verified MSYNC-disabled startup in isolated matched integration only'
+        type: boolean
+        required: false
+        default: false
       observe_installer_native_pixels:
         description: 'Explicit in-memory native direct-owner pixel variation diagnostic; integrated manual trial only'
         type: boolean
@@ -356,6 +361,27 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Validate isolated MSYNC-disabled startup request
+        if: inputs.start_without_msync
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = ABCPeter123/Mac-Compatible-Solidworks
+          test "${{ inputs.try_matched_graphics_after_ipd }}" = true
+          test "${{ inputs.try_481_ipd_apply_candidate }}" = true
+          test "${{ inputs.try_webview2_after_ipd }}" = true
+          test "${{ inputs.wine_baseline }}" = wiage-11.13
+          test "${{ inputs.use_macos26_runner }}" = true
+          case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
+            push:refs/heads/experiment/stage10-msync-disabled-integration)
+              test "${{ inputs.try_solidworks_after_ipd }}" = false
+              test "${{ inputs.observe_installer_native_pixels }}" = false
+              ;;
+            workflow_dispatch:refs/heads/experiment/stage10-authentic-integrated)
+              test "${{ inputs.try_solidworks_after_ipd }}" = true
+              ;;
+            *) echo "Unsupported MSYNC startup experiment"; exit 1 ;;
+          esac
       - name: Validate native observation consent and scope
         if: inputs.observe_installer_native_pixels
         shell: bash
@@ -377,7 +403,11 @@ jobs:
             workflow_dispatch) ;;
             push)
               test "$GITHUB_REPOSITORY" = ABCPeter123/Mac-Compatible-Solidworks
-              test "$GITHUB_REF" = refs/heads/experiment/ipd-stage9-integration
+              if [ "${{ inputs.start_without_msync }}" = true ]; then
+                test "$GITHUB_REF" = refs/heads/experiment/stage10-msync-disabled-integration
+              else
+                test "$GITHUB_REF" = refs/heads/experiment/ipd-stage9-integration
+              fi
               ;;
             *) echo "Unsupported integration event"; exit 1 ;;
           esac
@@ -1493,6 +1523,7 @@ jobs:
         shell: bash
         env:
           SWCOMPAT_WINE_BASELINE: ${{ inputs.wine_baseline }}
+          SWCOMPAT_START_WITHOUT_MSYNC: ${{ inputs.start_without_msync }}
         run: |
           set -euo pipefail
           if [[ "$SWCOMPAT_WINE_BASELINE" == "wiage-11.13" ]]; then
@@ -1503,12 +1534,17 @@ jobs:
             # The fork also explicitly documents WINEMSYNC=1 for both its
             # client and wineserver. Apply only to this experimental engine.
             export MAGE_BACKGROUND_EXE=rundll32.exe:services.exe:explorer.exe:conhost.exe
-            export WINEMSYNC=1
+            if [[ "$SWCOMPAT_START_WITHOUT_MSYNC" == true ]]; then
+              export WINEMSYNC=0
+            else
+              export WINEMSYNC=1
+            fi
             echo "MAGE_BACKGROUND_EXE=$MAGE_BACKGROUND_EXE" >> "$GITHUB_ENV"
-            echo "WINEMSYNC=1" >> "$GITHUB_ENV"
+            echo "WINEMSYNC=$WINEMSYNC" >> "$GITHUB_ENV"
+            echo "Original integrated prefix synchronization: WINEMSYNC=$WINEMSYNC"
             BOOT_TIMEOUT=120
             BOOTSTRAP_OVERRIDE=(--skip-bootstrap-mono-gecko)
-            echo "Original CLR4 Wiage Wineboot environment: BACKGROUND_HELPERS_MSYNC_SKIP_MONO_GECKO"
+            echo "Original CLR4 Wiage Wineboot environment: BACKGROUND_HELPERS_SYNC_PROFILE_SKIP_MONO_GECKO"
           else
             BOOT_TIMEOUT=240
             BOOTSTRAP_OVERRIDE=()
@@ -1625,6 +1661,7 @@ jobs:
         env:
           SWCOMPAT_WIN7_SETUP: ${{ inputs.win7_setup }}
           SWCOMPAT_IPD_SYNC_RETRY: ${{ inputs.try_481_ipd_apply_candidate }}
+          SWCOMPAT_START_WITHOUT_MSYNC: ${{ inputs.start_without_msync }}
           SWCOMPAT_RETRY_WINE_BASELINE: ${{ inputs.wine_baseline }}
           SWCOMPAT_WEBVIEW2_FIRST: ${{ inputs.try_481_ipd_apply_candidate && (inputs.try_webview2_after_ipd || (github.event_name == 'workflow_dispatch' && inputs.try_solidworks_after_ipd)) }}
         run: |
@@ -1650,11 +1687,17 @@ jobs:
           # Set the environment before *any* new prefix process, and retain it
           # for later servicing, rather than mixing server/client backends.
           if [[ "$SWCOMPAT_IPD_SYNC_RETRY" == "true" && "$SWCOMPAT_RETRY_WINE_BASELINE" == "wiage-11.13" ]]; then
-            test "${WINEMSYNC:-}" = "1"
-            export WINEMSYNC=0
-            echo "WINEMSYNC=0" >> "$GITHUB_ENV"
-            echo "Original CLR4 IPD fresh retry synchronization: MSYNC_DISABLED"
-            echo "## CLR4 fresh retry: MSYNC_DISABLED (experimental)" >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$SWCOMPAT_START_WITHOUT_MSYNC" == true ]]; then
+              test "${WINEMSYNC:-}" = "0"
+              echo "Original CLR4 IPD fresh retry synchronization: MSYNC_DISABLED_RETAINED"
+              echo "## CLR4 fresh retry: MSYNC_DISABLED_RETAINED (experimental)" >> "$GITHUB_STEP_SUMMARY"
+            else
+              test "${WINEMSYNC:-}" = "1"
+              export WINEMSYNC=0
+              echo "WINEMSYNC=0" >> "$GITHUB_ENV"
+              echo "Original CLR4 IPD fresh retry synchronization: MSYNC_DISABLED"
+              echo "## CLR4 fresh retry: MSYNC_DISABLED (experimental)" >> "$GITHUB_STEP_SUMMARY"
+            fi
           fi
 
           # Reuse the canonical prefix path for all downstream gate checks.
