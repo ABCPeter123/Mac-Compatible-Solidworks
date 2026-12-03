@@ -1,5 +1,12 @@
 # First authentic SOLIDWORKS installer test on Apple Silicon Wine
 
+## December 3: verified combined runtime, private media renewal required
+
+[Stage 9 integration 46989307469](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/46989307469) passed the complete matched native CLR4.8.1, WinForms/WPF, DXMT graphics and original signed WebView2 controls in one disposable Apple Silicon prefix. The new Stage 10 branch is `experiment/stage10-authentic-integrated` at a7a855d. Its 338-test source preflight and synthetic installer guardrails passed. The first explicit licensed dispatch [47008309507](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/47008309507) failed before download on Windows job 143919279592 with `PRESIGNED_URL_EXPIRED`; POSIX prerequisites passed, Mac was skipped. No compatibility failure was established.
+
+Renew only the private `SWCOMPAT_INSTALLER_URL` secret if the same original file is still in private R2 storage. Keep the existing SHA-256 unchanged. Generate a short-lived URL with enough time for the complete integration and both downloads (for example, 24 hours); verify the GET and digest locally before setting the secret. Do not put it in a repository file, workflow input or chat. Once renewed, the already authorized failed workflow jobs can be retried on the same verified source commit; alternatively dispatch the workflow on the Stage 10 branch with **both** `try_matched_graphics_after_ipd` and `try_solidworks_after_ipd` enabled. Do not select main for this combined trial. Private launch remains manual and original signature/hash verification remains mandatory.
+
+
 ## November 27: native Microsoft .NET 4.8.1 milestone
 
 Three independent Apple Silicon Wine IPD servicing trials have demonstrated
@@ -43,7 +50,7 @@ The repository is **public**. Never commit SOLIDWORKS installation media, instal
 4. Open repository **Settings > Secrets and variables > Actions > New repository secret**. Create:
    - `SWCOMPAT_INSTALLER_URL`: the temporary HTTPS download link.
    - `SWCOMPAT_INSTALLER_SHA256`: the exact locally calculated 64-character SHA-256.
-5. Open **Actions > Experimental verified IPD WUSA servicing on native CLR4**, choose **Run workflow** on `main`, and enable `try_solidworks_after_ipd`. This is the integrated runtime route. The earlier standalone first-launch workflow remains a historical comparison.
+5. Open **Actions > Experimental verified IPD WUSA servicing on native CLR4**, choose **Run workflow** on `experiment/stage10-authentic-integrated`, and enable both `try_matched_graphics_after_ipd` and `try_solidworks_after_ipd`. The older `main` route is a historical pre-matched-graphics comparison.
 
 You can delete both secrets and private storage object after testing. The workflow never exposes the signed URL, uploads binary bytes or captures screenshot/log data. Only sanitized JSON diagnostics are uploaded.
 
@@ -69,7 +76,7 @@ Generate a **new** signed GET URL for the confirmed key and endpoint:
 ```powershell
 $url = aws s3 presign "s3://$bucket/$key" `
   --endpoint-url $endpoint --profile swcompat-r2 `
-  --region auto --expires-in 21600
+  --region auto --expires-in 86400
 ```
 
 Verify the actual executable transfer *on your computer* **before** storing the URL in GitHub. This avoids repeatedly starting a CI job for a broken link:
@@ -86,7 +93,7 @@ try {
 
 Confirm the calculated hash matches the original installer SHA-256. Never paste the signed `$url`, R2 credentials, installer, or personal license number into a public GitHub issue, commit, or chat.
 
-Update the `SWCOMPAT_INSTALLER_URL` value in **Settings → Secrets and variables → Actions**: delete the existing secret and recreate it with the new complete signed URL, or edit it if GitHub provides that control. Do **not** change `SWCOMPAT_INSTALLER_SHA256` unless you have downloaded a genuinely different installer and calculated its new hash. Re-run the workflow from `main` before the signed URL expires.
+Update the `SWCOMPAT_INSTALLER_URL` value in **Settings → Secrets and variables → Actions**: delete the existing secret and recreate it with the new complete signed URL, or edit it if GitHub provides that control. Do **not** change `SWCOMPAT_INSTALLER_SHA256` unless you have downloaded a genuinely different installer and calculated its new hash. Retry the failed jobs of the authorized Stage 10 run, or dispatch a new Stage 10 trial with both flags before the signed URL expires.
 
 The workflow now uses `scripts/solidworks_private_media_fetch.py` on both Windows and Apple Silicon. It distinguishes `HTTP_404_NOT_FOUND`, `HTTP_403_FORBIDDEN`, `PRESIGNED_URL_EXPIRED`, `TRANSPORT_ERROR`, and a successful download in sanitized artifacts. It does not retry a definitive 404 and never prints signed URLs or response bodies. This diagnostic fix cannot make a missing private object available by itself.
 
