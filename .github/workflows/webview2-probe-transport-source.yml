@@ -1,0 +1,23 @@
+name: WebView2 probe transport source regressions
+on:
+  push:
+    branches: [experiment/stage10-webview2-probe-diagnostics]
+    paths:
+      - 'scripts/webview2_runtime_trial.py'
+      - 'tests/test_webview2_runtime_trial.py'
+      - '.github/workflows/webview2-probe-transport-source.yml'
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m unittest discover -s tests -p 'test_webview2*py' -v
+          python -m unittest discover -s tests -p 'test_netfx481_webview2_restart_gate.py' -v
+          python -m unittest discover -s tests -p 'test_solidworks_runtime_gate.py' -v
