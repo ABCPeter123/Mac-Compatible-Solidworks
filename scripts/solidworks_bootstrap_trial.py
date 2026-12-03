@@ -76,6 +76,7 @@ WINDOW_LINES = {
     "SWCOMPAT_SW_UI_CHILD_LAYERED",
     "SWCOMPAT_SW_UI_CHILD_NO_REDIRECTION",
 }
+CORRELATED_WINDOW_FIELD = "SWCOMPAT_SW_UI_RESPONSIVE_NONUNIFORM"
 WINDOW_ENUMS = {
     "SWCOMPAT_SW_UI_RESPONSIVENESS": {"RESPONSIVE", "UNRESPONSIVE", "NO_CANDIDATE"},
     "SWCOMPAT_SW_UI_GDI_CLIENT": {"NONUNIFORM", "UNIFORM", "READBACK_FAILED", "NO_CANDIDATE"},
@@ -107,7 +108,7 @@ def parse_window_probe(text: str) -> dict | None:
             key, value = line.split("=", 1)
             if key in values:
                 return None
-            if key in WINDOW_LINES and regex.fullmatch(r"[0-9]{1,5}", value):
+            if (key in WINDOW_LINES or key == CORRELATED_WINDOW_FIELD) and regex.fullmatch(r"[0-9]{1,5}", value):
                 values[key] = int(value)
             elif key in WINDOW_ENUMS and value in WINDOW_ENUMS[key]:
                 values[key] = value
@@ -115,8 +116,18 @@ def parse_window_probe(text: str) -> dict | None:
                 return None
         else:
             return None
-    if len(values) != 1 + len(WINDOW_LINES) + len(WINDOW_ENUMS) or any(values[k] > 8192 for k in WINDOW_LINES):
+    # Accept historical complete packets, but never infer correlation from
+    # their separate aggregate responsiveness and bitmap fields.
+    required = {"COMPLETE"} | WINDOW_LINES | set(WINDOW_ENUMS)
+    if not required.issubset(values) or any(values[k] > 8192 for k in WINDOW_LINES):
         return None
+    correlated = values.get(CORRELATED_WINDOW_FIELD)
+    if correlated is not None:
+        if correlated > values["SWCOMPAT_SW_UI_CANDIDATE_WINDOWS"]:
+            return None
+        if correlated and (values["SWCOMPAT_SW_UI_RESPONSIVENESS"] != "RESPONSIVE"
+                           or values["SWCOMPAT_SW_UI_GDI_CLIENT"] != "NONUNIFORM"):
+            return None
     if values["SWCOMPAT_SW_UI_CANDIDATE_WINDOWS"] > values["SWCOMPAT_SW_UI_VISIBLE_LARGE_WINDOWS"]:
         return None
     if values["SWCOMPAT_SW_UI_OWNED_WINDOWS"] > values["SWCOMPAT_SW_UI_CANDIDATE_WINDOWS"]:
@@ -149,6 +160,7 @@ def parse_window_probe(text: str) -> dict | None:
                 "BITMAP_SELECT_FAILED", "STRETCH_BLT_FAILED"}:
             return None
     return {
+        **({"responsive_nonuniform_windows": correlated} if correlated is not None else {}),
         "candidate_processes": values["SWCOMPAT_SW_UI_CANDIDATE_PROCESSES"],
         "candidate_windows": values["SWCOMPAT_SW_UI_CANDIDATE_WINDOWS"],
         "owned_windows": values["SWCOMPAT_SW_UI_OWNED_WINDOWS"],
@@ -179,6 +191,20 @@ def sample_window_census(wine: Path, probe: Path, prefix: Path, env: dict) -> di
         return parse_window_probe(run.stdout.decode("ascii", errors="replace").strip())
     except (subprocess.TimeoutExpired, OSError):
         return None
+
+
+def correlated_window_evidence(observations: list[dict]) -> dict:
+    """Report same-HWND Win32 evidence only, not actual native pixels."""
+    counts = [s["responsive_nonuniform_windows"] for s in observations
+              if "responsive_nonuniform_windows" in s]
+    maximum = max(counts, default=0)
+    return {
+        "installer_same_hwnd_responsive_nonuniform": (
+            "OBSERVED" if maximum > 0 else
+            "NOT_OBSERVED" if counts else "NOT_VERIFIED"),
+        "installer_same_hwnd_responsive_nonuniform_max": maximum,
+        "installer_correlated_samples_complete": len(counts),
+    }
 
 
 def launch_environment(base: dict, prefix: Path, profile: str = "existing") -> dict:
@@ -336,6 +362,7 @@ def attempt_launch(wine: Path, prefix: Path, installer: Path, *, timeout: int, w
         "bootstrapper_process": observation,
         "installer_window_census": window_evidence,
         "census_samples_complete": len(observations),
+        **correlated_window_evidence(observations),
         "candidate_installer_processes_max": max_candidate_processes,
         "candidate_visible_windows_max": max_candidate_windows,
         "installer_owned_windows_max": max_owned_windows,
@@ -405,6 +432,7 @@ def main(argv: list[str] | None = None) -> int:
         print("Candidate visible windows (max):", summary["candidate_visible_windows_max"])
         print("Candidate owned popup windows (max):", summary["installer_owned_windows_max"])
         print("Installer HWND responsiveness:", summary["installer_hwnd_responsiveness"])
+        print("Installer same-HWND responsive/nonuniform GDI:", summary["installer_same_hwnd_responsive_nonuniform"])
         print("Installer GDI client readback:", summary["installer_gdi_client_variation"])
         print("Installer GDI failure stage:", summary["installer_gdi_failure_stage"])
         print("Installer direct GetPixel:", summary["installer_direct_getpixel"])

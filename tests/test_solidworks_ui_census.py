@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 from subprocess import CompletedProcess, TimeoutExpired
 
-from scripts.solidworks_bootstrap_trial import parse_window_probe, sample_window_census
+from scripts.solidworks_bootstrap_trial import parse_window_probe, sample_window_census, correlated_window_evidence
 
 
 def window_sample(processes=1, windows=1, visible=2, child=0, parent_layered=0, parent_no_redirection=0, child_layered=0, child_no_redirection=0, owned=0):
@@ -36,6 +36,28 @@ class Win32WindowCensusTests(unittest.TestCase):
             "gdi_failure_stage": "NONE", "direct_getpixel": "NONUNIFORM",
             "parent_layered": 0, "parent_no_redirection": 0, "child_visible": 0,
             "child_layered": 0, "child_no_redirection": 0, "child_gdi": "NO_CHILD"})
+
+    def test_same_hwnd_correlation_never_inferred_from_separate_aggregates(self):
+        old = parse_window_probe(window_sample())
+        self.assertEqual(correlated_window_evidence([old])["installer_same_hwnd_responsive_nonuniform"], "NOT_VERIFIED")
+        zero = parse_window_probe(window_sample() + "SWCOMPAT_SW_UI_RESPONSIVE_NONUNIFORM=0\n")
+        self.assertEqual(correlated_window_evidence([old, zero])["installer_same_hwnd_responsive_nonuniform"], "NOT_OBSERVED")
+        one = parse_window_probe(window_sample() + "SWCOMPAT_SW_UI_RESPONSIVE_NONUNIFORM=1\n")
+        self.assertEqual(correlated_window_evidence([zero, one]), {
+            "installer_same_hwnd_responsive_nonuniform": "OBSERVED",
+            "installer_same_hwnd_responsive_nonuniform_max": 1,
+            "installer_correlated_samples_complete": 2,
+        })
+
+    def test_reject_impossible_correlation_counts(self):
+        for packet in (
+            window_sample() + "SWCOMPAT_SW_UI_RESPONSIVE_NONUNIFORM=2\n",
+            window_sample().replace("RESPONSIVENESS=RESPONSIVE", "RESPONSIVENESS=UNRESPONSIVE") + "SWCOMPAT_SW_UI_RESPONSIVE_NONUNIFORM=1\n",
+            window_sample().replace("GDI_CLIENT=NONUNIFORM", "GDI_CLIENT=UNIFORM") + "SWCOMPAT_SW_UI_RESPONSIVE_NONUNIFORM=1\n",
+            window_sample(0, 0, 1) + "SWCOMPAT_SW_UI_RESPONSIVE_NONUNIFORM=1\n",
+            window_sample() + "SWCOMPAT_SW_UI_RESPONSIVE_NONUNIFORM=1\nSWCOMPAT_SW_UI_RESPONSIVE_NONUNIFORM=0\n",
+        ):
+            self.assertIsNone(parse_window_probe(packet))
 
     def test_absence_does_not_prove_no_ui(self):
         self.assertEqual(parse_window_probe(window_sample(0, 0, 1)), {

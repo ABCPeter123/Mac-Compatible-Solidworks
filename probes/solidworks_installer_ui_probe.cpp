@@ -155,6 +155,7 @@ struct WindowCounts {
     int candidate_visible = 0;
     int owned_visible = 0;
     int responsive = 0;
+    int responsive_nonuniform = 0;
     int unresponsive = 0;
     int nonuniform = 0;
     int uniform = 0;
@@ -217,9 +218,14 @@ static BOOL CALLBACK enumerate(HWND hwnd, LPARAM userdata) {
     if (ex & WS_EX_NOREDIRECTIONBITMAP) ++counts->parent_no_redirection;
     ChildWalk walk = {counts};
     EnumChildWindows(hwnd, enumerate_child, reinterpret_cast<LPARAM>(&walk));
-    if (responds_to_null(hwnd)) ++counts->responsive;
+    const bool responsive = responds_to_null(hwnd);
+    if (responsive) ++counts->responsive;
     else ++counts->unresponsive;
     const GdiSample sample = sample_client_gdi(hwnd);
+    // A responsive window and nonuniform bitmap must refer to the same HWND.
+    // This is still only Win32 GDI evidence, never native screen visibility.
+    if (responsive && sample.surface == Surface::NONUNIFORM)
+        ++counts->responsive_nonuniform;
     switch (sample.surface) {
         case Surface::NONUNIFORM: ++counts->nonuniform; break;
         case Surface::UNIFORM: ++counts->uniform; break;
@@ -329,6 +335,7 @@ int wmain(int argc, wchar_t **argv) {
     std::printf("SWCOMPAT_SW_UI_OWNED_WINDOWS=%d\n", counts.owned_visible);
     std::printf("SWCOMPAT_SW_UI_VISIBLE_LARGE_WINDOWS=%d\n", counts.visible_large);
     std::printf("SWCOMPAT_SW_UI_RESPONSIVENESS=%s\n", response);
+    std::printf("SWCOMPAT_SW_UI_RESPONSIVE_NONUNIFORM=%d\n", counts.responsive_nonuniform);
     const char *direct = counts.candidate_visible == 0 ? "NO_CANDIDATE"
         : counts.direct_nonuniform > 0 ? "NONUNIFORM"
         : counts.direct_uniform > 0 ? "UNIFORM" : "READBACK_FAILED";
