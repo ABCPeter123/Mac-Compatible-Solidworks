@@ -251,7 +251,7 @@ static LRESULT CALLBACK test_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
         HBRUSH blue = CreateSolidBrush(RGB(19, 83, 147));
         HBRUSH green = CreateSolidBrush(RGB(29, 205, 91));
         FillRect(hdc, &top, blue);
-        FillRect(hdc, &bottom, green);
+        FillRect(hdc, &bottom, GetWindowLongPtrW(hwnd, GWLP_USERDATA) ? blue : green);
         DeleteObject(blue);
         DeleteObject(green);
         EndPaint(hwnd, &paint);
@@ -274,7 +274,26 @@ static int self_test() {
     UpdateWindow(hwnd);
     const bool responsive = responds_to_null(hwnd);
     const GdiSample variation = sample_client_gdi(hwnd);
+    // Exercise the real candidate-window accounting on this known fixture,
+    // without enumerating or sampling any unrelated desktop windows.
+    WindowCounts painted = {};
+    painted.candidate_ids.insert(GetCurrentProcessId());
+    enumerate(hwnd, reinterpret_cast<LPARAM>(&painted));
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA, 1);
+    InvalidateRect(hwnd, nullptr, FALSE);
+    UpdateWindow(hwnd);
+    WindowCounts uniform = {};
+    uniform.candidate_ids.insert(GetCurrentProcessId());
+    enumerate(hwnd, reinterpret_cast<LPARAM>(&uniform));
     DestroyWindow(hwnd);
+    if (painted.candidate_visible != 1 || painted.responsive != 1 ||
+        painted.nonuniform != 1 || painted.responsive_nonuniform != 1 ||
+        uniform.candidate_visible != 1 || uniform.responsive != 1 ||
+        uniform.uniform != 1 || uniform.responsive_nonuniform != 0) {
+        puts("SWCOMPAT_SW_UI_CORRELATION_SELF_TEST=FAIL");
+        return 1;
+    }
+    puts("SWCOMPAT_SW_UI_CORRELATION_SELF_TEST=PASS");
     if (!responsive || variation.surface != Surface::NONUNIFORM ||
         variation.direct_pixel != Surface::NONUNIFORM ||
         variation.failure != FailureStage::NONE) {
