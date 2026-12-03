@@ -20,6 +20,10 @@ on:
         description: 'Launch private licensed SOLIDWORKS bootstrapper only after native framework and WebView2 verification'
         type: boolean
         default: false
+      observe_installer_native_pixels:
+        description: 'Allow in-memory native pixel variation diagnostic on the directly launched installer only; no screenshots retained'
+        type: boolean
+        default: false
   pull_request:
     paths:
       - '.github/workflows/netfx481-ipd-apply-candidate-ci.yml'
@@ -36,7 +40,7 @@ jobs:
   # After verified dual-architecture CLR/GAC, test marked GDI and WebView2.
   # Measure local DOM and browser composition in the same verified prefix.
   original-native-clr4-ipd:
-    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.try_matched_graphics_after_ipd)
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.try_matched_graphics_after_ipd && !inputs.observe_installer_native_pixels)
     uses: ./.github/workflows/netfx40-legacy-ci.yml
     with:
       wine_baseline: 'wiage-11.13'
@@ -56,7 +60,7 @@ jobs:
       SWCOMPAT_INSTALLER_SHA256: ${{ secrets.SWCOMPAT_INSTALLER_SHA256 }}
 
   stage9-same-prefix:
-    if: (github.event_name == 'push' && github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/ipd-stage9-integration') || (github.event_name == 'workflow_dispatch' && inputs.try_matched_graphics_after_ipd && !inputs.try_solidworks_after_ipd)
+    if: (github.event_name == 'push' && github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/ipd-stage9-integration') || (github.event_name == 'workflow_dispatch' && inputs.try_matched_graphics_after_ipd && !inputs.try_solidworks_after_ipd && !inputs.observe_installer_native_pixels)
     uses: ./.github/workflows/netfx40-legacy-ci.yml
     with:
       wine_baseline: 'wiage-11.13'
@@ -80,6 +84,14 @@ jobs:
           echo "Combined licensed trial requires experiment/stage10-authentic-integrated in the original repository."
           exit 1
 
+  reject-native-observation-request:
+    if: github.event_name == 'workflow_dispatch' && inputs.observe_installer_native_pixels && !(inputs.try_matched_graphics_after_ipd && inputs.try_solidworks_after_ipd && github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/stage10-authentic-integrated')
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "Native observation requires both licensed integration flags on the authorized branch."
+          exit 1
+
   stage10-authentic-integrated:
     if: github.event_name == 'workflow_dispatch' && inputs.try_matched_graphics_after_ipd && inputs.try_solidworks_after_ipd && github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/stage10-authentic-integrated'
     uses: ./.github/workflows/netfx40-legacy-ci.yml
@@ -97,6 +109,7 @@ jobs:
       try_webview2_after_ipd: true
       try_matched_graphics_after_ipd: true
       try_solidworks_after_ipd: true
+      observe_installer_native_pixels: ${{ inputs.observe_installer_native_pixels }}
     secrets:
       SWCOMPAT_INSTALLER_URL: ${{ secrets.SWCOMPAT_INSTALLER_URL }}
       SWCOMPAT_INSTALLER_SHA256: ${{ secrets.SWCOMPAT_INSTALLER_SHA256 }}
