@@ -1,0 +1,106 @@
+name: Owner-scoped installer observation synthetic controls
+on:
+  push:
+    branches: [experiment/stage10-owner-scoped-installer-observation]
+    paths:
+      - 'probes/installer_owner_capture.swift'
+      - 'probes/solidworks_installer_ui_probe.cpp'
+      - 'scripts/solidworks_bootstrap_trial.py'
+      - 'tests/test_solidworks_bootstrap_trial.py'
+      - '.github/workflows/stage10-owner-scoped-observation.yml'
+permissions:
+  contents: read
+jobs:
+  source-regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s tests -p 'test_solidworks_bootstrap_trial.py' -v
+  windows-fixture:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          cmake -S probes/installer-ui -B build/installer-ui -G "Visual Studio 18 2026" -A x64
+          if ($LASTEXITCODE -ne 0) { throw "Configure failed" }
+          cmake --build build/installer-ui --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw "Build failed" }
+          & build/installer-ui/Release/solidworks_installer_ui_probe.exe --self-test
+          if ($LASTEXITCODE -ne 0) { throw "Fixture failed" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: owner-capture-synthetic-probe
+          path: build/installer-ui/Release/solidworks_installer_ui_probe.exe
+          retention-days: 1
+          if-no-files-found: error
+  native-observation:
+    needs: [source-regression, windows-fixture]
+    runs-on: macos-26
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: owner-capture-synthetic-probe
+          path: build
+      - name: Compile and verify pinned runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          xcrun swiftc -parse-as-library probes/installer_owner_capture.swift -o build/installer_owner_capture
+          ARCHIVE="$RUNNER_TEMP/wiage-11.13-runtime.tar.gz"
+          curl --fail --location --retry 3 --max-time 300 --output "$ARCHIVE" \
+            "https://github.com/dttdrv/mage/releases/download/preview-2026-08-02/wiage-runtime.tar.gz"
+          printf '%s  %s\n' d0cea7ff492dd3801dfa26a2a7d5ed1331e60f65929318d17301a3ce9cbba56c "$ARCHIVE" | shasum -a 256 -c -
+          python3 -m scripts.wine_engine_archive --archive "$ARCHIVE"
+          mkdir -p "$RUNNER_TEMP/owner-wine"
+          COPYFILE_DISABLE=1 tar --exclude='._*' --exclude='*/._*' -xzf "$ARCHIVE" -C "$RUNNER_TEMP/owner-wine"
+          WINE_BIN="$RUNNER_TEMP/owner-wine/wiage/bin/wine"
+          test -x "$WINE_BIN"
+          echo "SWCOMPAT_WINE=$WINE_BIN" >> "$GITHUB_ENV"
+          echo "WINEMSYNC=1" >> "$GITHUB_ENV"
+          echo "MAGE_BACKGROUND_EXE=rundll32.exe:services.exe:explorer.exe:conhost.exe" >> "$GITHUB_ENV"
+      - name: Verify actual aggregate capture and unrelated-owner rejection
+        shell: bash
+        run: |
+          set -euo pipefail
+          export WINEPREFIX="$RUNNER_TEMP/owner-prefix" WINEARCH=win64 WINEDEBUG=-all
+          python3 -m swcompat --wine "$SWCOMPAT_WINE" --prefix "$WINEPREFIX" --logs-dir "$RUNNER_TEMP/synthetic-owner-logs" init --timeout 120 --skip-bootstrap-mono-gecko
+          python3 - <<'PY'
+          import os, select, subprocess
+          from pathlib import Path
+          from scripts.solidworks_bootstrap_trial import sample_native_owner
+          observer = Path("build/installer_owner_capture").resolve()
+          fixture = Path("build/solidworks_installer_ui_probe.exe").resolve()
+          p = subprocess.Popen([os.environ["SWCOMPAT_WINE"], str(fixture), "--owner-capture-fixture"],
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+          try:
+              if not select.select([p.stdout], [], [], 30)[0] or p.stdout.readline(128).strip() != b"SWCOMPAT_OWNER_FIXTURE=READY":
+                  raise SystemExit("Synthetic fixture not ready")
+              wrong = subprocess.run([str(observer)], input=f"{os.getpid()}\n".encode(),
+                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=8)
+              if wrong.returncode or wrong.stdout.strip() != b"SWCOMPAT_OWNER_CAPTURE=NO_DIRECT_OWNER_WINDOW":
+                  raise SystemExit("Unrelated owner negative control failed")
+              print("SWCOMPAT_OWNER_CAPTURE_WRONG_OWNER=REJECTED")
+              result = sample_native_owner(observer, p, os.environ.copy())
+              print("SWCOMPAT_OWNER_CAPTURE_SYNTHETIC=" + result)
+              if result != "INTERIOR_VARIATION":
+                  raise SystemExit("Native interior variation not verified")
+              if p.wait(timeout=30):
+                  raise SystemExit("Synthetic fixture failed")
+          finally:
+              if p.poll() is None:
+                  p.kill()
+                  p.wait(timeout=5)
+          PY
