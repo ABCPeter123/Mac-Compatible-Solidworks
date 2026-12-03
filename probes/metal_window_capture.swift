@@ -2,6 +2,7 @@ import Foundation
 import CoreGraphics
 import AppKit
 import ScreenCaptureKit
+import CryptoKit
 
 // Only capture the specifically named self-authored test window. No
 // whole-screen capture, no pixel images on disk, no application data.
@@ -11,8 +12,22 @@ import ScreenCaptureKit
     }
     @MainActor static func main() async {
         let args = Array(CommandLine.arguments.dropFirst())
-        guard args.isEmpty || args == ["--native-control"] || args == ["--browser-control"] || args == ["--child-control"] || args == ["--child-scale-control"] || args == ["--foreign-gdi-control"] else { emit("SWCOMPAT_NATIVE_WINDOW=CAPTURE_FAILED"); return }
-        let foreignGdi = args == ["--foreign-gdi-control"]
+        guard args.isEmpty || args == ["--native-control"] || args == ["--browser-control"] || args == ["--child-control"] || args == ["--child-scale-control"] || args == ["--foreign-gdi-control"] || args == ["--foreign-identity-control"] else { emit("SWCOMPAT_NATIVE_WINDOW=CAPTURE_FAILED"); return }
+        let identity = args == ["--foreign-identity-control"]
+        let foreignGdi = args == ["--foreign-gdi-control"] || identity
+        var challenge: (String, String)? = nil
+        if identity {
+            // Private pipe only. Never print either nonce or digest.
+            guard let line = readLine(), line.utf8.count == 97 else {
+                emit("SWCOMPAT_NATIVE_WINDOW=IDENTITY_INVALID"); return
+            }
+            let parts = line.split(separator: ":", omittingEmptySubsequences: false)
+            guard parts.count == 2, parts[0].count == 32, parts[1].count == 64,
+                  parts.allSatisfy({ $0.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) } }) else {
+                emit("SWCOMPAT_NATIVE_WINDOW=IDENTITY_INVALID"); return
+            }
+            challenge = (String(parts[0]), String(parts[1]))
+        }
         let browser = args == ["--browser-control"]
         let scaledChild = args == ["--child-scale-control"]
         let child = args == ["--child-control"] || scaledChild
@@ -32,7 +47,18 @@ import ScreenCaptureKit
         while ProcessInfo.processInfo.systemUptime < deadline {
             do {
                 let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-                let windows = content.windows.filter { $0.title == title }
+                let windows = content.windows.filter { window in
+                    // This branch remains restricted to our exact synthetic title.
+                    // No proprietary titles or arbitrary desktop windows are captured.
+                    guard window.title == title else { return false }
+                    guard let (nonce, digest) = challenge else { return true }
+                    guard let data = (nonce + "|" + title).data(using: .utf16LittleEndian) else { return false }
+                    let observed = SHA256.hash(data: data).map { String(format: "%02x", Int($0)) }.joined()
+                    return observed == digest
+                }
+                if identity && windows.count > 1 {
+                    emit("SWCOMPAT_NATIVE_WINDOW=IDENTITY_AMBIGUOUS"); return
+                }
                 if windows.count == 1 {
                     seen = true
                     let window = windows[0]
