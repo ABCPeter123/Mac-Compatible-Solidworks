@@ -327,7 +327,7 @@ static int foreign_fixture(const wchar_t *event_name) {
     }
     SetEvent(ready);
     CloseHandle(ready);
-    const ULONGLONG deadline = GetTickCount64() + 25000;
+    const ULONGLONG deadline = GetTickCount64() + 55000;
     while (GetTickCount64() < deadline && IsWindow(hwnd)) {
         MSG msg;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
@@ -427,7 +427,7 @@ static int foreign_control(bool native_observation = false, const wchar_t *nonce
                 // capture; ordinary Windows reference retains immediate cleanup.
                 if (native_observation) {
                     std::fflush(stdout);
-                    Sleep(15000);
+                    Sleep(nonce ? 30000 : 15000);
                     complete = complete && IsWindow(lookup.hwnd) && responds_to_null(lookup.hwnd);
                 }
                 PostMessageW(lookup.hwnd, WM_CLOSE, 0, 0);
