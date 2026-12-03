@@ -191,3 +191,33 @@ class SolidworksGateTests(unittest.TestCase):
         self.assertIn('native_args=(--native-observer build/installer_owner_capture --agree-native-observation)', launch)
         self.assertIn('"${native_args[@]}"', launch)
         self.assertEqual(body.count("--agree-native-observation"), 1)
+
+    def test_msync_disabled_profile_scoped_and_fixed_before_boot(self):
+        root = Path(__file__).resolve().parents[1]
+        body = (root / ".github/workflows/netfx40-legacy-ci.yml").read_text()
+        caller = (root / ".github/workflows/netfx481-ipd-apply-candidate-ci.yml").read_text()
+        public = (root / ".github/workflows/stage10-msync-disabled-integration.yml").read_text()
+        option = body.split("      start_without_msync:", 1)[1].split("      observe_installer_native_pixels:", 1)[0]
+        self.assertIn("default: false", option)
+        guard = body.split("      - name: Validate isolated MSYNC-disabled startup request", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("if: inputs.start_without_msync", guard)
+        self.assertIn("push:refs/heads/experiment/stage10-msync-disabled-integration)", guard)
+        self.assertIn("workflow_dispatch:refs/heads/experiment/stage10-authentic-integrated)", guard)
+        self.assertIn('test "${{ inputs.try_solidworks_after_ipd }}" = false', guard)
+        self.assertIn('test "${{ inputs.observe_installer_native_pixels }}" = false', guard)
+        self.assertIn("Unsupported MSYNC startup experiment", guard)
+        boot = body.split("      - name: Initialize new marked Wine x64 prefix for msxml3 fix", 1)[1].split("      - name:", 1)[0]
+        self.assertIn('if [[ "$SWCOMPAT_START_WITHOUT_MSYNC" == true ]]; then', boot)
+        self.assertLess(boot.index("export WINEMSYNC=0"), boot.index("python3 -m swcompat"))
+        self.assertLess(boot.index('echo "WINEMSYNC=$WINEMSYNC" >> "$GITHUB_ENV"'), boot.index("python3 -m swcompat"))
+        retry = body.split("      - name: One genuine CLR4 retry", 1)[1].split("      - name: Extract unchanged signed", 1)[0]
+        self.assertLess(retry.index('test "$outcome" = "FRESH_PREFIX_REQUIRED"'), retry.index('test "${WINEMSYNC:-}" = "0"'))
+        self.assertIn("MSYNC_DISABLED_RETAINED", retry)
+        self.assertIn('test "${WINEMSYNC:-}" = "1"', retry)
+        self.assertEqual(caller.count("start_without_msync: true"), 1)
+        self.assertIn("start_without_msync: true", caller.split("  stage10-authentic-integrated:", 1)[1])
+        self.assertIn("start_without_msync: true", public)
+        self.assertIn("try_solidworks_after_ipd: false", public)
+        self.assertIn("observe_installer_native_pixels: false", public)
+        self.assertNotIn("secrets:", public)
+        self.assertNotIn("workflow_dispatch:", public)
