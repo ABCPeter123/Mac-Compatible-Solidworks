@@ -156,6 +156,64 @@ class TrialTests(unittest.TestCase):
         self.assertEqual(x["probe_result"], "FAILED_OR_INCOMPLETE")
         self.assertNotIn("Private", json.dumps(x))
 
+
+    def test_probe_transport_distinguishes_host_timeout_and_start_failure(self):
+        for error, expected in (
+                (subprocess.TimeoutExpired("private-command", 1), "HOST_TIMEOUT"),
+                (OSError("private-command"), "HOST_START_FAILED")):
+            with self.subTest(expected=expected):
+                with mock.patch.object(trial.subprocess, "run", side_effect=error):
+                    result = trial.probe(Path("wine"), Path("probe.exe"), {}, 1)
+                self.assertEqual(result["probe_transport"], expected)
+                self.assertEqual(result["probe_result"], "FAILED_OR_INCOMPLETE")
+                self.assertNotIn("private-command", json.dumps(result))
+
+    def test_probe_transport_rejects_incomplete_nonzero_and_oversized_output(self):
+        cases = [
+            (0, b"private output", "MARKERS_INCOMPLETE"),
+            (5, b"private output", "PROCESS_NONZERO"),
+            (-9, b"private output", "PROCESS_SIGNAL"),
+            (0, b"x" * (trial.MAX_BYTES + 1), "OUTPUT_LIMIT"),
+        ]
+        for code, output, expected in cases:
+            with self.subTest(expected=expected):
+                def fake_run(*args, **kwargs):
+                    kwargs["stdout"].write(output)
+                    return subprocess.CompletedProcess(args, code)
+                with mock.patch.object(trial.subprocess, "run", side_effect=fake_run):
+                    result = trial.probe(Path("wine"), Path("probe.exe"), {}, 1)
+                self.assertEqual(result["probe_transport"], expected)
+                self.assertEqual(result["probe_result"], "FAILED_OR_INCOMPLETE")
+                self.assertNotIn("private output", json.dumps(result))
+
+    def test_probe_transport_complete_requires_coherent_markers(self):
+        output = (
+            b"SWCOMPAT_WV2_SCHEMA=1\nSWCOMPAT_WV2_WINDOW=PASS\n"
+            b"SWCOMPAT_WV2_RUNTIME=NOT_DISCOVERED\nSWCOMPAT_WV2_RUNTIME_HRESULT=0x80070002\n"
+            b"SWCOMPAT_WV2_ENVIRONMENT=REQUEST_FAILED\nSWCOMPAT_WV2_ENVIRONMENT_HRESULT=0x80070002\n"
+            b"SWCOMPAT_WV2_CONTROLLER=NOT_REACHED\nSWCOMPAT_WV2_PROBE=COMPLETE\n"
+        )
+        def fake_run(*args, **kwargs):
+            kwargs["stdout"].write(output)
+            return subprocess.CompletedProcess(args, 0)
+        with mock.patch.object(trial.subprocess, "run", side_effect=fake_run):
+            result = trial.probe(Path("wine"), Path("probe.exe"), {}, 1)
+        self.assertEqual(result["probe_transport"], "COMPLETE")
+        self.assertEqual(result["probe_result"], "COMPLETE")
+        self.assertFalse(result["controller_created"])
+
+    def test_probe_transport_allowlist_and_acceptance_are_independent(self):
+        from scripts.solidworks_runtime_gate import evaluate
+        before = sample(complete=False)
+        before["probe_transport"] = "HOST_TIMEOUT"
+        after = sample(runtime="VERSION_FOUND", environment="READY", controller="READY")
+        after["probe_transport"] = "PRIVATE/PATH"
+        result = trial.combine(before, after, "EXIT_ZERO", 0)
+        self.assertEqual(result["before"]["probe_transport"], "HOST_TIMEOUT")
+        self.assertEqual(result["after"]["probe_transport"], "NOT_RECORDED")
+        self.assertFalse(evaluate(result)["ready"])
+        self.assertNotIn("PRIVATE/PATH", json.dumps(result))
+
     def test_cli_requires_explicit_disposable_opt_in(self):
         proc = subprocess.run(
             [sys.executable, "-m", "scripts.webview2_runtime_trial",
