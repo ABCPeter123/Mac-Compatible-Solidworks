@@ -1,10 +1,18 @@
 # First authentic SOLIDWORKS installer test on Apple Silicon Wine
 
-## December 3: native observation trial in progress
+## December 3: MSYNC-disabled integrated runtime verified
+
+The authorized native-observation trial [47171731347](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/47171731347) failed before SOLIDWORKS launch at original WebView2 setup (0x80040708). The new startup profile with WINEMSYNC=0 passed independent signed WebView2 setup and clean controller restart in [47174898915](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/47174898915), then the complete same-prefix public runtime integration in [47186739260](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/47186739260). This verifies the alternative configuration, not that MSYNC was the root cause or that intermittent failures are eliminated.
+
+The active branch `experiment/stage10-authentic-integrated` now points to [4a91f19](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/commit/4a91f1920c0a5736b5e94a56ef0a1de045c5ff06). For the next authorized native-observation trial, open [the integrated workflow](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/workflows/netfx481-ipd-apply-candidate-ci.yml), choose this branch, and enable `try_matched_graphics_after_ipd`, `try_solidworks_after_ipd`, and `observe_installer_native_pixels`. The verified synchronization mode is automatically selected by the integrated private caller before Wineboot. No additional input is necessary. The private signed GET URL must remain valid through both Windows authentication and Mac launch; retain the expected digest for the unchanged installer. All original prerequisite and privacy gates remain in force. Do not use a rerun of the old commit to test this change.
+
+The new complete runtime verification did not execute licensed SOLIDWORKS. Actual native installer visibility remains the next gate. See PROJECT_HANDOFF.md for live-checkpoint instructions.
+
+## Historical December 3: first native observation trial
 
 The active integrated Stage 10 branch is `experiment/stage10-authentic-integrated` at [d631ea2](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/commit/d631ea273202c8afd2b9b09adfe65ec84529cf8d). The complete source preflight (342 tests), platform guardrails (78 tests each) and synthetic native observation controls passed. The native observer measures only coarse interior variation in an unambiguously owned native window in memory. It does not retain screenshots, titles or pixel values.
 
-[Current manual run 47171731347](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/47171731347) has passed the Windows publisher/digest check and POSIX consent guard. The Mac job 144489546704 is still running. Do not start another run while this one is active.
+[Current manual run 47171731347](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/47171731347) has passed the Windows publisher/digest check and POSIX consent guard. The Mac job 144489546704 subsequently failed at the original WebView2 prerequisite before reaching SOLIDWORKS. See the newer checkpoint above.
 
 For any subsequent justified repeat, open [Experimental verified IPD WUSA servicing on native CLR4](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/workflows/netfx481-ipd-apply-candidate-ci.yml), select the active Stage 10 branch and enable all three inputs: `try_matched_graphics_after_ipd`, `try_solidworks_after_ipd`, and `observe_installer_native_pixels`. The third input explicitly authorizes the bounded native pixel diagnostic and defaults to false. Use a valid private URL and the exact original SHA-256. See [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md) for the latest run status; this runbook is not a live checkpoint.
 
