@@ -114,6 +114,11 @@ on:
         type: boolean
         required: false
         default: false
+      observe_installer_native_pixels:
+        description: 'Explicit in-memory native direct-owner pixel variation diagnostic; integrated manual trial only'
+        type: boolean
+        required: false
+        default: false
       try_481_after_verified_partial48:
         description: 'Independent genuine 4.8.1 recovery after native 4.8 MSP 1603; never marks 4.8 complete'
         type: boolean
@@ -351,6 +356,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Validate native observation consent and scope
+        if: inputs.observe_installer_native_pixels
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_REPOSITORY" = ABCPeter123/Mac-Compatible-Solidworks
+          test "$GITHUB_REF" = refs/heads/experiment/stage10-authentic-integrated
+          test "${{ inputs.try_matched_graphics_after_ipd }}" = true
+          test "${{ inputs.try_solidworks_after_ipd }}" = true
+          test "${{ inputs.try_481_ipd_apply_candidate }}" = true
+          test "${{ inputs.try_webview2_after_ipd }}" = true
       - name: Validate isolated matched graphics integration request
         if: inputs.try_matched_graphics_after_ipd
         shell: bash
@@ -2601,6 +2618,7 @@ jobs:
           SWCOMPAT_ACCELERATED_OUTCOME: ${{ steps.integrated_accelerated.outcome }}
           SWCOMPAT_CPU_OUTCOME: ${{ steps.integrated_cpu.outcome }}
           SWCOMPAT_FINAL_OUTCOME: ${{ steps.integrated_final.outcome }}
+          SWCOMPAT_NATIVE_OBSERVATION: ${{ inputs.observe_installer_native_pixels }}
           SWCOMPAT_INSTALLER_URL: ${{ secrets.SWCOMPAT_INSTALLER_URL }}
           SWCOMPAT_INSTALLER_SHA256: ${{ secrets.SWCOMPAT_INSTALLER_SHA256 }}
         run: |
@@ -2618,10 +2636,19 @@ jobs:
             test "$SWCOMPAT_FINAL_OUTCOME" = success
             profile=matched-native-dxmt
           fi
+          native_args=()
+          if [[ "$SWCOMPAT_NATIVE_OBSERVATION" == true ]]; then
+            test "$profile" = matched-native-dxmt
+            test "$GITHUB_EVENT_NAME" = workflow_dispatch
+            test "$GITHUB_REPOSITORY" = ABCPeter123/Mac-Compatible-Solidworks
+            test "$GITHUB_REF" = refs/heads/experiment/stage10-authentic-integrated
+            xcrun swiftc -parse-as-library probes/installer_owner_capture.swift -o build/installer_owner_capture
+            native_args=(--native-observer build/installer_owner_capture --agree-native-observation)
+          fi
           python3 -m scripts.solidworks_private_media_fetch --destination build/SolidworksSetup.exe --output build/solidworks-macos-fetch.json
           python3 -m scripts.solidworks_bootstrap_trial --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" \
             --agree-disposable-prefix --installer build/SolidworksSetup.exe --sha256 "$SWCOMPAT_INSTALLER_SHA256" \
-            --launch-profile "$profile" --window-probe build/solidworks_installer_ui_probe.exe --timeout-seconds 120 --output build/solidworks-macos-trial.json
+            --launch-profile "$profile" --window-probe build/solidworks_installer_ui_probe.exe --timeout-seconds 120 --output build/solidworks-macos-trial.json "${native_args[@]}"
       - uses: actions/upload-artifact@v4
         if: always() && inputs.try_481_ipd_apply_candidate && (inputs.try_webview2_after_ipd || (github.event_name == 'workflow_dispatch' && inputs.try_solidworks_after_ipd))
         with:
