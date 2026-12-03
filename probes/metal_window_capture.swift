@@ -11,11 +11,12 @@ import ScreenCaptureKit
     }
     @MainActor static func main() async {
         let args = Array(CommandLine.arguments.dropFirst())
-        guard args.isEmpty || args == ["--native-control"] || args == ["--browser-control"] || args == ["--child-control"] || args == ["--child-scale-control"] else { emit("SWCOMPAT_NATIVE_WINDOW=CAPTURE_FAILED"); return }
+        guard args.isEmpty || args == ["--native-control"] || args == ["--browser-control"] || args == ["--child-control"] || args == ["--child-scale-control"] || args == ["--foreign-gdi-control"] else { emit("SWCOMPAT_NATIVE_WINDOW=CAPTURE_FAILED"); return }
+        let foreignGdi = args == ["--foreign-gdi-control"]
         let browser = args == ["--browser-control"]
         let scaledChild = args == ["--child-scale-control"]
         let child = args == ["--child-control"] || scaledChild
-        let title = child ? "SWCOMPAT cross-process composition control" : (browser ? "SWCOMPAT local browser pixel control" : (args.isEmpty ? "Synthetic D3D11 control" : "SWCOMPAT native capture control"))
+        let title = foreignGdi ? "SWCOMPAT foreign GDI control" : child ? "SWCOMPAT cross-process composition control" : (browser ? "SWCOMPAT local browser pixel control" : (args.isEmpty ? "Synthetic D3D11 control" : "SWCOMPAT native capture control"))
         _ = NSApplication.shared
         emit("SWCOMPAT_CAPTURE_STAGE=PREFLIGHT")
         guard CGPreflightScreenCaptureAccess() else {
@@ -79,6 +80,18 @@ import ScreenCaptureKit
                                 }
                                 let found = green >= 4 && blue >= 4 ? 2 : (green >= 4 || blue >= 4 ? 1 : 0)
                                 observedPageColors = max(observedPageColors, found)
+                            }
+                            if foreignGdi {
+                                // Two horizontally uniform bands, with opposite colors.
+                                // Accept either bitmap row orientation; require both
+                                // bands at three interior columns, not just one pixel.
+                                guard width >= 200 && height >= 150 else { return false }
+                                func band(_ y: Int, _ r: Int, _ g: Int, _ b: Int) -> Bool {
+                                    return [width/4, width/2, width*3/4].allSatisfy { pixel($0,y,r,g,b) }
+                                }
+                                let a = height*35/100, b = height*75/100
+                                return (band(a,19,83,147) && band(b,29,205,91)) ||
+                                       (band(b,19,83,147) && band(a,29,205,91))
                             }
                             let center = pixel(width/2,height/2,29,205,91)
                             // Browser client area is sized exactly to the synthetic page.
