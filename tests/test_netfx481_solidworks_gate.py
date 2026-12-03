@@ -94,7 +94,7 @@ class SolidworksGateTests(unittest.TestCase):
         self.assertIn("github.ref == 'refs/heads/experiment/ipd-stage9-integration'", integration_caller)
         self.assertIn("branches: [experiment/ipd-stage9-integration]", caller)
         original_caller = caller.split("  original-native-clr4-ipd:", 1)[1].split("  stage9-same-prefix:", 1)[0]
-        self.assertIn("if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.try_matched_graphics_after_ipd)", original_caller)
+        self.assertIn("if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.try_matched_graphics_after_ipd && !inputs.observe_installer_native_pixels)", original_caller)
         guard = body.split("      - name: Validate isolated matched graphics integration request", 1)[1].split("      - name:", 1)[0]
         self.assertIn('case "$GITHUB_EVENT_NAME" in', guard)
         self.assertIn("workflow_dispatch) ;;", guard)
@@ -158,3 +158,36 @@ class SolidworksGateTests(unittest.TestCase):
         self.assertNotIn("AcceptEULA", block)
         self.assertNotIn("path: build/SolidworksSetup.exe", block)
         self.assertIn("if: github.event_name == 'workflow_dispatch' && inputs.try_solidworks_after_ipd && inputs.try_481_ipd_apply_candidate", block)
+
+    def test_native_observation_is_explicit_and_integrated_only(self):
+        root = Path(__file__).resolve().parents[1]
+        caller = (root / ".github/workflows/netfx481-ipd-apply-candidate-ci.yml").read_text()
+        body = (root / ".github/workflows/netfx40-legacy-ci.yml").read_text()
+        for workflow in (caller, body):
+            # The option's default is independently checked in its indented block.
+            option = workflow.split("      observe_installer_native_pixels:", 1)[1].split("\n      try_", 1)[0].split("\n  pull_request:", 1)[0]
+            self.assertIn("type: boolean", option)
+            self.assertIn("default: false", option)
+        original = caller.split("  original-native-clr4-ipd:", 1)[1].split("  stage9-same-prefix:", 1)[0]
+        stage9 = caller.split("  stage9-same-prefix:", 1)[1].split("  reject-conflicting-trial:", 1)[0]
+        for section in (original, stage9):
+            self.assertIn("!inputs.observe_installer_native_pixels", section)
+            self.assertNotIn("observe_installer_native_pixels:", section)
+        reject = caller.split("  reject-native-observation-request:", 1)[1].split("  stage10-authentic-integrated:", 1)[0]
+        self.assertIn("inputs.observe_installer_native_pixels && !(", reject)
+        self.assertIn("exit 1", reject)
+        self.assertIn("observe_installer_native_pixels: ${{ inputs.observe_installer_native_pixels }}", caller)
+        guard = body.split("      - name: Validate native observation consent and scope", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("if: inputs.observe_installer_native_pixels", guard)
+        for flag in ("try_matched_graphics_after_ipd", "try_solidworks_after_ipd",
+                     "try_481_ipd_apply_candidate", "try_webview2_after_ipd"):
+            self.assertIn('test "${{ inputs.' + flag + ' }}" = true', guard)
+        self.assertIn('test "$GITHUB_REF" = refs/heads/experiment/stage10-authentic-integrated', guard)
+        launch = body.split("      - name: Launch verified original SOLIDWORKS bootstrapper", 1)[1].split("      - uses: actions/upload-artifact", 1)[0]
+        self.assertIn('if [[ "$SWCOMPAT_NATIVE_OBSERVATION" == true ]]; then', launch)
+        self.assertIn('test "$profile" = matched-native-dxmt', launch)
+        self.assertLess(launch.index('test "$SWCOMPAT_FINAL_OUTCOME" = success'), launch.index("xcrun swiftc"))
+        self.assertLess(launch.index("xcrun swiftc"), launch.index("scripts.solidworks_private_media_fetch"))
+        self.assertIn('native_args=(--native-observer build/installer_owner_capture --agree-native-observation)', launch)
+        self.assertIn('"${native_args[@]}"', launch)
+        self.assertEqual(body.count("--agree-native-observation"), 1)
