@@ -304,7 +304,119 @@ static int self_test() {
     return 0;
 }
 
+// Only a self-authored fixture participates in this differential. The parent
+// creates a unique event, starts its own executable, and verifies the HWND
+// belongs to that exact child PID before reading. No private window capture.
+static int foreign_fixture(const wchar_t *event_name) {
+    HANDLE ready = OpenEventW(EVENT_MODIFY_STATE, FALSE, event_name);
+    if (!ready) return 1;
+    WNDCLASSW wc = {};
+    wc.lpfnWndProc = test_wndproc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"SWCompatForeignGdiFixture";
+    HWND hwnd = RegisterClassW(&wc) ? CreateWindowW(wc.lpszClassName,
+        L"SWCOMPAT foreign GDI control", WS_OVERLAPPEDWINDOW,
+        100, 100, 360, 280, nullptr, nullptr, wc.hInstance, nullptr) : nullptr;
+    if (!hwnd) { CloseHandle(ready); return 1; }
+    ShowWindow(hwnd, SW_SHOWNORMAL);
+    UpdateWindow(hwnd);
+    const GdiSample own = sample_client_gdi(hwnd);
+    if (own.surface != Surface::NONUNIFORM || own.direct_pixel != Surface::NONUNIFORM) {
+        DestroyWindow(hwnd); CloseHandle(ready); return 1;
+    }
+    SetEvent(ready);
+    CloseHandle(ready);
+    const ULONGLONG deadline = GetTickCount64() + 25000;
+    while (GetTickCount64() < deadline && IsWindow(hwnd)) {
+        MSG msg;
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        Sleep(10);
+    }
+    if (IsWindow(hwnd)) DestroyWindow(hwnd);
+    return 0;
+}
+
+struct FixtureLookup {
+    DWORD pid;
+    HWND hwnd = nullptr;
+    unsigned matches = 0;
+};
+static BOOL CALLBACK find_fixture(HWND hwnd, LPARAM data) {
+    auto *lookup = reinterpret_cast<FixtureLookup *>(data);
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid != lookup->pid || !IsWindowVisible(hwnd)) return TRUE;
+    wchar_t cls[64] = {};
+    if (GetClassNameW(hwnd, cls, 64) && !std::wcscmp(cls, L"SWCompatForeignGdiFixture")) {
+        lookup->hwnd = hwnd;
+        ++lookup->matches;
+    }
+    return TRUE;
+}
+static const char *surface_name(Surface surface) {
+    return surface == Surface::NONUNIFORM ? "NONUNIFORM" :
+           surface == Surface::UNIFORM ? "UNIFORM" : "READBACK_FAILED";
+}
+static int foreign_control() {
+    wchar_t exe[MAX_PATH] = {};
+    const DWORD len = GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    if (!len || len >= MAX_PATH) return 1;
+    wchar_t event_name[96] = {};
+    std::swprintf(event_name, 96, L"Local\\SWCompatForeignGdi-%lu-%llu",
+        static_cast<unsigned long>(GetCurrentProcessId()),
+        static_cast<unsigned long long>(GetTickCount64()));
+    HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, event_name);
+    if (!ready) return 1;
+    if (GetLastError() == ERROR_ALREADY_EXISTS) { CloseHandle(ready); return 1; }
+    std::wstring command = L"\"" + std::wstring(exe) + L"\" --foreign-fixture " + event_name;
+    STARTUPINFOW startup = {};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION child = {};
+    if (!CreateProcessW(exe, command.data(), nullptr, nullptr, FALSE, 0,
+                        nullptr, nullptr, &startup, &child)) {
+        CloseHandle(ready); return 1;
+    }
+    HANDLE handles[] = {ready, child.hProcess};
+    const DWORD outcome = WaitForMultipleObjects(2, handles, FALSE, 15000);
+    CloseHandle(ready);
+    bool complete = false;
+    if (outcome == WAIT_OBJECT_0) {
+        FixtureLookup lookup = {child.dwProcessId};
+        if (EnumWindows(find_fixture, reinterpret_cast<LPARAM>(&lookup)) &&
+            lookup.matches == 1 && responds_to_null(lookup.hwnd)) {
+            DWORD pid = 0;
+            GetWindowThreadProcessId(lookup.hwnd, &pid);
+            if (pid == child.dwProcessId) {
+                const GdiSample sample = sample_client_gdi(lookup.hwnd);
+                std::printf("SWCOMPAT_FOREIGN_GDI_CLIENT=%s\n", surface_name(sample.surface));
+                std::printf("SWCOMPAT_FOREIGN_GDI_DIRECT=%s\n", surface_name(sample.direct_pixel));
+                std::printf("SWCOMPAT_FOREIGN_GDI_STAGE=%s\n", failure_name(sample.failure));
+                puts("SWCOMPAT_FOREIGN_GDI_OWN_REFERENCE=PASS");
+                complete = true;
+                PostMessageW(lookup.hwnd, WM_CLOSE, 0, 0);
+            }
+        }
+    }
+    if (WaitForSingleObject(child.hProcess, 3000) != WAIT_OBJECT_0) {
+        TerminateProcess(child.hProcess, 1);
+        WaitForSingleObject(child.hProcess, 3000);
+        complete = false;
+    }
+    DWORD exit_code = 1;
+    GetExitCodeProcess(child.hProcess, &exit_code);
+    CloseHandle(child.hThread);
+    CloseHandle(child.hProcess);
+    if (!complete || exit_code != 0) return 1;
+    puts("SWCOMPAT_FOREIGN_GDI_RESULT=COMPLETE");
+    return 0;
+}
+
 int wmain(int argc, wchar_t **argv) {
+    if (argc == 2 && std::wcscmp(argv[1], L"--foreign-control") == 0) return foreign_control();
+    if (argc == 3 && std::wcscmp(argv[1], L"--foreign-fixture") == 0) return foreign_fixture(argv[2]);
     if (argc == 2 && std::wcscmp(argv[1], L"--self-test") == 0) return self_test();
     if (argc != 1) return 2;
     HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);

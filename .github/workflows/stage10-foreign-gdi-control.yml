@@ -1,0 +1,95 @@
+name: Synthetic foreign-window GDI differential
+on:
+  push:
+    branches: [experiment/stage10-foreign-gdi-control]
+    paths:
+      - 'probes/solidworks_installer_ui_probe.cpp'
+      - '.github/workflows/stage10-foreign-gdi-control.yml'
+permissions:
+  contents: read
+jobs:
+  windows-reference:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build original synthetic Win32 fixture
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          cmake -S probes/installer-ui -B build/installer-ui -G "Visual Studio 18 2026" -A x64
+          if ($LASTEXITCODE -ne 0) { throw "Configure failed" }
+          cmake --build build/installer-ui --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw "Build failed" }
+          $exe = 'build/installer-ui/Release/solidworks_installer_ui_probe.exe'
+          & $exe --self-test
+          if ($LASTEXITCODE -ne 0) { throw "Local fixture failed" }
+          $lines = & $exe --foreign-control
+          $rc = $LASTEXITCODE
+          $lines | Write-Output
+          if ($rc -ne 0 -or $lines -notcontains 'SWCOMPAT_FOREIGN_GDI_RESULT=COMPLETE' -or $lines -notcontains 'SWCOMPAT_FOREIGN_GDI_CLIENT=NONUNIFORM' -or $lines -notcontains 'SWCOMPAT_FOREIGN_GDI_DIRECT=NONUNIFORM') { throw "Native foreign reference failed" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-foreign-gdi-probe
+          path: build/installer-ui/Release/solidworks_installer_ui_probe.exe
+          retention-days: 1
+          if-no-files-found: error
+  mac-differential:
+    needs: windows-reference
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: synthetic-foreign-gdi-probe
+          path: build
+      - name: Authenticate exact original Wiage runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          ARCHIVE="$RUNNER_TEMP/wiage-11.13-runtime.tar.gz"
+          curl --fail --location --retry 3 --max-time 600 --output "$ARCHIVE" \
+            "https://github.com/dttdrv/mage/releases/download/preview-2026-08-02/wiage-runtime.tar.gz"
+          printf '%s  %s\n' d0cea7ff492dd3801dfa26a2a7d5ed1331e60f65929318d17301a3ce9cbba56c "$ARCHIVE" | shasum -a 256 -c -
+          python3 -m scripts.wine_engine_archive --archive "$ARCHIVE"
+          mkdir -p "$RUNNER_TEMP/msxml3-wine-build"
+          COPYFILE_DISABLE=1 tar --exclude='._*' --exclude='*/._*' -xzf "$ARCHIVE" -C "$RUNNER_TEMP/msxml3-wine-build"
+          WINE_BIN="$RUNNER_TEMP/msxml3-wine-build/wiage/bin/wine"
+          test -x "$WINE_BIN"
+          echo "SWCOMPAT_WINE=$WINE_BIN" >> "$GITHUB_ENV"
+          echo "WINEMSYNC=1" >> "$GITHUB_ENV"
+          echo "MAGE_BACKGROUND_EXE=rundll32.exe:services.exe:explorer.exe:conhost.exe" >> "$GITHUB_ENV"
+      - name: Original engine synthetic reference
+        shell: bash
+        run: |
+          set -euo pipefail
+          PREFIX="$RUNNER_TEMP/netfx40-msxml3-prefix"
+          python3 -m swcompat --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" --logs-dir "$RUNNER_TEMP/synthetic-gdi-logs" init --timeout 120 --skip-bootstrap-mono-gecko
+          touch "$PREFIX/.swcompat-netfx481-disposable"
+          python3 -m swcompat --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" --logs-dir "$RUNNER_TEMP/synthetic-gdi-logs" set-winver win11
+          export WINEPREFIX="$PREFIX" WINEARCH=win64 WINEDEBUG=-all
+          "$SWCOMPAT_WINE" "$PWD/build/solidworks_installer_ui_probe.exe" --self-test
+          "$SWCOMPAT_WINE" "$PWD/build/solidworks_installer_ui_probe.exe" --foreign-control
+          "$RUNNER_TEMP/msxml3-wine-build/wiage/bin/wineserver" -k
+          "$RUNNER_TEMP/msxml3-wine-build/wiage/bin/wineserver" -w
+      - name: Build same matched Wine components with FreeType
+        env:
+          SWCOMPAT_BUILD_DCOMP_SURFACE: '1'
+          SWCOMPAT_BUILD_CHILD_TRANSFER: '1'
+          SWCOMPAT_PRESERVE_FREETYPE: '1'
+        run: bash scripts/build_wiage_dxmt_bridge.sh
+      - name: Matched engine synthetic reference in new prefix
+        shell: bash
+        run: |
+          set -euo pipefail
+          PREFIX="$RUNNER_TEMP/foreign-gdi-matched-prefix"
+          python3 -m swcompat --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" --logs-dir "$RUNNER_TEMP/synthetic-gdi-logs" init --timeout 120 --skip-bootstrap-mono-gecko
+          python3 -m swcompat --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" --logs-dir "$RUNNER_TEMP/synthetic-gdi-logs" set-winver win11
+          export WINEPREFIX="$PREFIX" WINEARCH=win64 WINEDEBUG=-all
+          "$SWCOMPAT_WINE" "$PWD/build/solidworks_installer_ui_probe.exe" --self-test
+          "$SWCOMPAT_WINE" "$PWD/build/solidworks_installer_ui_probe.exe" --foreign-control
