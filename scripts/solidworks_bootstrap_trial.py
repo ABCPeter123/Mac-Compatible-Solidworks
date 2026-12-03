@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import signal
 import subprocess
+import sys
 import threading
 import re as regex
 
@@ -180,7 +181,34 @@ def sample_window_census(wine: Path, probe: Path, prefix: Path, env: dict) -> di
         return None
 
 
-def attempt_launch(wine: Path, prefix: Path, installer: Path, *, timeout: int, window_probe: Path | None = None) -> dict:
+def launch_environment(base: dict, prefix: Path, profile: str = "existing") -> dict:
+    """Prepare process-local settings; a profile request is not runtime evidence.
+
+    The matched profile is reserved for a subsequent verified integration
+    caller. This helper never installs components or grants media authorization.
+    """
+    if profile not in {"existing", "matched-native-dxmt"}:
+        raise ValueError("Unknown controlled installer launch profile")
+    env = dict(base)
+    env.update({"WINEPREFIX": str(prefix), "WINEARCH": "win64", "WINEDEBUG": "-all"})
+    # The downloaded executable needs neither its private retrieval URL nor
+    # its expected digest. Do not pass them to the installer or census.
+    for key in ("SWCOMPAT_INSTALLER_URL", "SWCOMPAT_INSTALLER_SHA256"):
+        env.pop(key, None)
+    if profile == "matched-native-dxmt":
+        # No diagnostic browser switches, synthetic rendering controls or
+        # previous renderer selection may leak into the genuine installer.
+        for key in tuple(env):
+            if key.startswith(("SWCOMPAT_SYNTHETIC_", "WEBVIEW2_")) or key in {
+                "WINE_D3D_CONFIG", "DXMT_LOG_LEVEL", "DXVK_LOG_LEVEL", "DXVK_LOG_PATH",
+            }:
+                env.pop(key, None)
+        env["WINEDLLOVERRIDES"] = "mscoree=n;clr=n;d3d11,dxgi,d3d10core,winemetal=b"
+    return env
+
+
+def attempt_launch(wine: Path, prefix: Path, installer: Path, *, timeout: int, window_probe: Path | None = None,
+                   launch_profile: str = "existing") -> dict:
     """Run only inside marked disposable Wine, never native Windows."""
     if os.name == "nt":
         raise ValueError("Native Windows installer execution is forbidden")
@@ -192,8 +220,9 @@ def attempt_launch(wine: Path, prefix: Path, installer: Path, *, timeout: int, w
     if window_probe is not None and (not window_probe.is_file() or window_probe.suffix.lower() != ".exe"):
         raise ValueError("Missing original Win32 window census executable")
 
-    env = os.environ.copy()
-    env.update({"WINEPREFIX": str(prefix), "WINEARCH": "win64", "WINEDEBUG": "-all"})
+    if launch_profile == "matched-native-dxmt" and sys.platform != "darwin":
+        raise ValueError("Matched native graphics launch requires macOS")
+    env = launch_environment(os.environ, prefix, launch_profile)
     observation = "START_FAILED"
     process_started = False
     process = None
@@ -303,6 +332,7 @@ def attempt_launch(wine: Path, prefix: Path, installer: Path, *, timeout: int, w
         "component": "Genuine SOLIDWORKS bootstrapper initial Wine launch",
         "media_verification": "SHA256_VERIFIED",
         "wine_process_created": process_started,
+        "launch_profile_requested": launch_profile,
         "bootstrapper_process": observation,
         "installer_window_census": window_evidence,
         "census_samples_complete": len(observations),
@@ -338,6 +368,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--timeout-seconds", type=int, default=90)
     parser.add_argument("--window-probe", type=Path, help="Original self-contained Win32 process/window census executable")
     parser.add_argument("--agree-disposable-prefix", action="store_true")
+    parser.add_argument("--launch-profile", choices=("existing", "matched-native-dxmt"), default="existing")
     args = parser.parse_args(argv)
     try:
         installer = args.installer.expanduser()
@@ -345,7 +376,7 @@ def main(argv: list[str] | None = None) -> int:
         if installer.resolve() == output:
             raise ValueError("Refusing to overwrite installer")
         summary = verify_media(installer, args.sha256)
-        if args.wine or args.prefix or args.agree_disposable_prefix or args.window_probe:
+        if args.wine or args.prefix or args.agree_disposable_prefix or args.window_probe or args.launch_profile != "existing":
             if not (args.wine and args.prefix and args.agree_disposable_prefix):
                 raise ValueError("Wine launch requires wine, prefix and explicit disposable-prefix agreement")
             prefix = args.prefix.expanduser().resolve()
@@ -353,7 +384,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError("Sanitized report must be outside the disposable prefix")
             observation = attempt_launch(
                 args.wine.expanduser(), prefix, installer.resolve(),
-                timeout=args.timeout_seconds,
+                timeout=args.timeout_seconds, launch_profile=args.launch_profile,
                 window_probe=args.window_probe.expanduser().resolve() if args.window_probe else None,
             )
             summary.update(observation)

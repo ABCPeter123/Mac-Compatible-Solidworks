@@ -102,6 +102,20 @@ class SolidworksGateTests(unittest.TestCase):
         self.assertIn('test "$GITHUB_REF" = refs/heads/experiment/ipd-stage9-integration', guard)
         self.assertIn('*) echo "Unsupported integration event"; exit 1 ;;', guard)
         self.assertIn('test "${{ inputs.try_solidworks_after_ipd }}" = false', guard)
+        self.assertIn('test "$GITHUB_EVENT_NAME" = workflow_dispatch', guard)
+        self.assertIn('test "$GITHUB_REF" = refs/heads/experiment/stage10-authentic-integrated', guard)
+        private = caller.split("  stage10-authentic-integrated:", 1)[1]
+        self.assertIn("github.event_name == 'workflow_dispatch' && inputs.try_matched_graphics_after_ipd && inputs.try_solidworks_after_ipd", private)
+        self.assertIn("github.ref == 'refs/heads/experiment/stage10-authentic-integrated'", private)
+        self.assertIn("try_solidworks_after_ipd: true", private)
+        self.assertIn("try_matched_graphics_after_ipd: true", private)
+        self.assertIn("SWCOMPAT_INSTALLER_URL:", private)
+        launch_step = block[launch:block.index("      - uses: actions/upload-artifact@v4", launch)]
+        for stage in ("GRAPHICS", "MANAGED", "ACCELERATED", "CPU", "FINAL"):
+            self.assertIn('test "$SWCOMPAT_' + stage + '_OUTCOME" = success', launch_step)
+        self.assertLess(launch_step.index('test "$SWCOMPAT_FINAL_OUTCOME" = success'),
+                        launch_step.index("scripts.solidworks_private_media_fetch"))
+        self.assertIn('--launch-profile "$profile"', launch_step)
         self.assertIn('cancel-in-progress: ${{ !inputs.try_matched_graphics_after_ipd &&', body)
         posix = body.split("  absolute-path-regressions:", 1)[1].split("    steps:", 1)[0]
         self.assertIn("inputs.try_matched_graphics_after_ipd && 25", posix)

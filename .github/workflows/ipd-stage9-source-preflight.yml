@@ -1,7 +1,7 @@
 name: Stage 9 integration source-only preflight
 on:
   push:
-    branches: [experiment/ipd-stage9-integration]
+    branches: [experiment/ipd-stage9-integration, experiment/stage10-authentic-integrated]
     paths:
       - 'tests/**'
       - 'scripts/**'
@@ -67,3 +67,6 @@ jobs:
           python -m unittest discover -s tests -p 'test_netfx40_to_48_direct.py' -v
           python -m unittest discover -s tests -p 'test_netfx48_msi_registration.py' -v
           python -m unittest discover -s tests -p 'test_netfx48_msp_patch_sequence.py' -v
+          python -m unittest discover -s tests -p 'test_solidworks_bootstrap_trial.py' -v
+          python -m unittest discover -s tests -p 'test_solidworks_licensed_media_order.py' -v
+          python -m unittest discover -s tests -p 'test_solidworks_runtime_gate.py' -v

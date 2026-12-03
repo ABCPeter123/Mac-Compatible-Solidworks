@@ -366,7 +366,13 @@ jobs:
           esac
           test "${{ inputs.try_481_ipd_apply_candidate }}" = true
           test "${{ inputs.try_webview2_after_ipd }}" = true
-          test "${{ inputs.try_solidworks_after_ipd }}" = false
+          if [ "${{ inputs.try_solidworks_after_ipd }}" = true ]; then
+            test "$GITHUB_EVENT_NAME" = workflow_dispatch
+            test "$GITHUB_REPOSITORY" = ABCPeter123/Mac-Compatible-Solidworks
+            test "$GITHUB_REF" = refs/heads/experiment/stage10-authentic-integrated
+          else
+            test "${{ inputs.try_solidworks_after_ipd }}" = false
+          fi
           test "${{ inputs.wine_baseline }}" = wiage-11.13
           test "${{ inputs.use_macos26_runner }}" = true
       - name: Verify matched installation rollback tests before original media work
@@ -455,7 +461,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Fetch private installer and classify missing R2 object or expired signed URL
-        if: github.event_name == 'workflow_dispatch' && inputs.try_solidworks_after_ipd && inputs.try_481_ipd_apply_candidate
+        if: github.event_name == 'workflow_dispatch' && inputs.try_solidworks_after_ipd && inputs.try_481_ipd_apply_candidate && (!inputs.try_matched_graphics_after_ipd || (github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/stage10-authentic-integrated'))
         shell: pwsh
         env:
           SWCOMPAT_INSTALLER_URL: ${{ secrets.SWCOMPAT_INSTALLER_URL }}
@@ -467,7 +473,7 @@ jobs:
           python -m scripts.solidworks_private_media_fetch --destination build/SolidworksSetup.exe --output build/solidworks-windows-fetch.json
           if ($LASTEXITCODE -ne 0) { throw "Private installer download failed; inspect sanitized fetch status" }
       - name: Verify exact SHA256, original PE and Dassault Authenticode signature
-        if: github.event_name == 'workflow_dispatch' && inputs.try_solidworks_after_ipd && inputs.try_481_ipd_apply_candidate
+        if: github.event_name == 'workflow_dispatch' && inputs.try_solidworks_after_ipd && inputs.try_481_ipd_apply_candidate && (!inputs.try_matched_graphics_after_ipd || (github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/stage10-authentic-integrated'))
         shell: pwsh
         env:
           SWCOMPAT_INSTALLER_URL: ${{ secrets.SWCOMPAT_INSTALLER_URL }}
@@ -482,7 +488,7 @@ jobs:
           if ($null -eq $signature.SignerCertificate -or $signature.SignerCertificate.Subject -notmatch '(?i)SOLIDWORKS|DASSAULT') { throw "Unexpected executable publisher" }
           Write-Output "Original SOLIDWORKS publisher and SHA256: VERIFIED"
       - uses: actions/upload-artifact@v4
-        if: always() && github.event_name == 'workflow_dispatch' && inputs.try_solidworks_after_ipd && inputs.try_481_ipd_apply_candidate
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.try_solidworks_after_ipd && inputs.try_481_ipd_apply_candidate && (!inputs.try_matched_graphics_after_ipd || (github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/stage10-authentic-integrated'))
         with:
           name: ipd-solidworks-windows-media-sanitized
           path: |
@@ -2435,6 +2441,7 @@ jobs:
           printf '%s  %s\n' a2414712c02a77b990e1a2fc998d6520e4b35c0015fd8e717c24eeef279bfa1a "$RUNNER_TEMP/dxmt-dev.zip" | shasum -a 256 -c -
           xcrun swiftc -parse-as-library probes/metal_window_capture.swift -o build/metal_window_capture
       - name: Run all native graphics and authorization gates in verified CLR prefix
+        id: integrated_graphics
         if: inputs.try_matched_graphics_after_ipd
         shell: bash
         env:
@@ -2460,6 +2467,7 @@ jobs:
               raise SystemExit("Integrated post-graphics restart failed")
           PY
       - name: Reverify native CLR and all ten managed CAD controls after graphics integration
+        id: integrated_managed
         if: inputs.try_matched_graphics_after_ipd
         shell: bash
         run: |
@@ -2504,6 +2512,7 @@ jobs:
             --probe build/webview2_render_probe.exe --runtime build/solidworks-webview2-prerequisite.json \
             --restart build/ipd-matched-cpu-restart.json --output build/ipd-matched-cpu-render.json --synthetic-dxmt-profile dxmt_cpu_canvas --native-capture build/metal_window_capture
       - name: Reverify original CLR and component bytes after both browser trials
+        id: integrated_final
         if: ${{ !cancelled() && inputs.try_matched_graphics_after_ipd && (steps.integrated_cpu.outcome == 'success' || steps.integrated_cpu.outcome == 'failure') }}
         shell: bash
         run: |
@@ -2540,10 +2549,16 @@ jobs:
           if-no-files-found: warn
           retention-days: 3
       - name: Launch verified original SOLIDWORKS bootstrapper with real CLR and WebView2
-        if: github.event_name == 'workflow_dispatch' && inputs.try_solidworks_after_ipd && inputs.try_481_ipd_apply_candidate
+        if: github.event_name == 'workflow_dispatch' && inputs.try_solidworks_after_ipd && inputs.try_481_ipd_apply_candidate && (!inputs.try_matched_graphics_after_ipd || (github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/stage10-authentic-integrated'))
         shell: bash
         env:
           WINEDLLOVERRIDES: "mscoree=n;clr=n"
+          SWCOMPAT_MATCHED_GRAPHICS: ${{ inputs.try_matched_graphics_after_ipd }}
+          SWCOMPAT_GRAPHICS_OUTCOME: ${{ steps.integrated_graphics.outcome }}
+          SWCOMPAT_MANAGED_OUTCOME: ${{ steps.integrated_managed.outcome }}
+          SWCOMPAT_ACCELERATED_OUTCOME: ${{ steps.integrated_accelerated.outcome }}
+          SWCOMPAT_CPU_OUTCOME: ${{ steps.integrated_cpu.outcome }}
+          SWCOMPAT_FINAL_OUTCOME: ${{ steps.integrated_final.outcome }}
           SWCOMPAT_INSTALLER_URL: ${{ secrets.SWCOMPAT_INSTALLER_URL }}
           SWCOMPAT_INSTALLER_SHA256: ${{ secrets.SWCOMPAT_INSTALLER_SHA256 }}
         run: |
@@ -2551,10 +2566,20 @@ jobs:
           PREFIX="$RUNNER_TEMP/netfx40-msxml3-prefix"
           # Keep strict installer transaction evidence mandatory for private licensed launch.
           python3 -m scripts.solidworks_runtime_gate --input build/solidworks-webview2-prerequisite.json --require-ready
+          profile=existing
+          if [[ "$SWCOMPAT_MATCHED_GRAPHICS" == true ]]; then
+            # Require all same-job live gates, not a previous run or report alone.
+            test "$SWCOMPAT_GRAPHICS_OUTCOME" = success
+            test "$SWCOMPAT_MANAGED_OUTCOME" = success
+            test "$SWCOMPAT_ACCELERATED_OUTCOME" = success
+            test "$SWCOMPAT_CPU_OUTCOME" = success
+            test "$SWCOMPAT_FINAL_OUTCOME" = success
+            profile=matched-native-dxmt
+          fi
           python3 -m scripts.solidworks_private_media_fetch --destination build/SolidworksSetup.exe --output build/solidworks-macos-fetch.json
           python3 -m scripts.solidworks_bootstrap_trial --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" \
             --agree-disposable-prefix --installer build/SolidworksSetup.exe --sha256 "$SWCOMPAT_INSTALLER_SHA256" \
-            --window-probe build/solidworks_installer_ui_probe.exe --timeout-seconds 120 --output build/solidworks-macos-trial.json
+            --launch-profile "$profile" --window-probe build/solidworks_installer_ui_probe.exe --timeout-seconds 120 --output build/solidworks-macos-trial.json
       - uses: actions/upload-artifact@v4
         if: always() && inputs.try_481_ipd_apply_candidate && (inputs.try_webview2_after_ipd || (github.event_name == 'workflow_dispatch' && inputs.try_solidworks_after_ipd))
         with:

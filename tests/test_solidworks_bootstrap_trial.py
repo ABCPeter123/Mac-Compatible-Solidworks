@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts.solidworks_bootstrap_trial import (
-    SENTINEL, attempt_launch, validate_prefix, verify_media,
+    SENTINEL, attempt_launch, launch_environment, validate_prefix, verify_media,
 )
 
 synthetic_pe = runpy.run_path("tests/test_installer_media_preflight.py")["synthetic_pe"]
@@ -31,6 +31,44 @@ def prefix_in(folder: Path) -> Path:
     (p / "system.reg").write_text("Wine registry")
     (p / SENTINEL).touch()
     return p
+
+
+class LaunchEnvironmentTests(unittest.TestCase):
+    def test_matched_profile_is_process_local_and_drops_diagnostics(self):
+        prefix = Path("/fixture-prefix")
+        base = {
+            "PATH": "/fixture-bin", "WINEDLLOVERRIDES": "d3d11=n",
+            "WINEPREFIX": "/wrong-prefix", "WINE_D3D_CONFIG": "renderer=vulkan",
+            "SWCOMPAT_SYNTHETIC_CPU_CANVAS": "1", "SWCOMPAT_SYNTHETIC_DCOMP_EVIDENCE": "1",
+            "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": "--disable-gpu",
+            "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER": "/wrong-browser",
+            "WEBVIEW2_USER_DATA_FOLDER": "/wrong-data",
+            "SWCOMPAT_INSTALLER_URL": "private-test-url",
+            "SWCOMPAT_INSTALLER_SHA256": "private-test-digest",
+            "DXMT_LOG_LEVEL": "info", "DXVK_LOG_PATH": "/wrong-log",
+        }
+        original = dict(base)
+        env = launch_environment(base, prefix, "matched-native-dxmt")
+        self.assertEqual(base, original)
+        self.assertEqual(env, {
+            "PATH": "/fixture-bin", "WINEDLLOVERRIDES":
+                "mscoree=n;clr=n;d3d11,dxgi,d3d10core,winemetal=b",
+            "WINEPREFIX": str(prefix), "WINEARCH": "win64", "WINEDEBUG": "-all",
+        })
+
+    def test_existing_profile_keeps_original_overrides_but_not_media_secrets(self):
+        env = launch_environment({
+            "WINEDLLOVERRIDES": "mscoree=n;clr=n",
+            "SWCOMPAT_INSTALLER_URL": "private-test-url",
+            "SWCOMPAT_INSTALLER_SHA256": "private-test-digest",
+        }, Path("/fixture-prefix"))
+        self.assertEqual(env["WINEDLLOVERRIDES"], "mscoree=n;clr=n")
+        self.assertNotIn("SWCOMPAT_INSTALLER_URL", env)
+        self.assertNotIn("SWCOMPAT_INSTALLER_SHA256", env)
+
+    def test_unknown_profile_rejected(self):
+        with self.assertRaises(ValueError):
+            launch_environment({}, Path("/fixture-prefix"), "arbitrary")
 
 
 class MediaTests(unittest.TestCase):
@@ -117,9 +155,13 @@ class MediaTests(unittest.TestCase):
             folder = Path(t)
             p = prefix_in(folder)
             exe, _ = media_in(folder)
-            with patch("scripts.solidworks_bootstrap_trial.subprocess.Popen") as popen:
+            with patch.dict(os.environ, {"SWCOMPAT_INSTALLER_URL": "private-test-url",
+                                         "SWCOMPAT_INSTALLER_SHA256": "private-test-digest"}), \
+                 patch("scripts.solidworks_bootstrap_trial.subprocess.Popen") as popen:
                 popen.return_value.wait.return_value = 0
                 result = attempt_launch(Path(sys.executable), p, exe, timeout=12)
+            self.assertNotIn("SWCOMPAT_INSTALLER_URL", popen.call_args.kwargs["env"])
+            self.assertNotIn("SWCOMPAT_INSTALLER_SHA256", popen.call_args.kwargs["env"])
             self.assertTrue(result["wine_process_created"])
             self.assertEqual(result["bootstrapper_process"], "EXIT_ZERO")
             self.assertEqual(result["installation_manager_ui"], "NOT_VERIFIED")
@@ -127,6 +169,23 @@ class MediaTests(unittest.TestCase):
             self.assertEqual(result["activation"], "NOT_ATTEMPTED")
             self.assertEqual(popen.call_args.kwargs["stdout"], subprocess.DEVNULL)
             self.assertEqual(popen.call_args.kwargs["stderr"], subprocess.DEVNULL)
+
+    def test_matched_launch_uses_both_overrides_and_never_claims_visible_ui(self):
+        if os.name == "nt":
+            self.skipTest("Native Windows execution forbidden")
+        with tempfile.TemporaryDirectory() as t:
+            folder = Path(t)
+            p = prefix_in(folder)
+            exe, _ = media_in(folder)
+            with patch("scripts.solidworks_bootstrap_trial.sys.platform", "darwin"), \
+                 patch("scripts.solidworks_bootstrap_trial.subprocess.Popen") as popen:
+                popen.return_value.wait.return_value = 0
+                result = attempt_launch(Path(sys.executable), p, exe, timeout=12,
+                                        launch_profile="matched-native-dxmt")
+            self.assertEqual(popen.call_args.kwargs["env"]["WINEDLLOVERRIDES"],
+                             "mscoree=n;clr=n;d3d11,dxgi,d3d10core,winemetal=b")
+            self.assertEqual(result["launch_profile_requested"], "matched-native-dxmt")
+            self.assertEqual(result["installation_manager_ui"], "NOT_VERIFIED")
 
     def test_nonzero_is_not_success(self):
         if os.name == "nt":
