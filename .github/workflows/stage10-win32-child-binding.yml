@@ -1,0 +1,27 @@
+name: Win32 child window process binding control
+on:
+  push:
+    branches: [experiment/stage10-win32-child-binding]
+    paths:
+      - 'probes/solidworks_installer_ui_probe.cpp'
+      - '.github/workflows/stage10-win32-child-binding.yml'
+permissions:
+  contents: read
+jobs:
+  windows-binding:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          cmake -S probes/installer-ui -B build/installer-ui -G "Visual Studio 18 2026" -A x64
+          if ($LASTEXITCODE -ne 0) { throw "Configure failed" }
+          cmake --build build/installer-ui --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw "Build failed" }
+          $probe = "build/installer-ui/Release/solidworks_installer_ui_probe.exe"
+          & $probe --self-test
+          if ($LASTEXITCODE -ne 0) { throw "Fixture self-test failed" }
+          & $probe --owner-child-win32-control
+          if ($LASTEXITCODE -ne 0) { throw "Child process identity failed" }
