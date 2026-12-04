@@ -37,8 +37,18 @@ class CadPrerequisiteTests(unittest.TestCase):
         self.assertLess(matrix, webview)
         self.assertLess(webview, launch)
         self.assertIn("scripts.netfx481_cad_prerequisites", body[matrix:webview])
-        self.assertIn('WINEDLLOVERRIDES: "mscoree=n;clr=n"', body[launch:launch+650])
-        self.assertIn("github.event_name == 'workflow_dispatch' && inputs.try_solidworks_after_ipd", body[launch:launch+650])
+        step = body[launch:].split("\n      - ", 1)[0]
+        self.assertIn('WINEDLLOVERRIDES: "mscoree=n;clr=n"', step)
+        condition = next(line.strip()[4:] for line in step.splitlines()
+                         if line.strip().startswith("if: "))
+        scope = ("github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && "
+                 "github.ref == 'refs/heads/experiment/stage10-authentic-integrated'")
+        auto = ("github.event_name == 'push' && " + scope +
+                " && inputs.start_without_msync && inputs.try_matched_graphics_after_ipd"
+                " && inputs.try_webview2_after_ipd && inputs.observe_installer_native_pixels")
+        self.assertEqual(condition, "(github.event_name == 'workflow_dispatch' || (" + auto +
+                         ")) && inputs.try_solidworks_after_ipd && inputs.try_481_ipd_apply_candidate"
+                         " && (!inputs.try_matched_graphics_after_ipd || (" + scope + "))")
 
     def test_wpf_stage_census_distinguishes_crash_from_managed_exception(self):
         raw = b"SWCOMPAT_WPF_STAGE=DISPATCH\nSWCOMPAT_WPF_STAGE=ENTER\nSWCOMPAT_WPF_STAGE=VISUAL\nprivate path and arguments\n"
