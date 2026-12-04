@@ -1,5 +1,11 @@
 # First authentic SOLIDWORKS installer test on Apple Silicon Wine
 
+## December 4: authorized automatic trial
+
+The project owner requested automatic execution on the active Stage 10 branch. The candidate `experiment/stage10-automatic-licensed-trial` enables the integrated licensed trial on implementation pushes to the exact `experiment/stage10-authentic-integrated` branch in the original repository. The workflow still authenticates the original publisher and digest, requires all same-prefix runtime gates, uses temporary Wine prefixes, and retains only sanitized aggregate native observation results. Manual dispatch remains available; its native observation option still defaults to false.
+
+Documentation and test-only changes do not trigger the expensive trial. No schedules, forks, pull requests or other branch pushes authorize automatic private execution. The existing private URL and SHA-256 secrets are still required, and the URL must remain valid through both downloads. Do not cache or publish licensed media. Consult PROJECT_HANDOFF.md for whether this candidate is active and for current CI results.
+
 ## December 3: MSYNC-disabled integrated runtime verified
 
 The authorized native-observation trial [47171731347](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/47171731347) failed before SOLIDWORKS launch at original WebView2 setup (0x80040708). The new startup profile with WINEMSYNC=0 passed independent signed WebView2 setup and clean controller restart in [47174898915](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/47174898915), then the complete same-prefix public runtime integration in [47186739260](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/47186739260). This verifies the alternative configuration, not that MSYNC was the root cause or that intermittent failures are eliminated.
