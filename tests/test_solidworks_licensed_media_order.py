@@ -12,7 +12,17 @@ class LicensedMediaOrderTests(unittest.TestCase):
         controls = body.index("- name: Test safety gate and strict no-leak reporting", signature)
         self.assertLess(fetch, signature)
         self.assertLess(signature, controls)
-        self.assertIn("github.event_name == 'workflow_dispatch' && inputs.try_solidworks_after_ipd && inputs.try_481_ipd_apply_candidate", body[fetch:signature])
+        condition = next(line.strip()[4:] for line in body[fetch:signature].splitlines()
+                         if line.strip().startswith("if: "))
+        scope = ("github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && "
+                 "github.ref == 'refs/heads/experiment/stage10-authentic-integrated'")
+        auto = ("github.event_name == 'push' && " + scope +
+                " && inputs.start_without_msync && inputs.try_matched_graphics_after_ipd"
+                " && inputs.try_webview2_after_ipd && inputs.observe_installer_native_pixels")
+        self.assertEqual(condition, "(github.event_name == 'workflow_dispatch' || (" + auto +
+                         ")) && inputs.try_solidworks_after_ipd && inputs.try_481_ipd_apply_candidate"
+                         " && (!inputs.try_matched_graphics_after_ipd || (" + scope + "))")
+        self.assertIn("if: " + condition, body[signature:controls])
         self.assertIn("Get-AuthenticodeSignature", body[signature:controls])
         self.assertIn("ipd-solidworks-windows-media-sanitized", body[signature:controls])
         self.assertIn("build/solidworks-windows-fetch.json", body[signature:controls])
