@@ -312,7 +312,72 @@ static int owner_capture_fixture() {
 
 // Synthetic-only bootstrapper: parent stays alive while a real Win32
 // CreateProcess child owns the visible fixture. No proprietary input.
-static int owner_child_fixture() {
+// Verify an actual held child process handle, its Toolhelp parent link and
+// the exact owner of one responsive visible HWND. Do not consult titles.
+struct ChildIdentity {
+    DWORD pid;
+    HWND hwnd = nullptr;
+    unsigned count = 0;
+};
+static BOOL CALLBACK find_child_identity(HWND hwnd, LPARAM arg) {
+    auto *identity = reinterpret_cast<ChildIdentity *>(arg);
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid != identity->pid || !IsWindowVisible(hwnd)) return TRUE;
+    RECT r = {};
+    if (!GetWindowRect(hwnd, &r) || r.right-r.left < 160 || r.bottom-r.top < 100)
+        return TRUE;
+    ++identity->count;
+    identity->hwnd = hwnd;
+    return TRUE;
+}
+static bool child_parent_link(DWORD child, DWORD expected_parent) {
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return false;
+    PROCESSENTRY32W row = {};
+    row.dwSize = sizeof(row);
+    bool found = false;
+    if (Process32FirstW(snapshot, &row)) {
+        do {
+            if (row.th32ProcessID == child) {
+                found = row.th32ParentProcessID == expected_parent;
+                break;
+            }
+        } while (Process32NextW(snapshot, &row));
+    }
+    CloseHandle(snapshot);
+    return found;
+}
+static bool verify_child_window(const PROCESS_INFORMATION &child, HWND decoy) {
+    const DWORD root = GetCurrentProcessId();
+    if (!child.dwProcessId || child.dwProcessId == root ||
+        GetProcessId(child.hProcess) != child.dwProcessId) return false;
+    DWORD decoy_pid = 0;
+    if (!GetWindowThreadProcessId(decoy, &decoy_pid) || decoy_pid != root) return false;
+    FILETIME created = {}, exited = {}, kernel = {}, user = {};
+    if (!GetProcessTimes(child.hProcess, &created, &exited, &kernel, &user)) return false;
+    const ULONGLONG deadline = GetTickCount64() + 6000;
+    while (GetTickCount64() < deadline && WaitForSingleObject(child.hProcess, 0) == WAIT_TIMEOUT) {
+        ChildIdentity identity = {child.dwProcessId};
+        if (!EnumWindows(find_child_identity, reinterpret_cast<LPARAM>(&identity))) return false;
+        if (identity.count > 1) return false;
+        if (identity.count == 1) {
+            DWORD owner = 0;
+            FILETIME again = {};
+            return identity.hwnd != decoy &&
+                GetWindowThreadProcessId(identity.hwnd, &owner) && owner == child.dwProcessId &&
+                child_parent_link(child.dwProcessId, root) && responds_to_null(identity.hwnd) &&
+                WaitForSingleObject(child.hProcess, 0) == WAIT_TIMEOUT &&
+                GetProcessTimes(child.hProcess, &again, &exited, &kernel, &user) &&
+                CompareFileTime(&created, &again) == 0 &&
+                GetWindowThreadProcessId(identity.hwnd, &owner) && owner == child.dwProcessId;
+        }
+        Sleep(50);
+    }
+    return false;
+}
+
+static int owner_child_fixture(bool verify_identity = false) {
     wchar_t executable[32768] = {};
     DWORD length = GetModuleFileNameW(nullptr, executable, 32768);
     if (!length || length >= 32768) return 1;
@@ -327,6 +392,23 @@ static int owner_child_fixture() {
     if (!CreateProcessW(executable, &command[0], nullptr, nullptr, TRUE, 0,
                         nullptr, nullptr, &startup, &child)) return 1;
     CloseHandle(child.hThread);
+    bool identity_ok = true;
+    if (verify_identity) {
+        WNDCLASSW wc = {};
+        wc.lpfnWndProc = test_wndproc;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.lpszClassName = L"SWCompatChildIdentityDecoy";
+        // Same title, different process. It must never be selected.
+        HWND decoy = RegisterClassW(&wc) ? CreateWindowW(wc.lpszClassName,
+            L"SWCOMPAT owner capture fixture", WS_OVERLAPPEDWINDOW,
+            500, 100, 360, 280, nullptr, nullptr, wc.hInstance, nullptr) : nullptr;
+        if (decoy) {
+            ShowWindow(decoy, SW_SHOWNORMAL);
+            UpdateWindow(decoy);
+            identity_ok = verify_child_window(child, decoy);
+            DestroyWindow(decoy);
+        } else identity_ok = false;
+    }
     const DWORD waited = WaitForSingleObject(child.hProcess, 35000);
     DWORD code = 1;
     if (waited == WAIT_OBJECT_0) GetExitCodeProcess(child.hProcess, &code);
@@ -335,10 +417,14 @@ static int owner_child_fixture() {
         WaitForSingleObject(child.hProcess, 5000);
     }
     CloseHandle(child.hProcess);
-    return waited == WAIT_OBJECT_0 && code == 0 ? 0 : 1;
+    const bool ok = identity_ok && waited == WAIT_OBJECT_0 && code == 0;
+    if (verify_identity) puts(ok ? "SWCOMPAT_CHILD_WIN32_IDENTITY=PASS" : "SWCOMPAT_CHILD_WIN32_IDENTITY=FAIL");
+    return ok ? 0 : 1;
 }
 
 int wmain(int argc, wchar_t **argv) {
+    if (argc == 2 && std::wcscmp(argv[1], L"--owner-child-win32-control") == 0)
+        return owner_child_fixture(true);
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-child-fixture") == 0)
         return owner_child_fixture();
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-capture-fixture") == 0)
