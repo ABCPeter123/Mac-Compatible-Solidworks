@@ -1,7 +1,8 @@
 name: Original Microsoft .NET 4.0 CLR on Wine Staging A/B
 
 # Original Microsoft installer experiments require explicit workflow_dispatch,
-# except the dedicated, no-private-media Stage 9 integration push control.
+# except the dedicated public Stage 9/10 controls and the explicitly authorized
+# exact Stage 10 branch automatic licensed trial.
 # A separately gated, main-only one-shot reusable caller may select the
 # host-provenance-only mode. It cannot request any .NET 4.8 installation.
 # All pull requests use compatibility-ci.yml for non-proprietary regressions.
@@ -377,6 +378,10 @@ jobs:
               test "${{ inputs.try_solidworks_after_ipd }}" = false
               test "${{ inputs.observe_installer_native_pixels }}" = false
               ;;
+            push:refs/heads/experiment/stage10-authentic-integrated)
+              test "${{ inputs.try_solidworks_after_ipd }}" = true
+              test "${{ inputs.observe_installer_native_pixels }}" = true
+              ;;
             workflow_dispatch:refs/heads/experiment/stage10-authentic-integrated)
               test "${{ inputs.try_solidworks_after_ipd }}" = true
               ;;
@@ -387,7 +392,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          case "$GITHUB_EVENT_NAME" in
+            workflow_dispatch) ;;
+            push) test "${{ inputs.start_without_msync }}" = true ;;
+            *) exit 1 ;;
+          esac
           test "$GITHUB_REPOSITORY" = ABCPeter123/Mac-Compatible-Solidworks
           test "$GITHUB_REF" = refs/heads/experiment/stage10-authentic-integrated
           test "${{ inputs.try_matched_graphics_after_ipd }}" = true
@@ -403,7 +412,11 @@ jobs:
             workflow_dispatch) ;;
             push)
               test "$GITHUB_REPOSITORY" = ABCPeter123/Mac-Compatible-Solidworks
-              if [ "${{ inputs.start_without_msync }}" = true ]; then
+              if [ "${{ inputs.try_solidworks_after_ipd }}" = true ]; then
+                test "$GITHUB_REF" = refs/heads/experiment/stage10-authentic-integrated
+                test "${{ inputs.start_without_msync }}" = true
+                test "${{ inputs.observe_installer_native_pixels }}" = true
+              elif [ "${{ inputs.start_without_msync }}" = true ]; then
                 test "$GITHUB_REF" = refs/heads/experiment/stage10-msync-disabled-integration
               else
                 test "$GITHUB_REF" = refs/heads/experiment/ipd-stage9-integration
@@ -414,7 +427,11 @@ jobs:
           test "${{ inputs.try_481_ipd_apply_candidate }}" = true
           test "${{ inputs.try_webview2_after_ipd }}" = true
           if [ "${{ inputs.try_solidworks_after_ipd }}" = true ]; then
-            test "$GITHUB_EVENT_NAME" = workflow_dispatch
+            case "$GITHUB_EVENT_NAME" in
+              workflow_dispatch) ;;
+              push) test "${{ inputs.start_without_msync }}" = true; test "${{ inputs.observe_installer_native_pixels }}" = true ;;
+              *) exit 1 ;;
+            esac
             test "$GITHUB_REPOSITORY" = ABCPeter123/Mac-Compatible-Solidworks
             test "$GITHUB_REF" = refs/heads/experiment/stage10-authentic-integrated
           else
@@ -508,7 +525,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Fetch private installer and classify missing R2 object or expired signed URL
-        if: github.event_name == 'workflow_dispatch' && inputs.try_solidworks_after_ipd && inputs.try_481_ipd_apply_candidate && (!inputs.try_matched_graphics_after_ipd || (github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/stage10-authentic-integrated'))
+        if: (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/stage10-authentic-integrated' && inputs.start_without_msync && inputs.try_matched_graphics_after_ipd && inputs.try_webview2_after_ipd && inputs.observe_installer_native_pixels)) && inputs.try_solidworks_after_ipd && inputs.try_481_ipd_apply_candidate && (!inputs.try_matched_graphics_after_ipd || (github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/stage10-authentic-integrated'))
         shell: pwsh
         env:
           SWCOMPAT_INSTALLER_URL: ${{ secrets.SWCOMPAT_INSTALLER_URL }}
@@ -520,7 +537,7 @@ jobs:
           python -m scripts.solidworks_private_media_fetch --destination build/SolidworksSetup.exe --output build/solidworks-windows-fetch.json
           if ($LASTEXITCODE -ne 0) { throw "Private installer download failed; inspect sanitized fetch status" }
       - name: Verify exact SHA256, original PE and Dassault Authenticode signature
-        if: github.event_name == 'workflow_dispatch' && inputs.try_solidworks_after_ipd && inputs.try_481_ipd_apply_candidate && (!inputs.try_matched_graphics_after_ipd || (github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/stage10-authentic-integrated'))
+        if: (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/stage10-authentic-integrated' && inputs.start_without_msync && inputs.try_matched_graphics_after_ipd && inputs.try_webview2_after_ipd && inputs.observe_installer_native_pixels)) && inputs.try_solidworks_after_ipd && inputs.try_481_ipd_apply_candidate && (!inputs.try_matched_graphics_after_ipd || (github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/stage10-authentic-integrated'))
         shell: pwsh
         env:
           SWCOMPAT_INSTALLER_URL: ${{ secrets.SWCOMPAT_INSTALLER_URL }}
@@ -535,7 +552,7 @@ jobs:
           if ($null -eq $signature.SignerCertificate -or $signature.SignerCertificate.Subject -notmatch '(?i)SOLIDWORKS|DASSAULT') { throw "Unexpected executable publisher" }
           Write-Output "Original SOLIDWORKS publisher and SHA256: VERIFIED"
       - uses: actions/upload-artifact@v4
-        if: always() && github.event_name == 'workflow_dispatch' && inputs.try_solidworks_after_ipd && inputs.try_481_ipd_apply_candidate && (!inputs.try_matched_graphics_after_ipd || (github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/stage10-authentic-integrated'))
+        if: always() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/stage10-authentic-integrated' && inputs.start_without_msync && inputs.try_matched_graphics_after_ipd && inputs.try_webview2_after_ipd && inputs.observe_installer_native_pixels)) && inputs.try_solidworks_after_ipd && inputs.try_481_ipd_apply_candidate && (!inputs.try_matched_graphics_after_ipd || (github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/stage10-authentic-integrated'))
         with:
           name: ipd-solidworks-windows-media-sanitized
           path: |
@@ -2651,7 +2668,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 3
       - name: Launch verified original SOLIDWORKS bootstrapper with real CLR and WebView2
-        if: github.event_name == 'workflow_dispatch' && inputs.try_solidworks_after_ipd && inputs.try_481_ipd_apply_candidate && (!inputs.try_matched_graphics_after_ipd || (github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/stage10-authentic-integrated'))
+        if: (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/stage10-authentic-integrated' && inputs.start_without_msync && inputs.try_matched_graphics_after_ipd && inputs.try_webview2_after_ipd && inputs.observe_installer_native_pixels)) && inputs.try_solidworks_after_ipd && inputs.try_481_ipd_apply_candidate && (!inputs.try_matched_graphics_after_ipd || (github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/stage10-authentic-integrated'))
         shell: bash
         env:
           WINEDLLOVERRIDES: "mscoree=n;clr=n"
@@ -2682,7 +2699,11 @@ jobs:
           native_args=()
           if [[ "$SWCOMPAT_NATIVE_OBSERVATION" == true ]]; then
             test "$profile" = matched-native-dxmt
-            test "$GITHUB_EVENT_NAME" = workflow_dispatch
+            case "$GITHUB_EVENT_NAME" in
+              workflow_dispatch) ;;
+              push) test "${{ inputs.start_without_msync }}" = true; test "${{ inputs.observe_installer_native_pixels }}" = true ;;
+              *) exit 1 ;;
+            esac
             test "$GITHUB_REPOSITORY" = ABCPeter123/Mac-Compatible-Solidworks
             test "$GITHUB_REF" = refs/heads/experiment/stage10-authentic-integrated
             xcrun swiftc -parse-as-library probes/installer_owner_capture.swift -o build/installer_owner_capture
