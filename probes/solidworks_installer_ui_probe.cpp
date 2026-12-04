@@ -310,7 +310,37 @@ static int owner_capture_fixture() {
     return 0;
 }
 
+// Synthetic-only bootstrapper: parent stays alive while a real Win32
+// CreateProcess child owns the visible fixture. No proprietary input.
+static int owner_child_fixture() {
+    wchar_t executable[32768] = {};
+    DWORD length = GetModuleFileNameW(nullptr, executable, 32768);
+    if (!length || length >= 32768) return 1;
+    std::wstring command = L"\"" + std::wstring(executable) + L"\" --owner-capture-fixture";
+    STARTUPINFOW startup = {};
+    startup.cb = sizeof(startup);
+    startup.dwFlags = STARTF_USESTDHANDLES;
+    startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    startup.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+    startup.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    PROCESS_INFORMATION child = {};
+    if (!CreateProcessW(executable, &command[0], nullptr, nullptr, TRUE, 0,
+                        nullptr, nullptr, &startup, &child)) return 1;
+    CloseHandle(child.hThread);
+    const DWORD waited = WaitForSingleObject(child.hProcess, 35000);
+    DWORD code = 1;
+    if (waited == WAIT_OBJECT_0) GetExitCodeProcess(child.hProcess, &code);
+    else {
+        TerminateProcess(child.hProcess, 1);
+        WaitForSingleObject(child.hProcess, 5000);
+    }
+    CloseHandle(child.hProcess);
+    return waited == WAIT_OBJECT_0 && code == 0 ? 0 : 1;
+}
+
 int wmain(int argc, wchar_t **argv) {
+    if (argc == 2 && std::wcscmp(argv[1], L"--owner-child-fixture") == 0)
+        return owner_child_fixture();
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-capture-fixture") == 0)
         return owner_capture_fixture();
     if (argc == 2 && std::wcscmp(argv[1], L"--self-test") == 0) return self_test();
