@@ -60,7 +60,7 @@ class SolidworksGateTests(unittest.TestCase):
             value["writes"].update(files=files, deferred=deferred)
             self.assertFalse(ready(value))
 
-    def test_workflow_private_manual_only_and_same_prefix(self):
+    def test_workflow_private_scoped_and_same_prefix(self):
         root = Path(__file__).resolve().parents[1]
         caller = (root / ".github/workflows/netfx481-ipd-apply-candidate-ci.yml").read_text()
         body = (root / ".github/workflows/netfx40-legacy-ci.yml").read_text()
@@ -92,7 +92,7 @@ class SolidworksGateTests(unittest.TestCase):
         self.assertIn("github.event_name == 'push'", integration_caller)
         self.assertIn("github.repository == 'ABCPeter123/Mac-Compatible-Solidworks'", integration_caller)
         self.assertIn("github.ref == 'refs/heads/experiment/ipd-stage9-integration'", integration_caller)
-        self.assertIn("branches: [experiment/ipd-stage9-integration]", caller)
+        self.assertIn("branches: [experiment/ipd-stage9-integration, experiment/stage10-authentic-integrated]", caller)
         original_caller = caller.split("  original-native-clr4-ipd:", 1)[1].split("  stage9-same-prefix:", 1)[0]
         self.assertIn("if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.try_matched_graphics_after_ipd && !inputs.observe_installer_native_pixels)", original_caller)
         guard = body.split("      - name: Validate isolated matched graphics integration request", 1)[1].split("      - name:", 1)[0]
@@ -102,7 +102,7 @@ class SolidworksGateTests(unittest.TestCase):
         self.assertIn('test "$GITHUB_REF" = refs/heads/experiment/ipd-stage9-integration', guard)
         self.assertIn('*) echo "Unsupported integration event"; exit 1 ;;', guard)
         self.assertIn('test "${{ inputs.try_solidworks_after_ipd }}" = false', guard)
-        self.assertIn('test "$GITHUB_EVENT_NAME" = workflow_dispatch', guard)
+        self.assertIn('push) test "${{ inputs.start_without_msync }}" = true; test "${{ inputs.observe_installer_native_pixels }}" = true ;;', guard)
         self.assertIn('test "$GITHUB_REF" = refs/heads/experiment/stage10-authentic-integrated', guard)
         private = caller.split("  stage10-authentic-integrated:", 1)[1]
         self.assertIn("github.event_name == 'workflow_dispatch' && inputs.try_matched_graphics_after_ipd && inputs.try_solidworks_after_ipd", private)
@@ -157,7 +157,7 @@ class SolidworksGateTests(unittest.TestCase):
         self.assertNotIn("--serial", block)
         self.assertNotIn("AcceptEULA", block)
         self.assertNotIn("path: build/SolidworksSetup.exe", block)
-        self.assertIn("if: github.event_name == 'workflow_dispatch' && inputs.try_solidworks_after_ipd && inputs.try_481_ipd_apply_candidate", block)
+        self.assertIn("&& inputs.try_solidworks_after_ipd && inputs.try_481_ipd_apply_candidate", launch_step)
 
     def test_native_observation_is_explicit_and_integrated_only(self):
         root = Path(__file__).resolve().parents[1]
@@ -176,7 +176,7 @@ class SolidworksGateTests(unittest.TestCase):
         reject = caller.split("  reject-native-observation-request:", 1)[1].split("  stage10-authentic-integrated:", 1)[0]
         self.assertIn("inputs.observe_installer_native_pixels && !(", reject)
         self.assertIn("exit 1", reject)
-        self.assertIn("observe_installer_native_pixels: ${{ inputs.observe_installer_native_pixels }}", caller)
+        self.assertIn("observe_installer_native_pixels: ${{ github.event_name == 'push' || inputs.observe_installer_native_pixels }}", caller)
         guard = body.split("      - name: Validate native observation consent and scope", 1)[1].split("      - name:", 1)[0]
         self.assertIn("if: inputs.observe_installer_native_pixels", guard)
         for flag in ("try_matched_graphics_after_ipd", "try_solidworks_after_ipd",
@@ -221,3 +221,43 @@ class SolidworksGateTests(unittest.TestCase):
         self.assertIn("observe_installer_native_pixels: false", public)
         self.assertNotIn("secrets:", public)
         self.assertNotIn("workflow_dispatch:", public)
+
+    def test_automatic_private_launch_is_exact_branch_and_push_only(self):
+        root = Path(__file__).resolve().parents[1]
+        caller = (root / ".github/workflows/netfx481-ipd-apply-candidate-ci.yml").read_text()
+        body = (root / ".github/workflows/netfx40-legacy-ci.yml").read_text()
+        private = caller.split("  stage10-authentic-integrated:", 1)[1]
+        scope = ("github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && "
+                 "github.ref == 'refs/heads/experiment/stage10-authentic-integrated'")
+        auto = ("github.event_name == 'push' && " + scope +
+                " && inputs.start_without_msync && inputs.try_matched_graphics_after_ipd"
+                " && inputs.try_webview2_after_ipd && inputs.observe_installer_native_pixels")
+        self.assertIn("if: " + scope + " && (github.event_name == 'push' ||", private)
+        self.assertIn("try_solidworks_after_ipd: true", private)
+        self.assertIn("start_without_msync: true", private)
+        self.assertIn("observe_installer_native_pixels: ${{ github.event_name == 'push' || inputs.observe_installer_native_pixels }}", private)
+        trigger = caller.split("  push:", 1)[1].split("  workflow_dispatch:", 1)[0]
+        self.assertNotIn("docs/", trigger)
+        self.assertNotIn("tests/", trigger)
+        self.assertNotIn("schedule:", caller)
+        self.assertIn("cancel-in-progress: false", caller)
+        # Both authentication steps, sanitized report upload and Mac launch
+        # must share exactly the same scoped event and prerequisite predicate.
+        predicate = ("(github.event_name == 'workflow_dispatch' || (" + auto + "))"
+                     " && inputs.try_solidworks_after_ipd && inputs.try_481_ipd_apply_candidate"
+                     " && (!inputs.try_matched_graphics_after_ipd || (" + scope + "))")
+        self.assertEqual(body.count(predicate), 4)
+        for label in ("Fetch private installer and classify",
+                      "Verify exact SHA256, original PE and Dassault",
+                      "Launch verified original SOLIDWORKS bootstrapper"):
+            step = body.split("      - name: " + label, 1)[1].split("      - ", 1)[0]
+            self.assertIn("if: " + predicate, step)
+        guard = body.split("      - name: Validate isolated MSYNC-disabled startup request", 1)[1].split("      - name:", 1)[0]
+        automatic = guard.split("push:refs/heads/experiment/stage10-authentic-integrated)", 1)[1].split(";;", 1)[0]
+        self.assertIn('test "${{ inputs.try_solidworks_after_ipd }}" = true', automatic)
+        self.assertIn('test "${{ inputs.observe_installer_native_pixels }}" = true', automatic)
+        self.assertIn("needs: [authentic-netfx40-windows, absolute-path-regressions]", body)
+        self.assertIn("Invalid Authenticode signature", body)
+        self.assertIn("Unexpected executable publisher", body)
+        self.assertIn("rm -f -- build/SolidworksSetup.exe", body)
+        self.assertNotIn("path: build/SolidworksSetup.exe", body)
