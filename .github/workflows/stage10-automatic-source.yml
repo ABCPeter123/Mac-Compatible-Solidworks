@@ -1,0 +1,24 @@
+name: Stage 10 automatic licensed launch source guardrails
+on:
+  push:
+    branches: [experiment/stage10-automatic-licensed-trial]
+    paths:
+      - '.github/workflows/stage10-automatic-source.yml'
+      - '.github/workflows/netfx40-legacy-ci.yml'
+      - '.github/workflows/netfx481-ipd-apply-candidate-ci.yml'
+      - 'tests/**'
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m unittest discover -s tests -p 'test_netfx481_solidworks_gate.py' -v
+          python -m unittest discover -s tests -p 'test_netfx40_fresh_prefix_retry_workflow.py' -v
+          python -m unittest discover -s tests -p 'test_solidworks*py' -v
