@@ -517,6 +517,8 @@ jobs:
   
   authentic-netfx40-windows:
     name: Authenticate original Microsoft .NET 4.0 and compile CLR probes
+    # Do not fetch private media or compile Windows controls after a failed source gate.
+    needs: [absolute-path-regressions]
     runs-on: windows-2025
     timeout-minutes: ${{ inputs.try_webview2_after_ipd && 35 || inputs.try_solidworks_after_ipd && 35 || 20 }}
     steps:
