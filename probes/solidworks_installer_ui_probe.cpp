@@ -377,7 +377,53 @@ static bool verify_child_window(const PROCESS_INFORMATION &child, HWND decoy) {
     return false;
 }
 
-static int owner_child_fixture(bool verify_identity = false) {
+// Only called by the synthetic server query control on a disposable engine.
+static bool synthetic_server_identity(const PROCESS_INFORMATION &child) {
+    struct Identity {
+        ULONGLONG created;
+        DWORD child_pid, parent_pid;
+        LONG native_pid;
+        DWORD reserved;
+    };
+    static_assert(sizeof(Identity) == 24, "Synthetic query layout");
+    using Query = LONG (WINAPI *)(ULONG, PVOID, ULONG, PULONG);
+    auto query = reinterpret_cast<Query>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"),
+                                                       "NtQuerySystemInformation"));
+    FILETIME created = {}, exited = {}, kernel = {}, user = {};
+    if (!query || !GetProcessTimes(child.hProcess, &created, &exited, &kernel, &user))
+        return false;
+    Identity expected = {
+        (static_cast<ULONGLONG>(created.dwHighDateTime) << 32) | created.dwLowDateTime,
+        child.dwProcessId, GetCurrentProcessId(), 0, 0
+    };
+    auto reject = [&](Identity request) {
+        ULONG length = 0;
+        return query(0x53574301u, &request, sizeof(request), &length) != 0 &&
+            request.native_pid == 0 && length == 0;
+    };
+    Identity bad = expected;
+    ++bad.created;
+    if (!reject(bad)) return false;
+    bad = expected;
+    bad.parent_pid = child.dwProcessId;
+    if (!reject(bad)) return false;
+    bad = expected;
+    bad.child_pid = expected.parent_pid;
+    if (!reject(bad)) return false;
+    Identity result = expected;
+    ULONG length = 0;
+    if (query(0x53574301u, &result, sizeof(result), &length) != 0 ||
+        length != sizeof(result) || result.native_pid <= 1 ||
+        WaitForSingleObject(child.hProcess, 0) != WAIT_TIMEOUT)
+        return false;
+    // Private parent pipe, never a workflow log. Independent Swift oracle
+    // must match this PID before any capture is requested.
+    std::printf("SWCOMPAT_CHILD_NATIVE_PID=%ld\n", result.native_pid);
+    std::fflush(stdout);
+    return true;
+}
+
+static int owner_child_fixture(bool verify_identity = false, bool verify_server = false) {
     wchar_t executable[32768] = {};
     DWORD length = GetModuleFileNameW(nullptr, executable, 32768);
     if (!length || length >= 32768) return 1;
@@ -409,6 +455,7 @@ static int owner_child_fixture(bool verify_identity = false) {
             DestroyWindow(decoy);
         } else identity_ok = false;
     }
+    if (verify_server) identity_ok = identity_ok && synthetic_server_identity(child);
     const DWORD waited = WaitForSingleObject(child.hProcess, 35000);
     DWORD code = 1;
     if (waited == WAIT_OBJECT_0) GetExitCodeProcess(child.hProcess, &code);
@@ -423,6 +470,8 @@ static int owner_child_fixture(bool verify_identity = false) {
 }
 
 int wmain(int argc, wchar_t **argv) {
+    if (argc == 2 && std::wcscmp(argv[1], L"--owner-child-server-control") == 0)
+        return owner_child_fixture(true, true);
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-child-win32-control") == 0)
         return owner_child_fixture(true);
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-child-fixture") == 0)
