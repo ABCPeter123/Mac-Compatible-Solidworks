@@ -2,7 +2,7 @@
 
 **Status:** read-only, offline diagnostic. It does not install SOLIDWORKS, access entitlement, activate a license, modify Wine, or test CAD functionality.
 
-This project has independently verified Windows x86/x64 execution, graphics, MSI installation, managed-code execution, COM activation with an isolated Wine workaround, MSVC runtime behavior, and a narrow Windows service lifecycle on Apple Silicon. The actual SOLIDWORKS installer has **not** been provided or run.
+This project has independently verified Windows x86/x64 execution, graphics, MSI installation, managed-code execution, COM activation with an isolated Wine workaround, MSVC runtime behavior, and a narrow Windows service lifecycle on Apple Silicon. The original signed SOLIDWORKS bootstrapper has since launched under the integrated compatibility stack ([automatic trial 47266376845](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/47266376845)). The full Installation Manager UI, complete installation, and licensed CAD startup remain unverified. See PROJECT_HANDOFF.md for the current stage.
 
 ## What to inspect
 
@@ -50,7 +50,11 @@ Only share the resulting **sanitized JSON report**, not the installer, serial nu
 - Whether a root-level `setup.exe`, nested `setup.exe`, or `SolidworksSetup.exe` was observed.
 - Counts of files by broad extension and presence of specific **published** prerequisite filenames.
 - The selected entrypoint's PE architecture, if recognizable, and broad categories of standard imported Windows DLLs.
-- Whether scan limits were reached or symlinks were skipped.
+- Whether scan limits were reached or symlinks/junctions were skipped.
+- Total entries examined, including directories, with a hard 100,000-entry traversal budget and a separate regular-file limit.
+- Selected entrypoint category: root setup first, nested setup second, bootstrapper last. A bounded incomplete scan cannot establish which entrypoint is globally preferred.
+
+The scanner refuses a symlink or junction as its immediate media root and does not descend through encountered symlinks or junctions. Local paths are omitted from its routine success and inventory-error messages. This is a local read-only scanner for a stable media directory, not a security boundary against concurrent hostile filesystem changes.
 
 It **does not** record original directory paths, non-whitelisted filenames, raw imported DLL names, file hashes, license information, or binary contents. No network request is made. It never runs an executable. The JSON output is refused when its path is inside the installation-media directory.
 
