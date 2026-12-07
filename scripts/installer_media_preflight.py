@@ -7,11 +7,13 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 import json
+import os
 from pathlib import Path
 import struct
 
 MAX_FILES = 50000
 MAX_DEPTH = 16
+MAX_ENTRIES = 100000
 PE_READ_LIMIT = 32 * 1024 * 1024
 
 # Published file names from SOLIDWORKS Design 2026 administrative-image docs.
@@ -149,11 +151,16 @@ def analyze_pe(path: Path) -> dict:
         return {"format": "unreadable_or_invalid_pe"}
 
 
-def inventory(media: Path, *, max_files: int = MAX_FILES) -> dict:
+def inventory(media: Path, *, max_files: int = MAX_FILES, max_entries: int = MAX_ENTRIES) -> dict:
     """Inventory a local installer executable or extracted directory without following symlinks."""
     if max_files < 1:
         raise ValueError("max_files must be positive")
-    media = media.expanduser().resolve(strict=True)
+    if not 1 <= max_entries <= MAX_ENTRIES:
+        raise ValueError("max_entries outside bounded scan range")
+    media = media.expanduser()
+    if media.is_symlink() or getattr(media, "is_junction", lambda: False)():
+        raise ValueError("Media root must not be a symlink or junction")
+    media = media.resolve(strict=True)
     if not media.is_file() and not media.is_dir():
         raise ValueError("Media must be a regular file or directory")
     count, skipped_symlinks = 0, 0
@@ -161,11 +168,15 @@ def inventory(media: Path, *, max_files: int = MAX_FILES) -> dict:
     kinds: Counter[str] = Counter()
     root_setup = nested_setup = bootstrapper = incomplete = False
     setup_file: Path | None = None
+    setup_rank = 0
+    entries_examined = 0
+    entries_queued = 1
     one_file = media.is_file()
     queue = [(media, 0)]
     while queue:
         current, depth = queue.pop()
-        if current.is_symlink():
+        entries_examined += 1
+        if current.is_symlink() or getattr(current, "is_junction", lambda: False)():
             skipped_symlinks += 1
             continue
         if current.is_dir():
@@ -173,11 +184,18 @@ def inventory(media: Path, *, max_files: int = MAX_FILES) -> dict:
                 incomplete = True
                 continue
             try:
-                children = sorted(current.iterdir(), key=lambda p: p.name.casefold(), reverse=True)
+                children = []
+                with os.scandir(current) as items:
+                    for item in items:
+                        if entries_queued >= max_entries:
+                            incomplete = True
+                            break
+                        children.append(Path(item.path))
+                        entries_queued += 1
             except OSError:
                 incomplete = True
-                continue
-            queue.extend((child, depth + 1) for child in children)
+            queue.extend((child, depth + 1) for child in sorted(
+                children, key=lambda p: (p.name.casefold(), p.name), reverse=True))
             continue
         if not current.is_file():
             continue
@@ -194,20 +212,26 @@ def inventory(media: Path, *, max_files: int = MAX_FILES) -> dict:
                 groups_found.add(component)
         if name == "setup.exe":
             if one_file or current.parent == media:
-                root_setup, setup_file = True, current
+                root_setup = True
+                rank = 3
             else:
                 nested_setup = True
-                if setup_file is None:
-                    setup_file = current
+                rank = 2
         elif name == "solidworkssetup.exe":
             bootstrapper = True
-            if setup_file is None:
-                setup_file = current
+            rank = 1
+        else:
+            rank = 0
+        if rank > setup_rank:
+            setup_rank, setup_file = rank, current
     return {
         "schema": 1,
         "reference_product": "SOLIDWORKS Design 2026",
         "input_kind": "single_file" if one_file else "directory",
         "files_examined": count,
+        "entries_examined": entries_examined,
+        "selected_entrypoint_kind": {0: "not_observed", 1: "bootstrapper",
+                                    2: "nested_setup", 3: "root_setup"}[setup_rank],
         "extension_counts": dict(sorted(kinds.items())),
         "scan_incomplete": incomplete,
         "symlinks_skipped": skipped_symlinks,
@@ -240,22 +264,25 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-files", type=int, default=MAX_FILES)
     args = parser.parse_args(argv)
     try:
-        source = args.media.expanduser().resolve(strict=True)
+        source = args.media.expanduser()
+        if source.is_symlink() or getattr(source, "is_junction", lambda: False)():
+            parser.error("Media root must not be a symlink or junction")
+        source = source.resolve(strict=True)
         output = args.output.expanduser().resolve(strict=False)
         if source.is_dir() and (output == source or source in output.parents):
             parser.error("Report output must be outside the read-only installation media directory")
         if source.is_file() and output == source:
             parser.error("Report output cannot overwrite installation media")
         report = inventory(source, max_files=args.max_files)
-    except (OSError, ValueError) as exc:
-        parser.error(str(exc))
+    except (OSError, ValueError):
+        parser.error("Media inventory failed")
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print("SOLIDWORKS media preflight: completed (no installation attempted)")
     print("Files examined:", report["files_examined"])
     print("Root setup.exe observed:", report["entrypoints"]["root_setup_observed"])
     print("Scan incomplete:", report["scan_incomplete"])
-    print("Sanitized report:", output)
+    print("Sanitized report written")
     return 0
 
 
