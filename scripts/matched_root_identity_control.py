@@ -1,0 +1,80 @@
+"""Public synthetic-only root identity control in the matched runtime.
+
+No vendor input, no arbitrary paths from command-line arguments, no secrets.
+The enclosing workflow requires the complete signed Microsoft runtime gates.
+"""
+import hashlib
+import os
+from pathlib import Path
+import re
+import subprocess
+
+from scripts.solidworks_bootstrap_trial import MIN_SIZE, SENTINEL, launch_environment
+from scripts.solidworks_private_root_stage import stage_private_root
+from scripts.private_root_native_relay import observe_and_finish
+from scripts.netfx481_trial import validate_prefix
+from scripts.netfx40_legacy import _terminate_private_setup_wineserver
+
+
+def main():
+    if (os.environ.get("GITHUB_EVENT_NAME") != "push" or
+            os.environ.get("GITHUB_REPOSITORY") != "ABCPeter123/Mac-Compatible-Solidworks" or
+            os.environ.get("GITHUB_REF") != "refs/heads/experiment/stage10-matched-root-integration"):
+        raise SystemExit("Public matched root control scope rejected")
+    root = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
+    prefix = root / "netfx40-msxml3-prefix"
+    wine = Path(os.environ["SWCOMPAT_WINE"])
+    validate_prefix(prefix)
+    if not _terminate_private_setup_wineserver(wine, prefix):
+        raise SystemExit("Pre-control prefix quiescence failed")
+    marker = prefix / SENTINEL
+    if marker.is_symlink():
+        raise SystemExit("Invalid disposable marker")
+    marker.touch(exist_ok=True)
+    observer = Path("build/installer_owner_capture").resolve(strict=True)
+    locator = Path("build/synthetic_child_owner").resolve(strict=True)
+    fixture = Path("build/solidworks_installer_ui_probe.exe").resolve(strict=True)
+    media = Path("build/synthetic-matched-staged-media.exe")
+    env = launch_environment(os.environ, prefix, "matched-native-dxmt")
+    env.update(SWCOMPAT_SYNTHETIC_PID_MAP="1", SWCOMPAT_PRIVATE_ROOT_LAUNCH="1")
+
+    def locate():
+        result = subprocess.run([str(locator)], stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, timeout=5)
+        if result.returncode == 4:
+            return None
+        if result.returncode or not re.fullmatch(rb"[0-9]{1,10}\n", result.stdout):
+            raise ValueError("Synthetic native identity unavailable")
+        return int(result.stdout)
+
+    staged = None
+    try:
+        data = fixture.read_bytes()
+        with media.open("xb") as stream:
+            stream.write(data + bytes(max(0, MIN_SIZE - len(data))))
+        staged = stage_private_root(prefix, media, hashlib.sha256(media.read_bytes()).hexdigest(),
+            agree_disposable_prefix=True, agree_native_observation=True)
+        for mode, name in (("--owner-private-staged-direct", "DIRECT"),
+                           ("--owner-private-staged-nested", "NESTED")):
+            if locate() is not None:
+                raise SystemExit("Synthetic title already present")
+            p = subprocess.Popen([str(wine), str(fixture), mode], env=env, cwd=prefix,
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                start_new_session=True, bufsize=0)
+            result = observe_and_finish(p, observer, wine, prefix, env, timeout=65,
+                                        synthetic_oracle=locate)
+            print(result, flush=True)
+            if result != {"root_started": True, "identity": "PASS",
+                          "observation": "INTERIOR_VARIATION", "root_exit": "ZERO",
+                          "cleanup": "PREFIX_REAPED"} or locate() is not None:
+                raise SystemExit("Matched root identity control failed")
+            print("SWCOMPAT_MATCHED_ROOT_" + name + "=PASS", flush=True)
+    finally:
+        if staged is not None:
+            staged.unlink()
+            staged.parent.rmdir()
+        media.unlink(missing_ok=True)
+
+
+if __name__ == "__main__":
+    main()
