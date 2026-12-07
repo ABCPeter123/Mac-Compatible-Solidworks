@@ -2773,6 +2773,10 @@ jobs:
             fi
             native_args=(--native-observer build/installer_owner_capture --agree-native-observation)
           fi
+          if [[ "$SWCOMPAT_ROOT_IDENTITY" == true ]]; then
+            test "$SWCOMPAT_NATIVE_OBSERVATION" = true
+            python3 -m scripts.solidworks_matched_root_trial --preflight-only
+          fi
           python3 -m scripts.solidworks_private_media_fetch --destination build/SolidworksSetup.exe --output build/solidworks-macos-fetch.json
           if [[ "$SWCOMPAT_ROOT_IDENTITY" == true ]]; then
             test "$SWCOMPAT_NATIVE_OBSERVATION" = true
