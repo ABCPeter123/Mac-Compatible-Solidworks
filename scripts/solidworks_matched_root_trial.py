@@ -19,7 +19,7 @@ import sys
 from scripts.solidworks_bootstrap_trial import launch_environment, validate_prefix, verify_media
 from scripts.solidworks_private_root_stage import stage_private_root
 from scripts.private_root_native_relay import observe_and_finish
-from scripts.netfx40_legacy import _terminate_private_setup_wineserver
+from scripts.pinned_prefix_cleanup import quiesce_pinned_prefix as _terminate_private_setup_wineserver
 
 REPO = "ABCPeter123/Mac-Compatible-Solidworks"
 REF = "refs/heads/experiment/stage10-authentic-integrated"
@@ -149,7 +149,8 @@ def run(env):
                 cwd=prefix, env=launch_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL, start_new_session=True, bufsize=0)
         with phase("RELAY"):
-            report = observe_and_finish(p, observer.resolve(), wine, prefix, launch_env, timeout=100)
+            report = observe_and_finish(p, observer.resolve(), wine, prefix, launch_env, timeout=100,
+                                        cleanup_fn=_terminate_private_setup_wineserver)
     finally:
         if report is None or report.get("cleanup") != "PREFIX_REAPED":
             # Retry only the canonical marked session, never a global kill.
@@ -176,7 +177,10 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.preflight_only:
-            preflight(os.environ)
+            prefix, wine, _, _ = preflight(os.environ)
+            with phase("PRE_DOWNLOAD_CLEANUP"):
+                if not _terminate_private_setup_wineserver(wine, prefix):
+                    raise ValueError("Pinned prefix quiescence unverified")
             print("SWCOMPAT_ORIGINAL_PREFLIGHT=PASS")
             return 0
         report = run(os.environ)
