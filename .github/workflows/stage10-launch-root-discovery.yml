@@ -1,0 +1,192 @@
+name: Launch-root window discovery synthetic controls
+on:
+  push:
+    branches: [experiment/stage10-launch-root-discovery]
+    paths:
+      - 'probes/installer_owner_capture.swift'
+      - 'probes/solidworks_installer_ui_probe.cpp'
+      - 'scripts/solidworks_bootstrap_trial.py'
+      - 'tests/test_solidworks_bootstrap_trial.py'
+      - 'probes/synthetic_child_owner.swift'
+      - 'scripts/patch_wiage_synthetic_child_identity.py'
+      - '.github/workflows/stage10-launch-root-discovery.yml'
+permissions:
+  contents: read
+jobs:
+  source-regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s tests -p 'test_solidworks_bootstrap_trial.py' -v
+  windows-fixture:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          cmake -S probes/installer-ui -B build/installer-ui -G "Visual Studio 18 2026" -A x64
+          if ($LASTEXITCODE -ne 0) { throw "Configure failed" }
+          cmake --build build/installer-ui --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw "Build failed" }
+          & build/installer-ui/Release/solidworks_installer_ui_probe.exe --self-test
+          if ($LASTEXITCODE -ne 0) { throw "Fixture failed" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: owner-capture-synthetic-probe
+          path: build/installer-ui/Release/solidworks_installer_ui_probe.exe
+          retention-days: 1
+          if-no-files-found: error
+  native-observation:
+    needs: [source-regression, windows-fixture]
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: owner-capture-synthetic-probe
+          path: build
+      - name: Compile and verify pinned runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          xcrun swiftc -parse-as-library probes/installer_owner_capture.swift -o build/installer_owner_capture
+          xcrun swiftc -parse-as-library probes/synthetic_child_owner.swift -o build/synthetic_child_owner
+          ARCHIVE="$RUNNER_TEMP/wiage-11.13-runtime.tar.gz"
+          curl --fail --location --retry 3 --max-time 300 --output "$ARCHIVE" \
+            "https://github.com/dttdrv/mage/releases/download/preview-2026-08-02/wiage-runtime.tar.gz"
+          printf '%s  %s\n' d0cea7ff492dd3801dfa26a2a7d5ed1331e60f65929318d17301a3ce9cbba56c "$ARCHIVE" | shasum -a 256 -c -
+          python3 -m scripts.wine_engine_archive --archive "$ARCHIVE"
+          mkdir -p "$RUNNER_TEMP/owner-wine"
+          COPYFILE_DISABLE=1 tar --exclude='._*' --exclude='*/._*' -xzf "$ARCHIVE" -C "$RUNNER_TEMP/owner-wine"
+          WINE_BIN="$RUNNER_TEMP/owner-wine/wiage/bin/wine"
+          test -x "$WINE_BIN"
+          echo "SWCOMPAT_WINE=$WINE_BIN" >> "$GITHUB_ENV"
+          echo "WINEMSYNC=0" >> "$GITHUB_ENV"
+          echo "MAGE_BACKGROUND_EXE=rundll32.exe:services.exe:explorer.exe:conhost.exe" >> "$GITHUB_ENV"
+      - name: Build disposable synthetic query against exact pinned Wiage source
+        shell: bash
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/pid-map-source"
+          obj="$RUNNER_TEMP/pid-map-build"
+          git init "$src"
+          git -C "$src" remote add origin https://github.com/dttdrv/wiage.git
+          git -C "$src" fetch --depth 1 origin f72bc6d08d6239b9c831454a8b3dca0251c0c1f3
+          git -C "$src" checkout --detach FETCH_HEAD
+          test "$(git -C "$src" rev-parse HEAD)" = f72bc6d08d6239b9c831454a8b3dca0251c0c1f3
+          python3 scripts/patch_wiage_synthetic_child_identity.py "$src"
+          brew install bison flex mingw-w64
+          export PATH="$(brew --prefix bison)/bin:$(brew --prefix flex)/bin:$PATH"
+          export MACOSX_DEPLOYMENT_TARGET=26.0
+          mkdir "$obj"
+          cd "$obj"
+          "$src/configure" --host=x86_64-apple-darwin --enable-archs=i386,x86_64 \
+            --disable-tests CC="clang -arch x86_64" CXX="clang++ -arch x86_64" OBJC="clang -arch x86_64" \
+            --without-x --without-wayland --without-freetype --without-fontconfig --without-gstreamer \
+            --without-sdl --without-gnutls --without-cups --without-sane --without-gphoto \
+            --without-ffmpeg --without-krb5 --without-netapi --without-pcap --without-usb \
+            --without-inotify --without-capi --without-v4l2 ac_cv_func_pipe2=no \
+            >configure.log 2>&1 || { tail -80 configure.log; exit 1; }
+          make -j"$(sysctl -n hw.ncpu)" dlls/ntdll/ntdll.so >make.log 2>&1 || { tail -100 make.log; exit 1; }
+          test -f dlls/ntdll/ntdll.so
+          lipo dlls/ntdll/ntdll.so -verify_arch x86_64
+          target="$RUNNER_TEMP/owner-wine/wiage/lib/wine/x86_64-unix/ntdll.so"
+          test -f "$target" && test ! -L "$target"
+          cp dlls/ntdll/ntdll.so "$target"
+          cmp dlls/ntdll/ntdll.so "$target"
+          echo "SWCOMPAT_SYNTHETIC_QUERY_BUILD=PASS"
+      - name: Compare server-selected descendant with independent native owner before and after capture
+        shell: bash
+        run: |
+          set -euo pipefail
+          export WINEPREFIX="$RUNNER_TEMP/owner-prefix" WINEARCH=win64 WINEDEBUG=-all
+          python3 -m swcompat --wine "$SWCOMPAT_WINE" --prefix "$WINEPREFIX" --logs-dir "$RUNNER_TEMP/synthetic-owner-logs" init --timeout 120 --skip-bootstrap-mono-gecko
+          python3 - <<'PY'
+          import os, re, select, subprocess, time, signal
+          from pathlib import Path
+          observer = Path("build/installer_owner_capture").resolve()
+          locator = Path("build/synthetic_child_owner").resolve()
+          fixture = Path("build/solidworks_installer_ui_probe.exe").resolve()
+
+          def locate():
+              result = subprocess.run([str(locator)], stdout=subprocess.PIPE,
+                  stderr=subprocess.DEVNULL, timeout=5)
+              if result.returncode == 4:
+                  return None
+              if result.returncode or not re.fullmatch(rb"[0-9]{1,10}\n", result.stdout):
+                  raise SystemExit("Synthetic native identity unavailable")
+              return int(result.stdout)
+
+          def run_case(mode):
+              if locate() is not None:
+                  raise SystemExit("Synthetic title already present")
+              env = dict(os.environ, SWCOMPAT_SYNTHETIC_PID_MAP="1")
+              p = subprocess.Popen([os.environ["SWCOMPAT_WINE"], str(fixture), mode],
+                  env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                  start_new_session=True, bufsize=0)
+              try:
+                  deadline = time.monotonic() + 45
+                  def read_line():
+                      line = bytearray()
+                      while len(line) < 128:
+                          if not select.select([p.stdout], [], [], max(0, deadline-time.monotonic()))[0]:
+                              raise SystemExit("Synthetic private transport timed out")
+                          ch = p.stdout.read(1)
+                          if not ch:
+                              raise SystemExit("Synthetic private transport closed")
+                          line.extend(ch)
+                          if ch == b"\n":
+                              return bytes(line).strip()
+                      raise SystemExit("Synthetic private transport oversized")
+                  # The independently scheduled leaf and launcher may write
+                  # in either order. Require exactly one READY and one PID.
+                  packets = [read_line(), read_line()]
+                  if packets.count(b"SWCOMPAT_OWNER_FIXTURE=READY") != 1:
+                      raise SystemExit("Synthetic readiness missing")
+                  packet = next(x for x in packets if x != b"SWCOMPAT_OWNER_FIXTURE=READY")
+                  match = re.fullmatch(rb"SWCOMPAT_CHAIN_NATIVE_PID=([1-9][0-9]{0,9})", packet)
+                  if not match:
+                      raise SystemExit("Launch-root discovery or mapping failed")
+                  mapped = int(match[1])
+                  if not 1 < mapped <= 2147483647 or mapped == p.pid or locate() != mapped or p.poll() is not None:
+                      raise SystemExit("Independent native owner mismatch")
+                  result = subprocess.run([str(observer)], input=f"{mapped}\n".encode(),
+                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=8)
+                  if result.returncode or result.stdout.strip() != b"SWCOMPAT_OWNER_CAPTURE=INTERIOR_VARIATION":
+                      raise SystemExit("Scoped native capture failed")
+                  if locate() != mapped or p.poll() is not None:
+                      raise SystemExit("Native owner changed")
+                  p.stdin.write(b"A")
+                  p.stdin.flush()
+                  p.stdin.close()
+                  if read_line() != b"SWCOMPAT_CHAIN_WIN32_LIFETIME=PASS" or p.wait(timeout=5):
+                      raise SystemExit("Post-capture identity failed")
+                  if p.stdout.read(1):
+                      raise SystemExit("Unexpected trailing output")
+              finally:
+                  if p.poll() is None:
+                      try:
+                          os.killpg(p.pid, signal.SIGTERM)
+                          p.wait(timeout=5)
+                      except subprocess.TimeoutExpired:
+                          os.killpg(p.pid, signal.SIGKILL)
+                          p.wait(timeout=5)
+                      except ProcessLookupError:
+                          pass
+
+          run_case("--owner-discovery-direct-control")
+          print("SWCOMPAT_DISCOVERY_DIRECT=PASS", flush=True)
+          run_case("--owner-discovery-nested-control")
+          print("SWCOMPAT_DISCOVERY_NESTED=PASS", flush=True)
+          PY
