@@ -137,7 +137,8 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
             process.stdin.close()
 
 
-def finish_disposable_trial(process: subprocess.Popen, wine: Path, prefix: Path) -> bool:
+def finish_disposable_trial(process: subprocess.Popen, wine: Path, prefix: Path,
+                            *, cleanup_fn=None) -> bool:
     """Quiesce the exact marked CI Wine server even if the root exited.
 
     The established cleanup routine refuses noncanonical prefixes. Never
@@ -151,7 +152,7 @@ def finish_disposable_trial(process: subprocess.Popen, wine: Path, prefix: Path)
             return False
         if process.stdin is not None and not process.stdin.closed:
             process.stdin.close()
-        clean = _terminate_private_setup_wineserver(wine, prefix)
+        clean = (cleanup_fn or _terminate_private_setup_wineserver)(wine, prefix)
         if process.poll() is None:
             try:
                 process.wait(timeout=5)
@@ -169,14 +170,15 @@ def finish_disposable_trial(process: subprocess.Popen, wine: Path, prefix: Path)
 
 def observe_and_finish(process: subprocess.Popen, observer: Path, wine: Path,
                        prefix: Path, env: dict, *, timeout: float = 90,
-                       synthetic_oracle=None) -> dict:
+                       synthetic_oracle=None, cleanup_fn=None) -> dict:
     """Return only sanitized evidence and require prefix shutdown for success."""
     report = None
     try:
         report = observe(process, observer, env, timeout=timeout,
                          synthetic_oracle=synthetic_oracle)
     finally:
-        quiesced = finish_disposable_trial(process, wine, prefix)
+        quiesced = (finish_disposable_trial(process, wine, prefix) if cleanup_fn is None else
+                    finish_disposable_trial(process, wine, prefix, cleanup_fn=cleanup_fn))
     report["cleanup"] = "PREFIX_REAPED" if quiesced else "UNVERIFIED"
     if not quiesced:
         report["identity"] = "NOT_VERIFIED"
