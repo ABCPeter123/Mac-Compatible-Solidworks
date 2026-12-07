@@ -6,14 +6,17 @@ gates. This script never enters credentials, accepts terms, or saves pixels.
 """
 from __future__ import annotations
 
+import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
 
-from scripts.solidworks_bootstrap_trial import launch_environment, validate_prefix
+from scripts.solidworks_bootstrap_trial import launch_environment, validate_prefix, verify_media
 from scripts.solidworks_private_root_stage import stage_private_root
 from scripts.private_root_native_relay import observe_and_finish
 from scripts.netfx40_legacy import _terminate_private_setup_wineserver
@@ -48,53 +51,111 @@ def require_component(path, expected):
         raise ValueError("Trusted component checksum mismatch")
 
 
-def run(env):
-    require_scope(env, sys.platform)
-    runner = Path(env["RUNNER_TEMP"])
-    if runner.is_symlink():
-        raise ValueError("Linked runner directory")
-    runner = runner.resolve(strict=True)
-    prefix = runner / "netfx40-msxml3-prefix"
-    validate_prefix(prefix)
+class TrialFailure(ValueError):
+    """Fixed diagnostic category, never an original exception or path."""
+    def __init__(self, stage):
+        self.stage = stage
+        super().__init__(stage)
+
+
+@contextmanager
+def phase(stage):
+    try:
+        yield
+    except TrialFailure:
+        raise
+    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
+        raise TrialFailure(stage) from None
+
+
+COMPONENTS = (
+    ("WINESERVER", "server/wineserver", "bin/wineserver"),
+    ("NTDLL", "dlls/ntdll/ntdll.so", "lib/wine/x86_64-unix/ntdll.so"),
+    ("WIN32U", "dlls/win32u/win32u.so", "lib/wine/x86_64-unix/win32u.so"),
+    ("WINEMAC", "dlls/winemac.drv/winemac.so", "lib/wine/x86_64-unix/winemac.so"),
+    ("DCOMP", "dlls/dcomp/x86_64-windows/dcomp.dll", "lib/wine/x86_64-windows/dcomp.dll"),
+)
+
+
+def preflight(env):
+    """All checks independent of the downloaded media, with fixed categories."""
+    with phase("SCOPE"):
+        require_scope(env, sys.platform)
+    with phase("RUNNER_ROOT"):
+        runner = Path(env["RUNNER_TEMP"])
+        if runner.is_symlink():
+            raise ValueError("Linked runner directory")
+        runner = runner.resolve(strict=True)
+        if not runner.is_dir():
+            raise ValueError("Invalid runner directory")
+    with phase("PREFIX"):
+        prefix = runner / "netfx40-msxml3-prefix"
+        validate_prefix(prefix)
+        from scripts.netfx481_trial import validate_prefix as validate_runtime_prefix
+        validate_runtime_prefix(prefix)
+        for name in (".swcompat-solidworks-installer-disposable",
+                     ".swcompat-netfx481-disposable", "drive_c", "system.reg"):
+            if (prefix / name).is_symlink():
+                raise ValueError("Linked prefix component")
+    with phase("STAGE_AVAILABLE"):
+        directory = prefix / "drive_c/swcompat-private-launch"
+        if directory.exists() or directory.is_symlink():
+            raise ValueError("Stale staging directory")
     engine = runner / "msxml3-wine-build/wiage"
     native = runner / "wiage-dxmt-build"
     wine = engine / "bin/wine"
-    if Path(env["SWCOMPAT_WINE"]).resolve(strict=True) != wine.resolve(strict=True):
-        raise ValueError("Unexpected Wine executable")
-    for source, dest in (
-        ("server/wineserver", "bin/wineserver"),
-        ("dlls/ntdll/ntdll.so", "lib/wine/x86_64-unix/ntdll.so"),
-        ("dlls/win32u/win32u.so", "lib/wine/x86_64-unix/win32u.so"),
-        ("dlls/winemac.drv/winemac.so", "lib/wine/x86_64-unix/winemac.so"),
-        ("dlls/dcomp/x86_64-windows/dcomp.dll", "lib/wine/x86_64-windows/dcomp.dll"),
-    ):
-        require_component(engine / dest, digest(native / source))
+    with phase("WINE_PATH"):
+        if Path(env["SWCOMPAT_WINE"]).resolve(strict=True) != wine.resolve(strict=True):
+            raise ValueError("Unexpected Wine executable")
+    for label, source, dest in COMPONENTS:
+        with phase("MATCHED_" + label):
+            require_component(engine / dest, digest(native / source))
+    with phase("PREFIX_DCOMP"):
+        require_component(prefix / "drive_c/windows/system32/dcomp.dll",
+                          digest(native / "dlls/dcomp/x86_64-windows/dcomp.dll"))
     launcher = Path("build/solidworks_installer_ui_probe.exe")
     observer = Path("build/installer_owner_capture")
-    require_component(launcher, env.get("SWCOMPAT_ROOT_LAUNCHER_SHA256"))
-    require_component(observer, env.get("SWCOMPAT_ROOT_OBSERVER_SHA256"))
+    with phase("LAUNCHER_DIGEST"):
+        require_component(launcher, env.get("SWCOMPAT_ROOT_LAUNCHER_SHA256"))
+    with phase("OBSERVER_DIGEST"):
+        require_component(observer, env.get("SWCOMPAT_ROOT_OBSERVER_SHA256"))
+    with phase("MEDIA_DIGEST_CONFIG"):
+        if not re.fullmatch(r"[a-fA-F0-9]{64}", env.get("SWCOMPAT_INSTALLER_SHA256", "")):
+            raise ValueError("Invalid expected digest")
+    return prefix, wine, launcher, observer
+
+
+def run(env):
+    prefix, wine, launcher, observer = preflight(env)
     launch_env = launch_environment(env, prefix, "matched-native-dxmt")
     for key in tuple(launch_env):
         if key.startswith("SWCOMPAT_") and (key.endswith("_SHA256") or key.endswith("_URL")
                 or key.endswith("_OUTCOME")):
             launch_env.pop(key)
     launch_env.update(SWCOMPAT_SYNTHETIC_PID_MAP="1", SWCOMPAT_PRIVATE_ROOT_LAUNCH="1")
-    if not _terminate_private_setup_wineserver(wine, prefix):
-        raise ValueError("Pre-launch session cleanup failed")
-    staged = stage_private_root(prefix, Path("build/SolidworksSetup.exe"),
-        env["SWCOMPAT_INSTALLER_SHA256"], agree_disposable_prefix=True,
-        agree_native_observation=True)
+    with phase("MEDIA_VERIFY"):
+        verify_media(Path("build/SolidworksSetup.exe"), env["SWCOMPAT_INSTALLER_SHA256"])
+    with phase("PRE_LAUNCH_CLEANUP"):
+        if not _terminate_private_setup_wineserver(wine, prefix):
+            raise ValueError("Pre-launch session cleanup failed")
+    with phase("MEDIA_STAGE"):
+        staged = stage_private_root(prefix, Path("build/SolidworksSetup.exe"),
+            env["SWCOMPAT_INSTALLER_SHA256"], agree_disposable_prefix=True,
+            agree_native_observation=True)
     report = None
     try:
-        p = subprocess.Popen([str(wine), str(launcher.resolve()), "--owner-private-staged-launch"],
-            cwd=prefix, env=launch_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, start_new_session=True, bufsize=0)
-        report = observe_and_finish(p, observer.resolve(), wine, prefix, launch_env, timeout=100)
+        with phase("LAUNCH_START"):
+            p = subprocess.Popen([str(wine), str(launcher.resolve()), "--owner-private-staged-launch"],
+                cwd=prefix, env=launch_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, start_new_session=True, bufsize=0)
+        with phase("RELAY"):
+            report = observe_and_finish(p, observer.resolve(), wine, prefix, launch_env, timeout=100)
     finally:
         if report is None or report.get("cleanup") != "PREFIX_REAPED":
             # Retry only the canonical marked session, never a global kill.
             _terminate_private_setup_wineserver(wine, prefix)
-        staged.unlink(missing_ok=True)
+        with phase("STAGED_MEDIA_REMOVAL"):
+            staged.unlink(missing_ok=True)
         # The original bootstrapper may extract files beside itself. Never
         # recursively delete an untrusted tree or upload the disposable prefix.
         try:
@@ -109,16 +170,30 @@ def run(env):
     return report
 
 
-def main():
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Scoped original installer diagnostic")
+    parser.add_argument("--preflight-only", action="store_true")
+    args = parser.parse_args(argv)
     try:
+        if args.preflight_only:
+            prefix, wine, _, _ = preflight(os.environ)
+            with phase("PRE_LAUNCH_CLEANUP"):
+                if not _terminate_private_setup_wineserver(wine, prefix):
+                    raise ValueError("Pre-launch session cleanup failed")
+            print("SWCOMPAT_ORIGINAL_PREFLIGHT=PASS")
+            return 0
         report = run(os.environ)
-        Path("build/solidworks-macos-trial.json").write_text(json.dumps(report, indent=2)+"\n")
+        with phase("REPORT_WRITE"):
+            Path("build/solidworks-macos-trial.json").write_text(json.dumps(report, indent=2)+"\n")
         print(json.dumps(report, sort_keys=True))
         return 0 if (report["identity"] == "PASS" and report["cleanup"] == "PREFIX_REAPED"
                      and report["root_exit"] in {"ZERO", "TIMEOUT"}
                      and report["observation"] == "INTERIOR_VARIATION") else 1
+    except TrialFailure as exc:
+        print("SWCOMPAT_ORIGINAL_FAILURE=" + exc.stage)
+        return 1
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
-        print("Scoped original installer trial failed preflight or cleanup")
+        print("SWCOMPAT_ORIGINAL_FAILURE=UNCLASSIFIED")
         return 1
 
 
