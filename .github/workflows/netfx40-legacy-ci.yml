@@ -125,6 +125,11 @@ on:
         type: boolean
         required: false
         default: false
+      try_matched_root_identity:
+        description: 'Public synthetic launch-root identity with matched graphics runtime; no private media'
+        type: boolean
+        required: false
+        default: false
       try_481_after_verified_partial48:
         description: 'Independent genuine 4.8.1 recovery after native 4.8 MSP 1603; never marks 4.8 complete'
         type: boolean
@@ -374,6 +379,11 @@ jobs:
           test "${{ inputs.wine_baseline }}" = wiage-11.13
           test "${{ inputs.use_macos26_runner }}" = true
           case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
+            push:refs/heads/experiment/stage10-matched-root-integration)
+              test "${{ inputs.try_matched_root_identity }}" = true
+              test "${{ inputs.try_solidworks_after_ipd }}" = false
+              test "${{ inputs.observe_installer_native_pixels }}" = false
+              ;;
             push:refs/heads/experiment/stage10-msync-disabled-integration)
               test "${{ inputs.try_solidworks_after_ipd }}" = false
               test "${{ inputs.observe_installer_native_pixels }}" = false
@@ -416,6 +426,9 @@ jobs:
                 test "$GITHUB_REF" = refs/heads/experiment/stage10-authentic-integrated
                 test "${{ inputs.start_without_msync }}" = true
                 test "${{ inputs.observe_installer_native_pixels }}" = true
+              elif [ "${{ inputs.try_matched_root_identity }}" = true ]; then
+                test "$GITHUB_REF" = refs/heads/experiment/stage10-matched-root-integration
+                test "${{ inputs.start_without_msync }}" = true
               elif [ "${{ inputs.start_without_msync }}" = true ]; then
                 test "$GITHUB_REF" = refs/heads/experiment/stage10-msync-disabled-integration
               else
@@ -439,6 +452,20 @@ jobs:
           fi
           test "${{ inputs.wine_baseline }}" = wiage-11.13
           test "${{ inputs.use_macos26_runner }}" = true
+      - name: Validate public matched root identity scope
+        if: inputs.try_matched_root_identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REPOSITORY" = ABCPeter123/Mac-Compatible-Solidworks
+          test "$GITHUB_REF" = refs/heads/experiment/stage10-matched-root-integration
+          test "${{ inputs.try_matched_graphics_after_ipd }}" = true
+          test "${{ inputs.start_without_msync }}" = true
+          test "${{ inputs.try_solidworks_after_ipd }}" = false
+          test "${{ inputs.observe_installer_native_pixels }}" = false
+          python3 -m unittest discover -s tests -p 'test_private_root_native_relay.py' -v
+          python3 -m unittest discover -s tests -p 'test_solidworks_private_root_stage.py' -v
       - name: Verify matched installation rollback tests before original media work
         if: inputs.try_matched_graphics_after_ipd
         run: |
@@ -2512,6 +2539,7 @@ jobs:
           SWCOMPAT_BUILD_DCOMP_SURFACE: '1'
           SWCOMPAT_BUILD_CHILD_TRANSFER: '1'
           SWCOMPAT_PRESERVE_FREETYPE: '1'
+          SWCOMPAT_BUILD_ROOT_IDENTITY: ${{ inputs.try_matched_root_identity && '1' || '0' }}
         run: bash scripts/build_wiage_dxmt_bridge.sh
       - name: Verify all matched native components and existing prefix copy
         if: inputs.try_matched_graphics_after_ipd
@@ -2530,6 +2558,10 @@ jobs:
           for component in bin/wineserver lib/wine/x86_64-unix/win32u.so lib/wine/x86_64-unix/winemac.so lib/wine/x86_64-windows/dcomp.dll; do
             test -f "$engine/$component.swcompat-original"
           done
+          if [[ "${{ inputs.try_matched_root_identity }}" == true ]]; then
+            cmp "$build/dlls/ntdll/ntdll.so" "$engine/lib/wine/x86_64-unix/ntdll.so"
+            test -f "$engine/lib/wine/x86_64-unix/ntdll.so.swcompat-original"
+          fi
           echo "Integrated matched native component bytes and backups: PASS"
       - name: Restore pinned public DXMT archive
         if: inputs.try_matched_graphics_after_ipd
@@ -2632,6 +2664,14 @@ jobs:
           python3 -m scripts.netfx481_webview2_render --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" \
             --probe build/webview2_render_probe.exe --runtime build/solidworks-webview2-prerequisite.json \
             --restart build/ipd-matched-cpu-restart.json --output build/ipd-matched-cpu-render.json --synthetic-dxmt-profile dxmt_cpu_canvas --native-capture build/metal_window_capture
+      - name: Verify staged synthetic root relay in matched prefix
+        if: inputs.try_matched_root_identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcrun swiftc -parse-as-library probes/installer_owner_capture.swift -o build/installer_owner_capture
+          xcrun swiftc -parse-as-library probes/synthetic_child_owner.swift -o build/synthetic_child_owner
+          python3 -m scripts.matched_root_identity_control
       - name: Reverify original CLR and component bytes after both browser trials
         id: integrated_final
         if: ${{ !cancelled() && inputs.try_matched_graphics_after_ipd && (steps.integrated_cpu.outcome == 'success' || steps.integrated_cpu.outcome == 'failure') }}
@@ -2659,6 +2699,10 @@ jobs:
           cmp "$native/dlls/dcomp/x86_64-windows/dcomp.dll" "$engine/lib/wine/x86_64-windows/dcomp.dll"
           test ! -L "$PREFIX/drive_c/windows/system32/dcomp.dll"
           cmp "$native/dlls/dcomp/x86_64-windows/dcomp.dll" "$PREFIX/drive_c/windows/system32/dcomp.dll"
+          if [[ "${{ inputs.try_matched_root_identity }}" == true ]]; then
+            cmp "$native/dlls/ntdll/ntdll.so" "$engine/lib/wine/x86_64-unix/ntdll.so"
+            test -f "$engine/lib/wine/x86_64-unix/ntdll.so.swcompat-original"
+          fi
           echo "Post-browser live CLR and matched component integrity: PASS"
       - uses: actions/upload-artifact@v4
         if: always() && inputs.try_matched_graphics_after_ipd
