@@ -34,6 +34,11 @@ if [ "${SWCOMPAT_BUILD_DCOMP_SURFACE:-0}" = 1 ]; then
     python3 -m scripts.patch_wiage_frame_server "$src"
   fi
 fi
+if [ "${SWCOMPAT_BUILD_ROOT_IDENTITY:-0}" = 1 ]; then
+  test "${SWCOMPAT_BUILD_CHILD_TRANSFER:-0}" = 1
+  test "${SWCOMPAT_BUILD_DCOMP_SURFACE:-0}" = 1
+  python3 scripts/patch_wiage_synthetic_child_identity.py "$src"
+fi
 brew install bison flex mingw-w64
 export PATH="$(brew --prefix bison)/bin:$(brew --prefix flex)/bin:$PATH"
 export MACOSX_DEPLOYMENT_TARGET=26.0
@@ -84,6 +89,7 @@ mkdir "$build"
  targets=(dlls/winemac.drv/winemac.so)
  if [ "${SWCOMPAT_BUILD_CHILD_TRANSFER:-0}" = 1 ]; then targets+=(server/wineserver dlls/win32u/win32u.so); fi
  if [ "${SWCOMPAT_BUILD_DCOMP_SURFACE:-0}" = 1 ]; then targets+=(dlls/dcomp/x86_64-windows/dcomp.dll); fi
+ if [ "${SWCOMPAT_BUILD_ROOT_IDENTITY:-0}" = 1 ]; then targets+=(dlls/ntdll/ntdll.so); fi
  make -j"$(sysctl -n hw.ncpu)" "${targets[@]}" >make.log 2>&1 || { tail -120 make.log; exit 1; }
 )
 # Validate every native build product before replacing any component.
@@ -91,6 +97,10 @@ if [ "${SWCOMPAT_BUILD_CHILD_TRANSFER:-0}" = 1 ]; then
   test -x "$build/server/wineserver"
   lipo "$build/server/wineserver" -verify_arch x86_64
   lipo "$build/dlls/win32u/win32u.so" -verify_arch x86_64
+fi
+if [ "${SWCOMPAT_BUILD_ROOT_IDENTITY:-0}" = 1 ]; then
+  test -f "$build/dlls/ntdll/ntdll.so"
+  lipo "$build/dlls/ntdll/ntdll.so" -verify_arch x86_64
 fi
 driver="$build/dlls/winemac.drv/winemac.so"
 test -f "$driver"
