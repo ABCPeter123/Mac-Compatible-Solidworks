@@ -511,26 +511,49 @@ static DWORD unique_child(DWORD parent) {
     return matches == 1 ? result : 0;
 }
 
+// Fixed synthetic diagnostic categories only; no process IDs or window data.
+static bool chain_reject(const char *stage) {
+    std::printf("SWCOMPAT_CHAIN_REJECT=%s\n", stage);
+    std::fflush(stdout);
+    return false;
+}
+
 static bool synthetic_chain_control(HANDLE root, HANDLE leaf) {
     using Query = LONG (WINAPI *)(ULONG, PVOID, ULONG, PULONG);
     auto query = reinterpret_cast<Query>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"),
                                                         "NtQuerySystemInformation"));
     ChainIdentity expected = {};
     expected.count = 2;
-    if (!query || !read_chain_node(root, expected.nodes[0]) ||
-        !read_chain_node(leaf, expected.nodes[1]) ||
-        !child_parent_link(expected.nodes[0].pid, GetCurrentProcessId()) ||
-        !child_parent_link(expected.nodes[1].pid, expected.nodes[0].pid)) return false;
+    if (!query) return chain_reject("QUERY_EXPORT");
+    if (!read_chain_node(root, expected.nodes[0])) return chain_reject("ROOT_HANDLE");
+    if (!read_chain_node(leaf, expected.nodes[1])) return chain_reject("LEAF_HANDLE");
+    if (!child_parent_link(expected.nodes[0].pid, GetCurrentProcessId()))
+        return chain_reject("ROOT_PARENT");
+    if (!child_parent_link(expected.nodes[1].pid, expected.nodes[0].pid))
+        return chain_reject("LEAF_PARENT");
+    // Independently exercise the previously verified direct-child query.
+    struct DirectIdentity {
+        ULONGLONG created;
+        DWORD child_pid, parent_pid;
+        LONG native_pid;
+        DWORD reserved;
+    } direct = {expected.nodes[0].created, expected.nodes[0].pid, GetCurrentProcessId(), 0, 0};
+    static_assert(sizeof(DirectIdentity) == 24, "Direct identity layout");
+    ULONG direct_length = 0;
+    if (query(0x53574301u, &direct, sizeof(direct), &direct_length) != 0 ||
+        direct_length != sizeof(direct) || direct.native_pid <= 1)
+        return chain_reject("DIRECT_ROOT_QUERY");
     ChildIdentity identity = {expected.nodes[1].pid};
     const ULONGLONG deadline = GetTickCount64() + 6000;
     do {
         identity = ChildIdentity{expected.nodes[1].pid};
         if (!EnumWindows(find_child_identity, reinterpret_cast<LPARAM>(&identity)) ||
-            identity.count > 1) return false;
+            identity.count > 1) return chain_reject("WINDOW_ENUMERATION");
         if (identity.count == 1) break;
         Sleep(50);
     } while (GetTickCount64() < deadline);
-    if (identity.count != 1 || !responds_to_null(identity.hwnd)) return false;
+    if (identity.count != 1) return chain_reject("WINDOW_MISSING");
+    if (!responds_to_null(identity.hwnd)) return chain_reject("WINDOW_UNRESPONSIVE");
     const HWND window = identity.hwnd;
     auto reject = [&](ChainIdentity value) {
         ULONG length = 0;
@@ -539,25 +562,42 @@ static bool synthetic_chain_control(HANDLE root, HANDLE leaf) {
     };
     ChainIdentity bad = expected;
     ++bad.nodes[0].created;
-    if (!reject(bad)) return false;
+    if (!reject(bad)) return chain_reject("NEG_ROOT_TIMESTAMP");
     bad = expected;
     ++bad.nodes[1].created;
-    if (!reject(bad)) return false;
+    if (!reject(bad)) return chain_reject("NEG_LEAF_TIMESTAMP");
     bad = {};
     bad.count = 1;
     bad.nodes[0] = expected.nodes[1];
-    if (!reject(bad)) return false; // skip the bootstrapper
+    if (!reject(bad)) return chain_reject("NEG_SKIPPED_ROOT"); // skip the bootstrapper
     bad = expected;
     bad.nodes[1] = expected.nodes[0];
-    if (!reject(bad)) return false;
+    if (!reject(bad)) return chain_reject("NEG_DUPLICATE");
     bad = expected;
     bad.nodes[7] = expected.nodes[1];
-    if (!reject(bad)) return false;
+    if (!reject(bad)) return chain_reject("NEG_UNUSED_NODE");
     auto resolve = [&]() -> LONG {
         ChainIdentity value = expected;
         ULONG length = 0;
-        if (query(0x53574302u, &value, sizeof(value), &length) != 0 ||
-            length != sizeof(value) || value.native_pid <= 1) return 0;
+        const ULONG status = static_cast<ULONG>(query(0x53574302u, &value, sizeof(value), &length));
+        if (status != 0) {
+            switch (status) {
+            case 0xC0000022u: chain_reject("SERVER_DISABLED"); break;
+            case 0xC0000004u: chain_reject("SERVER_LENGTH"); break;
+            case 0xC000000Du: chain_reject("SERVER_INVALID"); break;
+            case 0xC000003Eu: chain_reject("SERVER_PACKET"); break;
+            case 0xC0000024u: chain_reject("SERVER_PARENT"); break;
+            case 0xC0000059u: chain_reject("SERVER_TIMESTAMP"); break;
+            case 0xC000010Au: chain_reject("SERVER_NOT_LIVE"); break;
+            case 0xC0000225u: chain_reject("SERVER_NOT_FOUND"); break;
+            default: chain_reject("SERVER_OTHER"); break;
+            }
+            return 0;
+        }
+        if (length != sizeof(value) || value.native_pid <= 1) {
+            chain_reject("SERVER_REPLY");
+            return 0;
+        }
         return value.native_pid;
     };
     const LONG native_pid = resolve();
@@ -569,19 +609,20 @@ static bool synthetic_chain_control(HANDLE root, HANDLE leaf) {
     char ack = 0;
     DWORD bytes = 0;
     if (!ReadFile(GetStdHandle(STD_INPUT_HANDLE), &ack, 1, &bytes, nullptr) ||
-        bytes != 1 || ack != 'A') return false;
+        bytes != 1 || ack != 'A') return chain_reject("ACK");
     ChainNode again[2] = {};
     if (!read_chain_node(root, again[0]) || !read_chain_node(leaf, again[1]) ||
         again[0].created != expected.nodes[0].created || again[0].pid != expected.nodes[0].pid ||
         again[1].created != expected.nodes[1].created || again[1].pid != expected.nodes[1].pid ||
-        resolve() != native_pid) return false;
+        resolve() != native_pid) return chain_reject("POST_PROCESS_IDENTITY");
     ChildIdentity after = {expected.nodes[1].pid};
     DWORD owner = 0;
-    return EnumWindows(find_child_identity, reinterpret_cast<LPARAM>(&after)) &&
+    const bool same = EnumWindows(find_child_identity, reinterpret_cast<LPARAM>(&after)) &&
         after.count == 1 && after.hwnd == window &&
         GetWindowThreadProcessId(window, &owner) && owner == expected.nodes[1].pid &&
         responds_to_null(window) && WaitForSingleObject(root, 0) == WAIT_TIMEOUT &&
         WaitForSingleObject(leaf, 0) == WAIT_TIMEOUT;
+    return same || chain_reject("POST_WINDOW_IDENTITY");
 }
 
 static int owner_chain_fixture() {
@@ -607,7 +648,7 @@ static int owner_chain_fixture() {
         if (leaf) break;
         Sleep(50);
     }
-    bool ok = leaf && synthetic_chain_control(root.hProcess, leaf);
+    bool ok = leaf ? synthetic_chain_control(root.hProcess, leaf) : chain_reject("LEAF_DISCOVERY");
     if (leaf) CloseHandle(leaf);
     DWORD code = 1;
     if (WaitForSingleObject(root.hProcess, 35000) == WAIT_OBJECT_0)
