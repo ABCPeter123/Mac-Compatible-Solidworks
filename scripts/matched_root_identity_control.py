@@ -17,10 +17,14 @@ from scripts.netfx40_legacy import _terminate_private_setup_wineserver
 
 
 def main():
-    if (os.environ.get("GITHUB_EVENT_NAME") != "push" or
-            os.environ.get("GITHUB_REPOSITORY") != "ABCPeter123/Mac-Compatible-Solidworks" or
-            os.environ.get("GITHUB_REF") != "refs/heads/experiment/stage10-matched-root-integration"):
-        raise SystemExit("Public matched root control scope rejected")
+    scope = (os.environ.get("GITHUB_EVENT_NAME"), os.environ.get("GITHUB_REF"))
+    if (os.environ.get("GITHUB_REPOSITORY") != "ABCPeter123/Mac-Compatible-Solidworks" or
+            scope not in {
+                ("push", "refs/heads/experiment/stage10-matched-root-integration"),
+                ("push", "refs/heads/experiment/stage10-authentic-integrated"),
+                ("workflow_dispatch", "refs/heads/experiment/stage10-authentic-integrated"),
+            }):
+        raise SystemExit("Matched synthetic root control scope rejected")
     root = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
     prefix = root / "netfx40-msxml3-prefix"
     wine = Path(os.environ["SWCOMPAT_WINE"])
