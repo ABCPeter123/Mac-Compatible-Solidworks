@@ -1,0 +1,140 @@
+name: Native input synthetic button control
+on:
+  push:
+    branches: [experiment/stage10-native-input-control]
+    paths:
+      - 'probes/synthetic_native_input.swift'
+      - 'probes/solidworks_installer_ui_probe.cpp'
+      - 'scripts/solidworks_bootstrap_trial.py'
+      - 'tests/test_solidworks_bootstrap_trial.py'
+      - 'probes/synthetic_child_owner.swift'
+      - 'scripts/patch_wiage_synthetic_child_identity.py'
+      - 'scripts/private_root_native_relay.py'
+      - 'tests/test_private_root_native_relay.py'
+      - '.github/workflows/stage10-native-input-control.yml'
+permissions:
+  contents: read
+jobs:
+  source-regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m unittest discover -s tests -p 'test_private_root_native_relay.py' -v
+          python -m unittest discover -s tests -p 'test_solidworks_bootstrap_trial.py' -v
+  windows-fixture:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          cmake -S probes/installer-ui -B build/installer-ui -G "Visual Studio 18 2026" -A x64
+          if ($LASTEXITCODE -ne 0) { throw "Configure failed" }
+          cmake --build build/installer-ui --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw "Build failed" }
+          & build/installer-ui/Release/solidworks_installer_ui_probe.exe --self-test
+          if ($LASTEXITCODE -ne 0) { throw "Fixture failed" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: owner-capture-synthetic-probe
+          path: build/installer-ui/Release/solidworks_installer_ui_probe.exe
+          retention-days: 1
+          if-no-files-found: error
+  native-observation:
+    needs: [source-regression, windows-fixture]
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: owner-capture-synthetic-probe
+          path: build
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/wiage-11.13-runtime.tar.gz
+          key: wiage-public-native-input-d0cea7ff492dd3801dfa26a2a7d5ed1331e60f65929318d17301a3ce9cbba56c
+      - name: Compile and verify pinned runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          xcrun swiftc -parse-as-library probes/synthetic_native_input.swift -o build/synthetic_native_input
+          ARCHIVE="$RUNNER_TEMP/wiage-11.13-runtime.tar.gz"
+          if [[ ! -f "$ARCHIVE" ]]; then
+            curl --fail --location --retry 3 --max-time 300 --output "$ARCHIVE" \
+              "https://github.com/dttdrv/mage/releases/download/preview-2026-08-02/wiage-runtime.tar.gz"
+          fi
+          printf '%s  %s\n' d0cea7ff492dd3801dfa26a2a7d5ed1331e60f65929318d17301a3ce9cbba56c "$ARCHIVE" | shasum -a 256 -c -
+          python3 -m scripts.wine_engine_archive --archive "$ARCHIVE"
+          mkdir -p "$RUNNER_TEMP/owner-wine"
+          COPYFILE_DISABLE=1 tar --exclude='._*' --exclude='*/._*' -xzf "$ARCHIVE" -C "$RUNNER_TEMP/owner-wine"
+          WINE_BIN="$RUNNER_TEMP/owner-wine/wiage/bin/wine"
+          test -x "$WINE_BIN"
+          echo "SWCOMPAT_WINE=$WINE_BIN" >> "$GITHUB_ENV"
+          echo "WINEMSYNC=0" >> "$GITHUB_ENV"
+          echo "MAGE_BACKGROUND_EXE=rundll32.exe:services.exe:explorer.exe:conhost.exe" >> "$GITHUB_ENV"
+      - name: Verify native click reaches self-authored Win32 button
+        shell: bash
+        run: |
+          set -euo pipefail
+          export WINEPREFIX="$RUNNER_TEMP/netfx40-msxml3-prefix" WINEARCH=win64 WINEDEBUG=-all
+          python3 -m swcompat --wine "$SWCOMPAT_WINE" --prefix "$WINEPREFIX" --logs-dir "$RUNNER_TEMP/synthetic-input-logs" init --timeout 120 --skip-bootstrap-mono-gecko
+          touch "$WINEPREFIX/.swcompat-netfx481-disposable"
+          python3 - <<'PY'
+          import os, subprocess, time
+          from pathlib import Path
+          from scripts.private_root_native_relay import read_line
+          from scripts.netfx40_legacy import _terminate_private_setup_wineserver
+          wine = Path(os.environ["SWCOMPAT_WINE"])
+          prefix = Path(os.environ["WINEPREFIX"])
+          fixture = Path("build/solidworks_installer_ui_probe.exe").resolve()
+          helper = Path("build/synthetic_native_input").resolve()
+          p = subprocess.Popen([str(wine), str(fixture), "--native-input-fixture"],
+              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+              start_new_session=True, bufsize=0)
+          try:
+              fd = p.stdout.fileno()
+              if read_line(fd, time.monotonic()+10) != b"SWCOMPAT_INPUT_FIXTURE=READY":
+                  raise SystemExit("Synthetic button not ready")
+              # A different PID must never receive a click.
+              wrong = subprocess.run([str(helper)], input=f"{os.getpid()}\n".encode(),
+                  capture_output=True, timeout=5)
+              if wrong.returncode or wrong.stdout.strip() != b"SWCOMPAT_NATIVE_INPUT=OWNER_REJECTED":
+                  raise SystemExit("Wrong native owner control failed")
+              print("SWCOMPAT_NATIVE_INPUT_WRONG_OWNER=REJECTED", flush=True)
+              actual = subprocess.run([str(helper)], input=f"{p.pid}\n".encode(),
+                  capture_output=True, timeout=5)
+              allowed = {b"SWCOMPAT_NATIVE_INPUT="+x for x in (
+                  b"POSTED", b"INVALID", b"CAPTURE_PERMISSION_UNAVAILABLE",
+                  b"OWNER_REJECTED", b"GEOMETRY_REJECTED", b"INPUT_PERMISSION_UNAVAILABLE",
+                  b"EVENT_CREATION_FAILED", b"ENUMERATION_FAILED")}
+              status = actual.stdout.strip()
+              if actual.returncode or status not in allowed:
+                  raise SystemExit("Unexpected native input status")
+              print(status.decode("ascii"), flush=True)
+              if status != b"SWCOMPAT_NATIVE_INPUT=POSTED":
+                  raise SystemExit("Native input not dispatched")
+              if read_line(fd, time.monotonic()+8) != b"SWCOMPAT_INPUT_BUTTON=CLICKED":
+                  raise SystemExit("No Win32 button notification")
+              if read_line(fd, time.monotonic()+5) != b"SWCOMPAT_INPUT_FIXTURE=PASS" or p.wait(timeout=5):
+                  raise SystemExit("Unexpected fixture exit or repeated click")
+              print("SWCOMPAT_NATIVE_INPUT_BUTTON=PASS", flush=True)
+          finally:
+              clean = _terminate_private_setup_wineserver(wine, prefix)
+              if p.poll() is None:
+                  p.kill()
+                  p.wait(timeout=5)
+              p.stdout.close()
+              if not clean:
+                  raise SystemExit("Synthetic session cleanup failed")
+          PY
