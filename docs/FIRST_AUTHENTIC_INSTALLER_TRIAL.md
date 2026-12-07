@@ -1,8 +1,27 @@
 # First authentic SOLIDWORKS installer test on Apple Silicon Wine
 
+## December 7: scoped root observation and failure triage
+
+The authorized active branch is `experiment/stage10-authentic-integrated`; use [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md) for its exact current SHA and run ID, not the historical commit references below. The combined public runtime [47850736069](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/47850736069) verified native CLR, all ten managed CAD controls, graphics authorization, both browser compositor profiles, direct and nested staged synthetic window ownership, native interior variation, post-capture identity and canonical session shutdown.
+
+The original-media path now checks all six same-job gate outcomes, the matched runtime component bytes, the tested launcher and observer digests, the initialized disposable prefix and the original SHA-256 configuration before fetching the private Mac copy. This read-only preflight emits `SWCOMPAT_ORIGINAL_PREFLIGHT=PASS` or `SWCOMPAT_ORIGINAL_FAILURE=<category>`. The actual launch rechecks the same constraints and original executable bytes; only an exclusive staged copy is executed. The Windows publisher signature check remains independent and mandatory. No screenshot, title, process identifier or license information is retained.
+
+Interpret the fixed categories as follows:
+
+| Evidence | Next action |
+| --- | --- |
+| SCOPE, RUNNER_ROOT, PREFIX, STAGE_AVAILABLE | Inspect the exact CI scope and disposable filesystem layout. Do not relax isolation. |
+| WINE_PATH, MATCHED_* or PREFIX_DCOMP | Compare the same-build native components and prefix copy; correct the mismatched installation, not the digest requirement. |
+| LAUNCHER_DIGEST or OBSERVER_DIGEST | Inspect the tested artifact and its same-job digest. Do not regenerate the expected value after an unexpected change. |
+| MEDIA_DIGEST_CONFIG, MEDIA_VERIFY, MEDIA_STAGE | Verify the original configured digest, regular PE file, and exclusive staging. Keep the original vendor bytes and signature. |
+| PRE_LAUNCH_CLEANUP, LAUNCH_START, RELAY, STAGED_MEDIA_REMOVAL, REPORT_WRITE | Diagnose the named operation. No acceptance without verified canonical session cleanup. |
+| Cancelled job with no steps or logs | Treat as an incomplete infrastructure result, not a compatibility failure. Check current runner/job status; a targeted retry may be appropriate. Avoid overlapping runs. |
+
+A successful root relay with `identity=PASS`, `observation=INTERIOR_VARIATION`, and `cleanup=PREFIX_REAPED` demonstrates scoped native pixel variation from the original launch tree. It still does not establish readable content, user input, full installation, or activation. The Stage 11 gate remains separate.
+
 ## December 4: authorized automatic trial
 
-The project owner requested automatic execution on the active Stage 10 branch. The candidate `experiment/stage10-automatic-licensed-trial` enables the integrated licensed trial on implementation pushes to the exact `experiment/stage10-authentic-integrated` branch in the original repository. The workflow still authenticates the original publisher and digest, requires all same-prefix runtime gates, uses temporary Wine prefixes, and retains only sanitized aggregate native observation results. Manual dispatch remains available; its native observation option still defaults to false.
+The project owner requested automatic execution on the active Stage 10 branch. The accepted implementation from `experiment/stage10-automatic-licensed-trial` enables the integrated licensed trial on implementation pushes to the exact `experiment/stage10-authentic-integrated` branch in the original repository. The workflow still authenticates the original publisher and digest, requires all same-prefix runtime gates, uses temporary Wine prefixes, and retains only sanitized aggregate native observation results. Manual dispatch remains available; its native observation option still defaults to false.
 
 Documentation and test-only changes do not trigger the expensive trial. No schedules, forks, pull requests or other branch pushes authorize automatic private execution. The existing private URL and SHA-256 secrets are still required, and the URL must remain valid through both downloads. Do not cache or publish licensed media. Consult PROJECT_HANDOFF.md for whether this candidate is active and for current CI results.
 
@@ -209,7 +228,7 @@ If you cannot host media privately, run the existing [offline media scanner](INS
 
 ## Safeguards
 
-- Only manual workflow dispatch can use genuine installation media. Pull requests and ordinary pushes run synthetic safety tests only and cannot access the installer secrets.
+- The original standalone workflow requires manual dispatch for genuine media. The separate integrated workflow also permits the exact authorized active-branch implementation pushes described above. Pull requests and ordinary pushes do not authorize private execution.
 - An authentic executable is downloaded twice, each time over HTTPS with the same SHA-256, and a native Windows job checks the official publisher signature before the Mac job.
 - The launch script refuses native-Windows installation, missing disposable-prefix sentinels, uninitialized prefixes, invalid executables or wrong digests. It redirects process output to null to prevent leakage.
 - The temporary hosted runners are deleted after completion. Workflow artifacts contain only fixed allowlisted status fields, never executables or broad logs.
