@@ -176,10 +176,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         if args.preflight_only:
-            prefix, wine, _, _ = preflight(os.environ)
-            with phase("PRE_LAUNCH_CLEANUP"):
-                if not _terminate_private_setup_wineserver(wine, prefix):
-                    raise ValueError("Pre-launch session cleanup failed")
+            preflight(os.environ)
             print("SWCOMPAT_ORIGINAL_PREFLIGHT=PASS")
             return 0
         report = run(os.environ)
