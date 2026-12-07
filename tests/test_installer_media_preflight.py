@@ -120,5 +120,66 @@ class InstallerMediaPreflightTests(unittest.TestCase):
                 inventory(Path(temp), max_files=0)
 
 
+    def test_directory_budget_bounds_even_without_regular_files(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for i in range(20):
+                (root / f"dir{i}").mkdir()
+            result = inventory(root, max_entries=5)
+            self.assertEqual(result["entries_examined"], 5)
+            self.assertEqual(result["files_examined"], 0)
+            self.assertTrue(result["scan_incomplete"])
+
+    def test_complete_scan_at_exact_entry_limit(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "empty").mkdir()
+            (root / "test.cab").write_bytes(b"x")
+            result = inventory(root, max_entries=3)
+            self.assertEqual(result["entries_examined"], 3)
+            self.assertFalse(result["scan_incomplete"])
+
+    def test_nested_setup_precedes_bootstrapper(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            synthetic_pe(root / "SolidworksSetup.exe", machine=0x14C)
+            sub = root / "z_directory"
+            sub.mkdir()
+            synthetic_pe(sub / "setup.exe")
+            result = inventory(root)
+            self.assertEqual(result["selected_entrypoint_kind"], "nested_setup")
+            self.assertEqual(result["entrypoint_pe"]["architecture"], "x64")
+            self.assertTrue(result["entrypoints"]["bootstrapper_observed"])
+            synthetic_pe(root / "setup.exe", machine=0x14C)
+            result = inventory(root)
+            self.assertEqual(result["selected_entrypoint_kind"], "root_setup")
+            self.assertEqual(result["entrypoint_pe"]["architecture"], "x86")
+
+    def test_cli_does_not_print_private_paths_on_missing_media(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            completed = subprocess.run(
+                [sys.executable, "-m", "scripts.installer_media_preflight",
+                 "--media", str(root / "Sensitive Customer Folder"),
+                 "--output", str(root / "report.json")],
+                capture_output=True, text=True)
+            self.assertNotEqual(completed.returncode, 0)
+            self.assertNotIn("Sensitive Customer Folder", completed.stderr)
+            self.assertNotIn(str(root), completed.stderr)
+
+    def test_root_symlink_is_not_followed(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            target = root / "target"
+            target.mkdir()
+            alias = root / "alias"
+            try:
+                alias.symlink_to(target, target_is_directory=True)
+            except (OSError, NotImplementedError):
+                self.skipTest("Symlink creation unavailable on this runner")
+            with self.assertRaises(ValueError):
+                inventory(alias)
+
+
 if __name__ == "__main__":
     unittest.main()
