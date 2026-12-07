@@ -1,0 +1,210 @@
+name: Private relay staged fixture and negative window controls
+on:
+  push:
+    branches: [experiment/stage10-private-relay-negative-controls]
+    paths:
+      - 'probes/installer_owner_capture.swift'
+      - 'probes/solidworks_installer_ui_probe.cpp'
+      - 'scripts/solidworks_bootstrap_trial.py'
+      - 'tests/test_solidworks_bootstrap_trial.py'
+      - 'probes/synthetic_child_owner.swift'
+      - 'scripts/patch_wiage_synthetic_child_identity.py'
+      - 'scripts/private_root_native_relay.py'
+      - 'tests/test_private_root_native_relay.py'
+      - '.github/workflows/stage10-private-relay-negative-controls.yml'
+permissions:
+  contents: read
+jobs:
+  source-regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m unittest discover -s tests -p 'test_private_root_native_relay.py' -v
+          python -m unittest discover -s tests -p 'test_solidworks_bootstrap_trial.py' -v
+  windows-fixture:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          cmake -S probes/installer-ui -B build/installer-ui -G "Visual Studio 18 2026" -A x64
+          if ($LASTEXITCODE -ne 0) { throw "Configure failed" }
+          cmake --build build/installer-ui --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw "Build failed" }
+          & build/installer-ui/Release/solidworks_installer_ui_probe.exe --self-test
+          if ($LASTEXITCODE -ne 0) { throw "Fixture failed" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: owner-capture-synthetic-probe
+          path: build/installer-ui/Release/solidworks_installer_ui_probe.exe
+          retention-days: 1
+          if-no-files-found: error
+  native-observation:
+    needs: [source-regression, windows-fixture]
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: owner-capture-synthetic-probe
+          path: build
+      - name: Compile and verify pinned runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          xcrun swiftc -parse-as-library probes/installer_owner_capture.swift -o build/installer_owner_capture
+          xcrun swiftc -parse-as-library probes/synthetic_child_owner.swift -o build/synthetic_child_owner
+          ARCHIVE="$RUNNER_TEMP/wiage-11.13-runtime.tar.gz"
+          curl --fail --location --retry 3 --max-time 300 --output "$ARCHIVE" \
+            "https://github.com/dttdrv/mage/releases/download/preview-2026-08-02/wiage-runtime.tar.gz"
+          printf '%s  %s\n' d0cea7ff492dd3801dfa26a2a7d5ed1331e60f65929318d17301a3ce9cbba56c "$ARCHIVE" | shasum -a 256 -c -
+          python3 -m scripts.wine_engine_archive --archive "$ARCHIVE"
+          mkdir -p "$RUNNER_TEMP/owner-wine"
+          COPYFILE_DISABLE=1 tar --exclude='._*' --exclude='*/._*' -xzf "$ARCHIVE" -C "$RUNNER_TEMP/owner-wine"
+          WINE_BIN="$RUNNER_TEMP/owner-wine/wiage/bin/wine"
+          test -x "$WINE_BIN"
+          echo "SWCOMPAT_WINE=$WINE_BIN" >> "$GITHUB_ENV"
+          echo "WINEMSYNC=0" >> "$GITHUB_ENV"
+          echo "MAGE_BACKGROUND_EXE=rundll32.exe:services.exe:explorer.exe:conhost.exe" >> "$GITHUB_ENV"
+      - name: Build disposable synthetic query against exact pinned Wiage source
+        shell: bash
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/pid-map-source"
+          obj="$RUNNER_TEMP/pid-map-build"
+          git init "$src"
+          git -C "$src" remote add origin https://github.com/dttdrv/wiage.git
+          git -C "$src" fetch --depth 1 origin f72bc6d08d6239b9c831454a8b3dca0251c0c1f3
+          git -C "$src" checkout --detach FETCH_HEAD
+          test "$(git -C "$src" rev-parse HEAD)" = f72bc6d08d6239b9c831454a8b3dca0251c0c1f3
+          python3 scripts/patch_wiage_synthetic_child_identity.py "$src"
+          brew install bison flex mingw-w64
+          export PATH="$(brew --prefix bison)/bin:$(brew --prefix flex)/bin:$PATH"
+          export MACOSX_DEPLOYMENT_TARGET=26.0
+          mkdir "$obj"
+          cd "$obj"
+          "$src/configure" --host=x86_64-apple-darwin --enable-archs=i386,x86_64 \
+            --disable-tests CC="clang -arch x86_64" CXX="clang++ -arch x86_64" OBJC="clang -arch x86_64" \
+            --without-x --without-wayland --without-freetype --without-fontconfig --without-gstreamer \
+            --without-sdl --without-gnutls --without-cups --without-sane --without-gphoto \
+            --without-ffmpeg --without-krb5 --without-netapi --without-pcap --without-usb \
+            --without-inotify --without-capi --without-v4l2 ac_cv_func_pipe2=no \
+            >configure.log 2>&1 || { tail -80 configure.log; exit 1; }
+          make -j"$(sysctl -n hw.ncpu)" dlls/ntdll/ntdll.so >make.log 2>&1 || { tail -100 make.log; exit 1; }
+          test -f dlls/ntdll/ntdll.so
+          lipo dlls/ntdll/ntdll.so -verify_arch x86_64
+          target="$RUNNER_TEMP/owner-wine/wiage/lib/wine/x86_64-unix/ntdll.so"
+          test -f "$target" && test ! -L "$target"
+          cp dlls/ntdll/ntdll.so "$target"
+          cmp dlls/ntdll/ntdll.so "$target"
+          echo "SWCOMPAT_SYNTHETIC_QUERY_BUILD=PASS"
+      - name: Compare server-selected descendant with independent native owner before and after capture
+        shell: bash
+        run: |
+          set -euo pipefail
+          export WINEPREFIX="$RUNNER_TEMP/netfx40-msxml3-prefix" WINEARCH=win64 WINEDEBUG=-all
+          python3 -m swcompat --wine "$SWCOMPAT_WINE" --prefix "$WINEPREFIX" --logs-dir "$RUNNER_TEMP/synthetic-owner-logs" init --timeout 120 --skip-bootstrap-mono-gecko
+          touch "$WINEPREFIX/.swcompat-netfx481-disposable" "$WINEPREFIX/.swcompat-solidworks-installer-disposable"
+          python3 - <<'PY'
+          import hashlib, os, re, subprocess
+          from pathlib import Path
+          from scripts.solidworks_private_root_stage import stage_private_root
+          from scripts.private_root_native_relay import observe_and_finish
+          observer = Path("build/installer_owner_capture").resolve()
+          locator = Path("build/synthetic_child_owner").resolve()
+          fixture = Path("build/solidworks_installer_ui_probe.exe").resolve()
+          prefix = Path(os.environ["WINEPREFIX"])
+          wine = Path(os.environ["SWCOMPAT_WINE"])
+
+          def locate():
+              result = subprocess.run([str(locator)], stdout=subprocess.PIPE,
+                  stderr=subprocess.DEVNULL, timeout=5)
+              if result.returncode == 4:
+                  return None
+              if result.returncode or not re.fullmatch(rb"[0-9]{1,10}\n", result.stdout):
+                  raise ValueError("Synthetic native identity unavailable")
+              return int(result.stdout)
+
+          # The production validator requires a minimum 64 KiB executable.
+          # Pad only a self-authored fixture copy, not the launcher or vendor media.
+          from scripts.solidworks_bootstrap_trial import MIN_SIZE
+          media = Path("build/synthetic-staged-media.exe").resolve()
+          data = fixture.read_bytes()
+          media.write_bytes(data + bytes(max(0, MIN_SIZE - len(data))))
+          stage_private_root(prefix, media, hashlib.sha256(media.read_bytes()).hexdigest(),
+              agree_disposable_prefix=True, agree_native_observation=True)
+
+          def run_case(mode):
+              if locate() is not None:
+                  raise SystemExit("Synthetic title already present")
+              env = dict(os.environ, SWCOMPAT_SYNTHETIC_PID_MAP="1", SWCOMPAT_PRIVATE_ROOT_LAUNCH="1")
+              p = subprocess.Popen([str(wine), str(fixture), mode],
+                  env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                  start_new_session=True, bufsize=0)
+              result = observe_and_finish(p, observer, wine, prefix, env,
+                                          timeout=65, synthetic_oracle=locate)
+              # Only fixed categories from the relay, no private process data.
+              print(result, flush=True)
+              if result != {"root_started": True, "identity": "PASS",
+                  "observation": "INTERIOR_VARIATION", "root_exit": "ZERO", "cleanup": "PREFIX_REAPED"}:
+                  raise SystemExit("Staged private relay failed")
+              if locate() is not None:
+                  raise SystemExit("Synthetic window survived prefix cleanup")
+
+          run_case("--owner-private-staged-direct")
+          print("SWCOMPAT_PRIVATE_RELAY_DIRECT=PASS", flush=True)
+          run_case("--owner-private-staged-nested")
+          print("SWCOMPAT_PRIVATE_RELAY_NESTED=PASS", flush=True)
+
+          def reject_case(mode):
+              env = dict(os.environ, SWCOMPAT_SYNTHETIC_PID_MAP="1", SWCOMPAT_PRIVATE_ROOT_LAUNCH="1")
+              p = subprocess.Popen([str(wine), str(fixture), mode],
+                  env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                  start_new_session=True, bufsize=0)
+              attempted = []
+              def forbidden():
+                  attempted.append(True)
+                  return None
+              result = observe_and_finish(p, observer, wine, prefix, env,
+                                          timeout=65, synthetic_oracle=forbidden)
+              if attempted or result != {"root_started": True, "identity": "NOT_VERIFIED",
+                  "observation": "IDENTITY_DISCOVERY_FAILED", "root_exit": "UNKNOWN",
+                  "cleanup": "PREFIX_REAPED"}:
+                  raise SystemExit("Negative window control failed")
+              if locate() is not None:
+                  raise SystemExit("Synthetic window survived prefix cleanup")
+
+          reject_case("--owner-private-staged-ambiguous")
+          print("SWCOMPAT_PRIVATE_RELAY_AMBIGUOUS=REJECTED", flush=True)
+          # Independent process (not a child of the launcher) deliberately
+          # exposes a visible same-title window while the staged root is headless.
+          import time
+          decoy = subprocess.Popen([str(wine), str(fixture), "--owner-capture-fixture"],
+              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+              start_new_session=True)
+          try:
+              deadline = time.monotonic() + 8
+              while locate() is None and time.monotonic() < deadline:
+                  time.sleep(0.1)
+              if locate() is None or decoy.poll() is not None:
+                  raise SystemExit("Unrelated window control unavailable")
+              reject_case("--owner-private-staged-headless")
+              decoy.wait(timeout=5)
+              print("SWCOMPAT_PRIVATE_RELAY_UNRELATED=REJECTED", flush=True)
+          finally:
+              if decoy.poll() is None:
+                  decoy.kill()
+                  decoy.wait(timeout=5)
+          PY
