@@ -469,7 +469,162 @@ static int owner_child_fixture(bool verify_identity = false, bool verify_server 
     return ok ? 0 : 1;
 }
 
+
+// Synthetic launcher -> bootstrapper -> UI child. Hold both handles across
+// the host capture acknowledgement. Never accept a name or title as identity.
+struct ChainNode {
+    ULONGLONG created;
+    DWORD pid, reserved;
+};
+struct ChainIdentity {
+    ChainNode nodes[8];
+    DWORD count;
+    LONG native_pid;
+};
+static_assert(sizeof(ChainIdentity) == 136, "Synthetic chain layout");
+
+static bool read_chain_node(HANDLE handle, ChainNode &node) {
+    FILETIME created = {}, exited = {}, kernel = {}, user = {};
+    if (WaitForSingleObject(handle, 0) != WAIT_TIMEOUT ||
+        !GetProcessTimes(handle, &created, &exited, &kernel, &user)) return false;
+    node = {(static_cast<ULONGLONG>(created.dwHighDateTime) << 32) | created.dwLowDateTime,
+            GetProcessId(handle), 0};
+    return node.pid && node.created;
+}
+
+static DWORD unique_child(DWORD parent) {
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return 0;
+    PROCESSENTRY32W row = {};
+    row.dwSize = sizeof(row);
+    DWORD result = 0;
+    unsigned matches = 0;
+    if (Process32FirstW(snapshot, &row)) {
+        do {
+            if (row.th32ParentProcessID == parent) {
+                ++matches;
+                result = row.th32ProcessID;
+            }
+        } while (Process32NextW(snapshot, &row));
+    }
+    CloseHandle(snapshot);
+    return matches == 1 ? result : 0;
+}
+
+static bool synthetic_chain_control(HANDLE root, HANDLE leaf) {
+    using Query = LONG (WINAPI *)(ULONG, PVOID, ULONG, PULONG);
+    auto query = reinterpret_cast<Query>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"),
+                                                        "NtQuerySystemInformation"));
+    ChainIdentity expected = {};
+    expected.count = 2;
+    if (!query || !read_chain_node(root, expected.nodes[0]) ||
+        !read_chain_node(leaf, expected.nodes[1]) ||
+        !child_parent_link(expected.nodes[0].pid, GetCurrentProcessId()) ||
+        !child_parent_link(expected.nodes[1].pid, expected.nodes[0].pid)) return false;
+    ChildIdentity identity = {expected.nodes[1].pid};
+    const ULONGLONG deadline = GetTickCount64() + 6000;
+    do {
+        identity = ChildIdentity{expected.nodes[1].pid};
+        if (!EnumWindows(find_child_identity, reinterpret_cast<LPARAM>(&identity)) ||
+            identity.count > 1) return false;
+        if (identity.count == 1) break;
+        Sleep(50);
+    } while (GetTickCount64() < deadline);
+    if (identity.count != 1 || !responds_to_null(identity.hwnd)) return false;
+    const HWND window = identity.hwnd;
+    auto reject = [&](ChainIdentity value) {
+        ULONG length = 0;
+        return query(0x53574302u, &value, sizeof(value), &length) != 0 &&
+            value.native_pid == 0 && length == 0;
+    };
+    ChainIdentity bad = expected;
+    ++bad.nodes[0].created;
+    if (!reject(bad)) return false;
+    bad = expected;
+    ++bad.nodes[1].created;
+    if (!reject(bad)) return false;
+    bad = {};
+    bad.count = 1;
+    bad.nodes[0] = expected.nodes[1];
+    if (!reject(bad)) return false; // skip the bootstrapper
+    bad = expected;
+    bad.nodes[1] = expected.nodes[0];
+    if (!reject(bad)) return false;
+    bad = expected;
+    bad.nodes[7] = expected.nodes[1];
+    if (!reject(bad)) return false;
+    auto resolve = [&]() -> LONG {
+        ChainIdentity value = expected;
+        ULONG length = 0;
+        if (query(0x53574302u, &value, sizeof(value), &length) != 0 ||
+            length != sizeof(value) || value.native_pid <= 1) return 0;
+        return value.native_pid;
+    };
+    const LONG native_pid = resolve();
+    if (!native_pid) return false;
+    std::printf("SWCOMPAT_CHAIN_NATIVE_PID=%ld\n", native_pid);
+    std::fflush(stdout);
+    // The host must acknowledge independent native capture before a second
+    // mapping. No result is accepted if the window or either process changed.
+    char ack = 0;
+    DWORD bytes = 0;
+    if (!ReadFile(GetStdHandle(STD_INPUT_HANDLE), &ack, 1, &bytes, nullptr) ||
+        bytes != 1 || ack != 'A') return false;
+    ChainNode again[2] = {};
+    if (!read_chain_node(root, again[0]) || !read_chain_node(leaf, again[1]) ||
+        again[0].created != expected.nodes[0].created || again[0].pid != expected.nodes[0].pid ||
+        again[1].created != expected.nodes[1].created || again[1].pid != expected.nodes[1].pid ||
+        resolve() != native_pid) return false;
+    ChildIdentity after = {expected.nodes[1].pid};
+    DWORD owner = 0;
+    return EnumWindows(find_child_identity, reinterpret_cast<LPARAM>(&after)) &&
+        after.count == 1 && after.hwnd == window &&
+        GetWindowThreadProcessId(window, &owner) && owner == expected.nodes[1].pid &&
+        responds_to_null(window) && WaitForSingleObject(root, 0) == WAIT_TIMEOUT &&
+        WaitForSingleObject(leaf, 0) == WAIT_TIMEOUT;
+}
+
+static int owner_chain_fixture() {
+    wchar_t executable[32768] = {};
+    DWORD length = GetModuleFileNameW(nullptr, executable, 32768);
+    if (!length || length >= 32768) return 1;
+    std::wstring command = L"\"" + std::wstring(executable) + L"\" --owner-child-fixture";
+    STARTUPINFOW startup = {};
+    startup.cb = sizeof(startup);
+    startup.dwFlags = STARTF_USESTDHANDLES;
+    startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    startup.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+    startup.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    PROCESS_INFORMATION root = {};
+    if (!CreateProcessW(executable, &command[0], nullptr, nullptr, TRUE, 0,
+                        nullptr, nullptr, &startup, &root)) return 1;
+    CloseHandle(root.hThread);
+    HANDLE leaf = nullptr;
+    const ULONGLONG deadline = GetTickCount64() + 6000;
+    while (GetTickCount64() < deadline && WaitForSingleObject(root.hProcess, 0) == WAIT_TIMEOUT) {
+        DWORD pid = unique_child(root.dwProcessId);
+        if (pid) leaf = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid);
+        if (leaf) break;
+        Sleep(50);
+    }
+    bool ok = leaf && synthetic_chain_control(root.hProcess, leaf);
+    if (leaf) CloseHandle(leaf);
+    DWORD code = 1;
+    if (WaitForSingleObject(root.hProcess, 35000) == WAIT_OBJECT_0)
+        GetExitCodeProcess(root.hProcess, &code);
+    else {
+        TerminateProcess(root.hProcess, 1);
+        WaitForSingleObject(root.hProcess, 5000);
+    }
+    CloseHandle(root.hProcess);
+    ok = ok && code == 0;
+    puts(ok ? "SWCOMPAT_CHAIN_WIN32_LIFETIME=PASS" : "SWCOMPAT_CHAIN_WIN32_LIFETIME=FAIL");
+    return ok ? 0 : 1;
+}
+
 int wmain(int argc, wchar_t **argv) {
+    if (argc == 2 && std::wcscmp(argv[1], L"--owner-chain-server-control") == 0)
+        return owner_chain_fixture();
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-child-server-control") == 0)
         return owner_child_fixture(true, true);
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-child-win32-control") == 0)
