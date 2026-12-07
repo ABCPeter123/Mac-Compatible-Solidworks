@@ -135,3 +135,50 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
     finally:
         if not process.stdin.closed:
             process.stdin.close()
+
+
+def finish_disposable_trial(process: subprocess.Popen, wine: Path, prefix: Path) -> bool:
+    """Quiesce the exact marked CI Wine server even if the root exited.
+
+    The established cleanup routine refuses noncanonical prefixes. Never
+    substitute an unrestricted kill command or claim cleanup from Popen alone.
+    """
+    from scripts.netfx40_legacy import _terminate_private_setup_wineserver
+    from scripts.solidworks_bootstrap_trial import validate_prefix
+    try:
+        validate_prefix(prefix)
+        if (prefix / ".swcompat-solidworks-installer-disposable").is_symlink():
+            return False
+        if process.stdin is not None and not process.stdin.closed:
+            process.stdin.close()
+        clean = _terminate_private_setup_wineserver(wine, prefix)
+        if process.poll() is None:
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                # Only the launcher started with start_new_session=True.
+                process.kill()
+                process.wait(timeout=5)
+        return clean and process.poll() is not None
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return False
+    finally:
+        if process.stdout is not None:
+            process.stdout.close()
+
+
+def observe_and_finish(process: subprocess.Popen, observer: Path, wine: Path,
+                       prefix: Path, env: dict, *, timeout: float = 90,
+                       synthetic_oracle=None) -> dict:
+    """Return only sanitized evidence and require prefix shutdown for success."""
+    report = None
+    try:
+        report = observe(process, observer, env, timeout=timeout,
+                         synthetic_oracle=synthetic_oracle)
+    finally:
+        quiesced = finish_disposable_trial(process, wine, prefix)
+    report["cleanup"] = "PREFIX_REAPED" if quiesced else "UNVERIFIED"
+    if not quiesced:
+        report["identity"] = "NOT_VERIFIED"
+        report["observation"] = "CLEANUP_FAILED"
+    return report
