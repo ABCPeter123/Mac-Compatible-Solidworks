@@ -88,6 +88,12 @@ def main():
             (build / "server/wineserver", engine / "bin/wineserver", engine, False),
             (build / "dlls/win32u/win32u.so", engine / "lib/wine/x86_64-unix/win32u.so", engine, False),
         ])
+    if os.environ.get("SWCOMPAT_BUILD_ROOT_IDENTITY") == "1":
+        if (os.environ.get("SWCOMPAT_BUILD_CHILD_TRANSFER") != "1"
+                or os.environ.get("SWCOMPAT_BUILD_DCOMP_SURFACE") != "1"):
+            raise ValueError("Root identity requires the matched server and graphics set")
+        entries.append((build / "dlls/ntdll/ntdll.so",
+                        engine / "lib/wine/x86_64-unix/ntdll.so", engine, False))
     entries.append((build / "dlls/winemac.drv/winemac.so",
                     engine / "lib/wine/x86_64-unix/winemac.so", engine, False))
     if os.environ.get("SWCOMPAT_BUILD_DCOMP_SURFACE") == "1":
