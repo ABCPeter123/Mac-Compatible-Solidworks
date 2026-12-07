@@ -1,0 +1,137 @@
+"""Private local transport for a held, launch-scoped Win32 identity transaction.
+
+Only the trusted self-authored launcher may supply a native owner PID. The
+launcher must revalidate its held process chain and exact HWND after capture.
+This candidate is not wired to licensed media and does not authorize execution.
+"""
+from __future__ import annotations
+
+import os
+import re
+import select
+import subprocess
+import time
+from pathlib import Path
+
+OBSERVATIONS = frozenset({
+    "INTERIOR_VARIATION", "NO_INTERIOR_VARIATION", "NO_DIRECT_OWNER_WINDOW",
+    "AMBIGUOUS", "INVALID_GEOMETRY", "PERMISSION_UNAVAILABLE", "CAPTURE_FAILED",
+    "INCONCLUSIVE_ALPHA", "OWNER_CHANGED", "INVALID",
+})
+
+
+def read_line(fd: int, deadline: float) -> bytes:
+    """Unbuffered bounded read; no private content in exceptions."""
+    value = bytearray()
+    while len(value) < 128:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
+            raise TimeoutError("Private identity deadline")
+        ch = os.read(fd, 1)
+        if not ch:
+            raise ValueError("Private identity transport closed")
+        if ch == b"\n":
+            return bytes(value).removesuffix(b"\r")
+        value.extend(ch)
+    raise ValueError("Private identity transport oversized")
+
+
+def parse_owner(line: bytes) -> int:
+    match = re.fullmatch(rb"SWCOMPAT_CHAIN_NATIVE_PID=([1-9][0-9]{0,9})", line)
+    if not match:
+        raise ValueError("Invalid identity packet")
+    pid = int(match[1])
+    if not 1 < pid <= 2147483647:
+        raise ValueError("Invalid owner")
+    return pid
+
+
+def parse_observation(data: bytes) -> str:
+    if len(data) > 128:
+        raise ValueError("Invalid observation packet")
+    match = re.fullmatch(rb"SWCOMPAT_OWNER_CAPTURE=([A-Z_]+)\r?\n?", data)
+    if not match:
+        raise ValueError("Invalid observation packet")
+    state = match[1].decode("ascii")
+    if state not in OBSERVATIONS:
+        raise ValueError("Unknown observation state")
+    return state
+
+
+ROOT_EXITS = frozenset({"ZERO", "NONZERO", "TIMEOUT", "UNKNOWN"})
+
+def observe(process: subprocess.Popen, observer: Path, env: dict,
+            *, timeout: float = 90, synthetic_oracle=None) -> dict:
+    """Consume a staged-root transaction. No PID or raw output is returned."""
+    if not 0 < timeout <= 120:
+        raise ValueError("Invalid observation deadline")
+    if process.stdin is None or process.stdout is None:
+        raise ValueError("Private pipes required")
+    deadline = time.monotonic() + timeout
+    report = {"root_started": False, "identity": "NOT_VERIFIED",
+              "observation": "NOT_VERIFIED", "root_exit": "UNKNOWN"}
+    def failure(state):
+        report["observation"] = state
+        return report
+    try:
+        fd = process.stdout.fileno()
+        if process.poll() is not None:
+            return failure("PROCESS_EXITED")
+        first = read_line(fd, deadline)
+        if first == b"SWCOMPAT_PRIVATE_ROOT=START_FAILED":
+            return failure("START_FAILED")
+        if first != b"SWCOMPAT_PRIVATE_ROOT=STARTED":
+            return failure("UNEXPECTED_OUTPUT")
+        report["root_started"] = True
+        packet = read_line(fd, deadline)
+        if packet == b"SWCOMPAT_PRIVATE_IDENTITY=FAIL":
+            return failure("IDENTITY_DISCOVERY_FAILED")
+        pid = parse_owner(packet)
+        if pid == process.pid or process.poll() is not None:
+            return failure("INVALID_OWNER")
+        if synthetic_oracle is not None and synthetic_oracle() != pid:
+            return failure("ORACLE_MISMATCH")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return failure("OBSERVER_TIMEOUT")
+        result = subprocess.run(
+            [str(observer)], input=f"{pid}\n".encode("ascii"),
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            env=env, timeout=min(8, remaining), check=False,
+        )
+        if result.returncode:
+            return failure("CAPTURE_FAILED")
+        state = parse_observation(result.stdout)
+        if synthetic_oracle is not None and synthetic_oracle() != pid:
+            return failure("ORACLE_MISMATCH")
+        if process.poll() is not None:
+            return failure("PROCESS_EXITED")
+        if time.monotonic() >= deadline:
+            return failure("OBSERVER_TIMEOUT")
+        process.stdin.write(b"A")
+        process.stdin.flush()
+        process.stdin.close()
+        if read_line(fd, deadline) != b"SWCOMPAT_PRIVATE_IDENTITY=PASS":
+            return failure("IDENTITY_RECHECK_FAILED")
+        packet = read_line(fd, deadline)
+        match = re.fullmatch(rb"SWCOMPAT_PRIVATE_ROOT_EXIT=([A-Z]+)", packet)
+        if not match or match[1].decode("ascii") not in ROOT_EXITS:
+            return failure("UNEXPECTED_OUTPUT")
+        root_exit = match[1].decode("ascii")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return failure("OBSERVER_TIMEOUT")
+        if process.wait(timeout=remaining):
+            return failure("IDENTITY_RECHECK_FAILED")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not select.select([fd], [], [], remaining)[0] or os.read(fd, 1):
+            return failure("UNEXPECTED_OUTPUT")
+        report.update(identity="PASS", observation=state, root_exit=root_exit)
+        return report
+    except (TimeoutError, subprocess.TimeoutExpired):
+        return failure("OBSERVER_TIMEOUT")
+    except (ValueError, OSError):
+        return failure("UNEXPECTED_OUTPUT")
+    finally:
+        if not process.stdin.closed:
+            process.stdin.close()
