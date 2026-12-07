@@ -663,7 +663,190 @@ static int owner_chain_fixture() {
     return ok ? 0 : 1;
 }
 
+
+// Launch-scoped discovery candidate. Only self-authored fixture modes below
+// can call it. Do not expose a vendor executable argument until the host
+// media and consent gates have been integrated and tested.
+struct RootWindowDiscovery {
+    std::unordered_set<DWORD> pids;
+    HWND hwnd = nullptr;
+    DWORD owner = 0;
+    unsigned count = 0;
+};
+
+static BOOL CALLBACK find_root_window(HWND hwnd, LPARAM arg) {
+    auto *found = reinterpret_cast<RootWindowDiscovery *>(arg);
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (!found->pids.count(pid) || !IsWindowVisible(hwnd)) return TRUE;
+    RECT r = {};
+    if (!GetWindowRect(hwnd, &r) || r.right-r.left < 160 || r.bottom-r.top < 100)
+        return TRUE;
+    ++found->count;
+    found->hwnd = hwnd;
+    found->owner = pid;
+    return TRUE;
+}
+
+struct HeldChain {
+    std::vector<HANDLE> handles;
+    ChainIdentity identity = {};
+    HWND window = nullptr;
+    ~HeldChain() {
+        for (HANDLE handle : handles) CloseHandle(handle);
+    }
+    HeldChain() = default;
+    HeldChain(const HeldChain &) = delete;
+    HeldChain &operator=(const HeldChain &) = delete;
+};
+
+static bool discover_root_window(HANDLE root, HeldChain &held) {
+    ChainNode root_node = {};
+    if (!read_chain_node(root, root_node) ||
+        !child_parent_link(root_node.pid, GetCurrentProcessId())) return false;
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return false;
+    std::vector<ProcessRow> rows;
+    PROCESSENTRY32W row = {};
+    row.dwSize = sizeof(row);
+    bool complete = Process32FirstW(snapshot, &row) != FALSE;
+    if (complete) {
+        do {
+            if (rows.size() == 8192) { complete = false; break; }
+            rows.push_back({row.th32ProcessID, row.th32ParentProcessID, false});
+        } while (Process32NextW(snapshot, &row));
+        if (GetLastError() != ERROR_NO_MORE_FILES) complete = false;
+    }
+    CloseHandle(snapshot);
+    if (!complete) return false;
+    RootWindowDiscovery found;
+    found.pids.insert(root_node.pid);
+    // Reject trees deeper than the bounded identity packet, rather than
+    // silently overlooking potentially competing windows.
+    for (unsigned depth = 0; depth < 8; ++depth) {
+        auto prior = found.pids;
+        for (const auto &p : rows)
+            if (prior.count(p.parent)) found.pids.insert(p.pid);
+        if (found.pids.size() == prior.size()) break;
+        if (depth == 7) return false;
+    }
+    if (!EnumWindows(find_root_window, reinterpret_cast<LPARAM>(&found)) ||
+        found.count != 1 || !responds_to_null(found.hwnd)) return false;
+    std::vector<DWORD> reverse_path;
+    DWORD pid = found.owner;
+    while (true) {
+        if (reverse_path.size() == 8 || !pid ||
+            std::find(reverse_path.begin(), reverse_path.end(), pid) != reverse_path.end())
+            return false;
+        reverse_path.push_back(pid);
+        if (pid == root_node.pid) break;
+        auto it = std::find_if(rows.begin(), rows.end(),
+                               [pid](const ProcessRow &p) { return p.pid == pid; });
+        if (it == rows.end() || !found.pids.count(it->parent)) return false;
+        pid = it->parent;
+    }
+    std::reverse(reverse_path.begin(), reverse_path.end());
+    for (DWORD id : reverse_path) {
+        HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, id);
+        if (!h) return false;
+        held.handles.push_back(h);
+        const unsigned index = held.identity.count;
+        ChainNode &node = held.identity.nodes[index];
+        if (!read_chain_node(h, node) || node.pid != id ||
+            !child_parent_link(id, index ? held.identity.nodes[index-1].pid : GetCurrentProcessId()) ||
+            (index && node.created < held.identity.nodes[index-1].created))
+            return false;
+        ++held.identity.count;
+    }
+    if (held.identity.nodes[0].pid != root_node.pid ||
+        held.identity.nodes[0].created != root_node.created ||
+        WaitForSingleObject(root, 0) != WAIT_TIMEOUT) return false;
+    DWORD owner = 0;
+    if (!GetWindowThreadProcessId(found.hwnd, &owner) ||
+        owner != held.identity.nodes[held.identity.count-1].pid) return false;
+    held.window = found.hwnd;
+    return true;
+}
+
+static LONG resolve_held_chain(const HeldChain &held) {
+    using Query = LONG (WINAPI *)(ULONG, PVOID, ULONG, PULONG);
+    auto query = reinterpret_cast<Query>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"),
+                                                        "NtQuerySystemInformation"));
+    ChainIdentity value = held.identity;
+    ULONG length = 0;
+    if (!query || !value.count || value.count > 8 ||
+        query(0x53574302u, &value, sizeof(value), &length) != 0 ||
+        length != sizeof(value) || value.native_pid <= 1) return 0;
+    return value.native_pid;
+}
+
+static bool same_held_window(const HeldChain &before, const HeldChain &after) {
+    if (!before.window || before.window != after.window ||
+        before.identity.count != after.identity.count) return false;
+    for (unsigned i = 0; i < before.identity.count; ++i) {
+        ChainNode live = {};
+        const auto &node = before.identity.nodes[i];
+        if (!read_chain_node(before.handles[i], live) ||
+            live.pid != node.pid || live.created != node.created ||
+            after.identity.nodes[i].pid != node.pid ||
+            after.identity.nodes[i].created != node.created) return false;
+    }
+    return true;
+}
+
+static int owner_discovery_fixture(bool nested) {
+    wchar_t executable[32768] = {};
+    DWORD length = GetModuleFileNameW(nullptr, executable, 32768);
+    if (!length || length >= 32768) return 1;
+    std::wstring command = L"\"" + std::wstring(executable) +
+        (nested ? L"\" --owner-child-fixture" : L"\" --owner-capture-fixture");
+    STARTUPINFOW startup = {};
+    startup.cb = sizeof(startup);
+    startup.dwFlags = STARTF_USESTDHANDLES;
+    startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    startup.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+    startup.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    PROCESS_INFORMATION root = {};
+    if (!CreateProcessW(executable, &command[0], nullptr, nullptr, TRUE, 0,
+                        nullptr, nullptr, &startup, &root)) return 1;
+    CloseHandle(root.hThread);
+    bool ok = false;
+    const ULONGLONG deadline = GetTickCount64() + 6000;
+    while (GetTickCount64() < deadline && WaitForSingleObject(root.hProcess, 0) == WAIT_TIMEOUT) {
+        HeldChain before;
+        if (!discover_root_window(root.hProcess, before)) { Sleep(50); continue; }
+        if (before.identity.count != (nested ? 2u : 1u)) break;
+        LONG native = resolve_held_chain(before);
+        if (!native) break;
+        std::printf("SWCOMPAT_CHAIN_NATIVE_PID=%ld\n", native);
+        std::fflush(stdout);
+        char ack = 0;
+        DWORD bytes = 0;
+        if (!ReadFile(GetStdHandle(STD_INPUT_HANDLE), &ack, 1, &bytes, nullptr) ||
+            bytes != 1 || ack != 'A') break;
+        HeldChain after;
+        ok = discover_root_window(root.hProcess, after) &&
+             same_held_window(before, after) && resolve_held_chain(after) == native;
+        break;
+    }
+    DWORD code = 1;
+    if (WaitForSingleObject(root.hProcess, 35000) == WAIT_OBJECT_0)
+        GetExitCodeProcess(root.hProcess, &code);
+    else {
+        TerminateProcess(root.hProcess, 1);
+        WaitForSingleObject(root.hProcess, 5000);
+    }
+    CloseHandle(root.hProcess);
+    ok = ok && code == 0;
+    puts(ok ? "SWCOMPAT_CHAIN_WIN32_LIFETIME=PASS" : "SWCOMPAT_CHAIN_WIN32_LIFETIME=FAIL");
+    return ok ? 0 : 1;
+}
+
 int wmain(int argc, wchar_t **argv) {
+    if (argc == 2 && std::wcscmp(argv[1], L"--owner-discovery-direct-control") == 0)
+        return owner_discovery_fixture(false);
+    if (argc == 2 && std::wcscmp(argv[1], L"--owner-discovery-nested-control") == 0)
+        return owner_discovery_fixture(true);
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-chain-server-control") == 0)
         return owner_chain_fixture();
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-child-server-control") == 0)
