@@ -110,6 +110,7 @@ jobs:
       try_solidworks_after_ipd: true
       start_without_msync: true
       observe_installer_native_pixels: ${{ github.event_name == 'push' || inputs.observe_installer_native_pixels }}
+      try_matched_root_identity: ${{ github.event_name == 'push' || inputs.observe_installer_native_pixels }}
     secrets:
       SWCOMPAT_INSTALLER_URL: ${{ secrets.SWCOMPAT_INSTALLER_URL }}
       SWCOMPAT_INSTALLER_SHA256: ${{ secrets.SWCOMPAT_INSTALLER_SHA256 }}
