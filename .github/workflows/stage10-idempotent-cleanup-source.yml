@@ -1,0 +1,65 @@
+name: Stage 10 pinned cleanup full source guardrails
+on:
+  push:
+    branches: [experiment/stage10-idempotent-prefix-cleanup]
+    paths:
+      - '.github/workflows/stage10-idempotent-cleanup-source.yml'
+      - '.github/workflows/netfx40-legacy-ci.yml'
+      - '.github/workflows/netfx481-ipd-apply-candidate-ci.yml'
+      - 'tests/**'
+      - 'scripts/**'
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m unittest discover -s tests -p 'test_netfx481_ipd_apply_candidate.py' -v
+          python -m unittest discover -s tests -p 'test_netfx481_ipd_gac.py' -v
+          python -m unittest discover -s tests -p 'test_netfx481_solidworks_gate.py' -v
+          python -m unittest discover -s tests -p 'test_netfx481_cad_prerequisites.py' -v
+          python -m unittest discover -s tests -p 'test_netfx40_legacy.py' -v
+          python -m unittest discover -s tests -p 'test_netfx40_launcher_timeout.py' -v
+          python -m unittest discover -s tests -p 'test_netfx40_original_installer_group.py' -v
+          python -m unittest discover -s tests -p 'test_netfx40_msxml3_prerequisite.py' -v
+          python -m unittest discover -s tests -p 'test_netfx40_prefix_readiness.py' -v
+          python -m unittest discover -s tests -p 'test_netfx40_original_core_msi_recovery.py' -v
+          python -m unittest discover -s tests -p 'test_netfx40_adaptive_native_ngen.py' -v
+          python -m unittest discover -s tests -p 'test_netfx48_native_ngen_drain.py' -v
+          python -m unittest discover -s tests -p 'test_netfx48_ngen_wine_trace.py' -v
+          python -m unittest discover -s tests -p 'test_netfx40_msxml3_restart.py' -v
+          python -m unittest discover -s tests -p 'test_netfx40_fresh_prefix_retry.py' -v
+          python -m unittest discover -s tests -p 'test_netfx40_fresh_prefix_retry_workflow.py' -v
+          python -m unittest discover -s tests -p 'test_netfx40_native_mscoree_provenance.py' -v
+          python -m unittest discover -s tests -p 'test_netfx40_host_api_diagnostic.py' -v
+          python -m unittest discover -s tests -p 'test_netfx48_core_host_trial.py' -v
+          python -m unittest discover -s tests -p 'test_netfx48_start_trace.py' -v
+          python -m unittest discover -s tests -p 'test_netfx40_to_481_upgrade.py' -v
+          python -m unittest discover -s tests -p 'test_netfx481_prereq_diagnostic.py' -v
+          python -m unittest discover -s tests -p 'test_netfx4x_authenticated_media_fetch.py' -v
+          python -m unittest discover -s tests -p 'test_netfx40_msi_evidence.py' -v
+          python -m unittest discover -s tests -p 'test_netfx40_msi_inventory.py' -v
+          python -m unittest discover -s tests -p 'test_netfx40_offline_extract.py' -v
+          python -m unittest discover -s tests -p 'test_netfx40_windows_extract_reference.py' -v
+          python -m unittest discover -s tests -p 'test_netfx40_original_msi_table.py' -v
+          python -m unittest discover -s tests -p 'test_msi_original_binary_imports.py' -v
+          python -m unittest discover -s tests -p 'test_netfx40_wine_msi_errors.py' -v
+          python -m unittest discover -s tests -p 'test_netfx40_msi_custom_type.py' -v
+          python -m unittest discover -s tests -p 'test_netfx40_msi_logging_policy.py' -v
+          python -m unittest discover -s tests -p 'test_netfx48_direct_workflow_shell.py' -v
+          python -m unittest discover -s tests -p 'test_netfx48_registry_preflight.py' -v
+          python -m unittest discover -s tests -p 'test_netfx48_scm_service_probe.py' -v
+          python -m unittest discover -s tests -p 'test_netfx48_blockif_trace.py' -v
+          python -m unittest discover -s tests -p 'test_netfx40_to_48_direct.py' -v
+          python -m unittest discover -s tests -p 'test_netfx48_msi_registration.py' -v
+          python -m unittest discover -s tests -p 'test_netfx48_msp_patch_sequence.py' -v
+          python -m unittest discover -s tests -p 'test_netfx40_fresh_prefix_retry_workflow.py' -v
+          python -m unittest discover -s tests -p 'test_solidworks*py' -v
+          python -m unittest discover -s tests -p 'test_private_root_native_relay.py' -v
+          python -m unittest discover -s tests -p 'test_install_wiage_matched_components.py' -v
