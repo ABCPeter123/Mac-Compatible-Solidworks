@@ -126,7 +126,7 @@ on:
         required: false
         default: false
       try_matched_root_identity:
-        description: 'Public synthetic launch-root identity with matched graphics runtime; no private media'
+        description: 'Matched launch-root identity; public synthetic or explicitly authorized licensed integration'
         type: boolean
         required: false
         default: false
@@ -452,18 +452,25 @@ jobs:
           fi
           test "${{ inputs.wine_baseline }}" = wiage-11.13
           test "${{ inputs.use_macos26_runner }}" = true
-      - name: Validate public matched root identity scope
+      - name: Validate isolated matched root identity scope
         if: inputs.try_matched_root_identity
         shell: bash
         run: |
           set -euo pipefail
-          test "$GITHUB_EVENT_NAME" = push
           test "$GITHUB_REPOSITORY" = ABCPeter123/Mac-Compatible-Solidworks
-          test "$GITHUB_REF" = refs/heads/experiment/stage10-matched-root-integration
           test "${{ inputs.try_matched_graphics_after_ipd }}" = true
           test "${{ inputs.start_without_msync }}" = true
-          test "${{ inputs.try_solidworks_after_ipd }}" = false
-          test "${{ inputs.observe_installer_native_pixels }}" = false
+          case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
+            push:refs/heads/experiment/stage10-matched-root-integration)
+              test "${{ inputs.try_solidworks_after_ipd }}" = false
+              test "${{ inputs.observe_installer_native_pixels }}" = false
+              ;;
+            push:refs/heads/experiment/stage10-authentic-integrated|workflow_dispatch:refs/heads/experiment/stage10-authentic-integrated)
+              test "${{ inputs.try_solidworks_after_ipd }}" = true
+              test "${{ inputs.observe_installer_native_pixels }}" = true
+              ;;
+            *) exit 1 ;;
+          esac
           python3 -m unittest discover -s tests -p 'test_private_root_native_relay.py' -v
           python3 -m unittest discover -s tests -p 'test_solidworks_private_root_stage.py' -v
       - name: Verify matched installation rollback tests before original media work
@@ -2665,6 +2672,7 @@ jobs:
             --probe build/webview2_render_probe.exe --runtime build/solidworks-webview2-prerequisite.json \
             --restart build/ipd-matched-cpu-restart.json --output build/ipd-matched-cpu-render.json --synthetic-dxmt-profile dxmt_cpu_canvas --native-capture build/metal_window_capture
       - name: Verify staged synthetic root relay in matched prefix
+        id: integrated_root
         if: inputs.try_matched_root_identity
         shell: bash
         run: |
@@ -2672,6 +2680,8 @@ jobs:
           xcrun swiftc -parse-as-library probes/installer_owner_capture.swift -o build/installer_owner_capture
           xcrun swiftc -parse-as-library probes/synthetic_child_owner.swift -o build/synthetic_child_owner
           python3 -m scripts.matched_root_identity_control
+          echo "SWCOMPAT_ROOT_LAUNCHER_SHA256=$(shasum -a 256 build/solidworks_installer_ui_probe.exe | cut -d ' ' -f 1)" >> "$GITHUB_ENV"
+          echo "SWCOMPAT_ROOT_OBSERVER_SHA256=$(shasum -a 256 build/installer_owner_capture | cut -d ' ' -f 1)" >> "$GITHUB_ENV"
       - name: Reverify original CLR and component bytes after both browser trials
         id: integrated_final
         if: ${{ !cancelled() && inputs.try_matched_graphics_after_ipd && (steps.integrated_cpu.outcome == 'success' || steps.integrated_cpu.outcome == 'failure') }}
@@ -2724,6 +2734,8 @@ jobs:
           SWCOMPAT_ACCELERATED_OUTCOME: ${{ steps.integrated_accelerated.outcome }}
           SWCOMPAT_CPU_OUTCOME: ${{ steps.integrated_cpu.outcome }}
           SWCOMPAT_FINAL_OUTCOME: ${{ steps.integrated_final.outcome }}
+          SWCOMPAT_ROOT_OUTCOME: ${{ steps.integrated_root.outcome }}
+          SWCOMPAT_ROOT_IDENTITY: ${{ inputs.try_matched_root_identity }}
           SWCOMPAT_NATIVE_OBSERVATION: ${{ inputs.observe_installer_native_pixels }}
           SWCOMPAT_INSTALLER_URL: ${{ secrets.SWCOMPAT_INSTALLER_URL }}
           SWCOMPAT_INSTALLER_SHA256: ${{ secrets.SWCOMPAT_INSTALLER_SHA256 }}
@@ -2752,13 +2764,24 @@ jobs:
             esac
             test "$GITHUB_REPOSITORY" = ABCPeter123/Mac-Compatible-Solidworks
             test "$GITHUB_REF" = refs/heads/experiment/stage10-authentic-integrated
-            xcrun swiftc -parse-as-library probes/installer_owner_capture.swift -o build/installer_owner_capture
+            if [[ "$SWCOMPAT_ROOT_IDENTITY" == true ]]; then
+              test "$SWCOMPAT_ROOT_OUTCOME" = success
+              test -n "$SWCOMPAT_ROOT_LAUNCHER_SHA256"
+              test -n "$SWCOMPAT_ROOT_OBSERVER_SHA256"
+            else
+              xcrun swiftc -parse-as-library probes/installer_owner_capture.swift -o build/installer_owner_capture
+            fi
             native_args=(--native-observer build/installer_owner_capture --agree-native-observation)
           fi
           python3 -m scripts.solidworks_private_media_fetch --destination build/SolidworksSetup.exe --output build/solidworks-macos-fetch.json
-          python3 -m scripts.solidworks_bootstrap_trial --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" \
-            --agree-disposable-prefix --installer build/SolidworksSetup.exe --sha256 "$SWCOMPAT_INSTALLER_SHA256" \
-            --launch-profile "$profile" --window-probe build/solidworks_installer_ui_probe.exe --timeout-seconds 120 --output build/solidworks-macos-trial.json "${native_args[@]}"
+          if [[ "$SWCOMPAT_ROOT_IDENTITY" == true ]]; then
+            test "$SWCOMPAT_NATIVE_OBSERVATION" = true
+            python3 -m scripts.solidworks_matched_root_trial
+          else
+            python3 -m scripts.solidworks_bootstrap_trial --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" \
+              --agree-disposable-prefix --installer build/SolidworksSetup.exe --sha256 "$SWCOMPAT_INSTALLER_SHA256" \
+              --launch-profile "$profile" --window-probe build/solidworks_installer_ui_probe.exe --timeout-seconds 120 --output build/solidworks-macos-trial.json "${native_args[@]}"
+          fi
       - uses: actions/upload-artifact@v4
         if: always() && inputs.try_481_ipd_apply_candidate && (inputs.try_webview2_after_ipd || (github.event_name == 'workflow_dispatch' && inputs.try_solidworks_after_ipd))
         with:
