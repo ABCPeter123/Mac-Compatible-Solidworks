@@ -280,7 +280,7 @@ static int self_test() {
 }
 
 // Self-authored native observer fixture only; never modifies vendor windows.
-static int owner_capture_fixture() {
+static int owner_capture_fixture(bool ambiguous = false) {
     WNDCLASSW wc = {};
     wc.lpfnWndProc = test_wndproc;
     wc.hInstance = GetModuleHandleW(nullptr);
@@ -289,6 +289,14 @@ static int owner_capture_fixture() {
         L"SWCOMPAT owner capture fixture", WS_OVERLAPPEDWINDOW,
         100, 100, 360, 280, nullptr, nullptr, wc.hInstance, nullptr) : nullptr;
     if (!hwnd) return 1;
+    HWND second = nullptr;
+    if (ambiguous) {
+        second = CreateWindowW(wc.lpszClassName, L"SWCOMPAT second synthetic fixture",
+            WS_OVERLAPPEDWINDOW, 500, 100, 360, 280, nullptr, nullptr, wc.hInstance, nullptr);
+        if (!second) { DestroyWindow(hwnd); return 1; }
+        ShowWindow(second, SW_SHOWNORMAL);
+        UpdateWindow(second);
+    }
     ShowWindow(hwnd, SW_SHOWNORMAL);
     UpdateWindow(hwnd);
     DWORD owner = 0;
@@ -306,6 +314,7 @@ static int owner_capture_fixture() {
         Sleep(10);
     }
     if (!IsWindow(hwnd)) return 1;
+    if (second) DestroyWindow(second);
     DestroyWindow(hwnd);
     return 0;
 }
@@ -732,6 +741,13 @@ static bool discover_root_window(HANDLE root, HeldChain &held) {
     }
     if (!EnumWindows(find_root_window, reinterpret_cast<LPARAM>(&found)) ||
         found.count != 1 || !responds_to_null(found.hwnd)) return false;
+    // Re-enumerate after the responsiveness call, which can pump startup
+    // messages while a second window becomes visible.
+    RootWindowDiscovery confirmed;
+    confirmed.pids = found.pids;
+    if (!EnumWindows(find_root_window, reinterpret_cast<LPARAM>(&confirmed)) ||
+        confirmed.count != 1 || confirmed.hwnd != found.hwnd ||
+        confirmed.owner != found.owner) return false;
     std::vector<DWORD> reverse_path;
     DWORD pid = found.owner;
     while (true) {
@@ -887,6 +903,8 @@ static int private_root_launch(int control) {
     std::wstring command = L"\"" + std::wstring(executable) + L"\"";
     if (control == 1) command += L" --owner-capture-fixture";
     if (control == 2) command += L" --owner-child-fixture";
+    if (control == 3) command += L" --owner-ambiguous-fixture";
+    if (control == 4) command += L" --owner-headless-fixture";
     PROCESS_INFORMATION root = {};
     BOOL launched = CreateProcessW(executable, &command[0], nullptr, nullptr, TRUE,
         EXTENDED_STARTUPINFO_PRESENT, nullptr, directory, &startup.StartupInfo, &root);
@@ -904,7 +922,8 @@ static int private_root_launch(int control) {
     while (GetTickCount64() < deadline && WaitForSingleObject(root.hProcess, 0) == WAIT_TIMEOUT) {
         HeldChain before;
         if (!discover_root_window(root.hProcess, before)) { Sleep(100); continue; }
-        if (control && before.identity.count != static_cast<unsigned>(control)) break;
+        if ((control == 1 || control == 2) &&
+            before.identity.count != static_cast<unsigned>(control)) break;
         LONG native = resolve_held_chain(before);
         if (!native) break;
         std::printf("SWCOMPAT_CHAIN_NATIVE_PID=%ld\n", native);
@@ -936,6 +955,16 @@ static int private_root_launch(int control) {
 }
 
 int wmain(int argc, wchar_t **argv) {
+    if (argc == 2 && std::wcscmp(argv[1], L"--owner-ambiguous-fixture") == 0)
+        return owner_capture_fixture(true);
+    if (argc == 2 && std::wcscmp(argv[1], L"--owner-headless-fixture") == 0) {
+        Sleep(20000);
+        return 0;
+    }
+    if (argc == 2 && std::wcscmp(argv[1], L"--owner-private-staged-ambiguous") == 0)
+        return private_root_launch(3);
+    if (argc == 2 && std::wcscmp(argv[1], L"--owner-private-staged-headless") == 0)
+        return private_root_launch(4);
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-private-staged-direct") == 0)
         return private_root_launch(1);
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-private-staged-nested") == 0)
