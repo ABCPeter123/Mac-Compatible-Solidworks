@@ -1,10 +1,13 @@
 import hashlib
+import os
+from contextlib import chdir
+import runpy
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts.solidworks_matched_root_trial import REPO, REF, require_scope, require_component, run
+from scripts.solidworks_matched_root_trial import REPO, REF, COMPONENTS, TrialFailure, preflight, require_scope, require_component, run
 
 
 def allowed():
@@ -64,7 +67,95 @@ class MatchedRootTrialTests(unittest.TestCase):
         for gate in ("GRAPHICS","MANAGED","ACCELERATED","CPU","ROOT","FINAL"):
             self.assertLess(launch.index('test "$SWCOMPAT_'+gate+'_OUTCOME" = success'),
                             launch.index("scripts.solidworks_private_media_fetch"))
+        self.assertLess(launch.index("scripts.solidworks_matched_root_trial --preflight-only"),
+                        launch.index("scripts.solidworks_private_media_fetch"))
         self.assertLess(launch.index("scripts.solidworks_private_media_fetch"),
-                        launch.index("scripts.solidworks_matched_root_trial"))
+                        launch.rindex("scripts.solidworks_matched_root_trial"))
         self.assertIn('test "$SWCOMPAT_NATIVE_OBSERVATION" = true', launch)
         self.assertIn("Get-AuthenticodeSignature", body)
+
+
+    def fixture(self, root):
+        runner = root / "runner"
+        prefix = runner / "netfx40-msxml3-prefix"
+        (prefix / "drive_c/windows/system32").mkdir(parents=True)
+        for name in ("system.reg", ".swcompat-netfx481-disposable",
+                     ".swcompat-solidworks-installer-disposable"):
+            (prefix / name).touch()
+        engine = runner / "msxml3-wine-build/wiage"
+        native = runner / "wiage-dxmt-build"
+        for label, source, dest in COMPONENTS:
+            for path in (native / source, engine / dest):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(label.encode())
+        (prefix / "drive_c/windows/system32/dcomp.dll").write_bytes(b"DCOMP")
+        wine = engine / "bin/wine"
+        wine.touch()
+        build = root / "build"
+        build.mkdir()
+        launcher = build / "solidworks_installer_ui_probe.exe"
+        observer = build / "installer_owner_capture"
+        launcher.write_bytes(b"launcher")
+        observer.write_bytes(b"observer")
+        env = {**allowed(), "RUNNER_TEMP":str(runner), "SWCOMPAT_WINE":str(wine),
+               "SWCOMPAT_ROOT_LAUNCHER_SHA256":hashlib.sha256(b"launcher").hexdigest(),
+               "SWCOMPAT_ROOT_OBSERVER_SHA256":hashlib.sha256(b"observer").hexdigest(),
+               "SWCOMPAT_INSTALLER_SHA256":"0"*64}
+        return env, prefix, engine, native
+
+    def test_preflight_without_download(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            env, prefix, _, _ = self.fixture(root)
+            with chdir(root), patch("scripts.solidworks_matched_root_trial.sys.platform", "darwin"), \
+                 patch("scripts.solidworks_matched_root_trial.subprocess.Popen") as popen, \
+                 patch("scripts.solidworks_matched_root_trial._terminate_private_setup_wineserver") as cleanup:
+                self.assertEqual(preflight(env)[0], prefix)
+                popen.assert_not_called()
+                cleanup.assert_not_called()
+                self.assertFalse(Path("build/SolidworksSetup.exe").exists())
+
+    def test_exact_failure_categories_and_no_raw_data(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            env, prefix, engine, native = self.fixture(root)
+            with chdir(root), patch("scripts.solidworks_matched_root_trial.sys.platform", "darwin"):
+                for key, category in (("GITHUB_REPOSITORY","SCOPE"),
+                                      ("SWCOMPAT_ROOT_LAUNCHER_SHA256","LAUNCHER_DIGEST"),
+                                      ("SWCOMPAT_ROOT_OBSERVER_SHA256","OBSERVER_DIGEST"),
+                                      ("SWCOMPAT_INSTALLER_SHA256","MEDIA_DIGEST_CONFIG")):
+                    with self.subTest(key=key), self.assertRaises(TrialFailure) as failure:
+                        preflight({**env,key:"private-test-value"})
+                    self.assertEqual(str(failure.exception),category)
+                (engine / "lib/wine/x86_64-unix/ntdll.so").write_bytes(b"changed")
+                with self.assertRaisesRegex(TrialFailure,"^MATCHED_NTDLL$"):
+                    preflight(env)
+                (engine / "lib/wine/x86_64-unix/ntdll.so").write_bytes(b"NTDLL")
+                (prefix / "drive_c/swcompat-private-launch").mkdir()
+                with self.assertRaisesRegex(TrialFailure,"^STAGE_AVAILABLE$"):
+                    preflight(env)
+
+    def test_verified_media_then_staging_and_launch(self):
+        helpers = runpy.run_path(str(Path(__file__).resolve().with_name("test_solidworks_bootstrap_trial.py")))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            env, prefix, _, _ = self.fixture(root)
+            media, expected = helpers["media_in"](root / "build")
+            target = root / "build/SolidworksSetup.exe"
+            if media != target:
+                media.rename(target)
+            env["SWCOMPAT_INSTALLER_SHA256"] = expected
+            env["SWCOMPAT_INSTALLER_URL"] = "secret-not-for-child"
+            with chdir(root), patch("scripts.solidworks_matched_root_trial.sys.platform","darwin"), \
+                 patch("scripts.solidworks_matched_root_trial._terminate_private_setup_wineserver",return_value=True), \
+                 patch("scripts.solidworks_matched_root_trial.subprocess.Popen") as popen, \
+                 patch("scripts.solidworks_matched_root_trial.observe_and_finish",
+                       return_value={"root_started":True,"identity":"PASS","observation":"INTERIOR_VARIATION",
+                                     "root_exit":"TIMEOUT","cleanup":"PREFIX_REAPED"}):
+                report = run(env)
+                self.assertEqual(report["media_verification"],"SHA256_VERIFIED")
+                self.assertEqual(report["full_installation"],"NOT_VERIFIED")
+                self.assertNotIn("SWCOMPAT_INSTALLER_SHA256",popen.call_args.kwargs["env"])
+                self.assertNotIn("SWCOMPAT_INSTALLER_URL",popen.call_args.kwargs["env"])
+                self.assertFalse((prefix / "drive_c/swcompat-private-launch").exists())
+                self.assertTrue(target.is_file())
