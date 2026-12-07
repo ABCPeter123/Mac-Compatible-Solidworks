@@ -1,0 +1,131 @@
+name: Pinned Wine idempotent prefix cleanup controls
+on:
+  push:
+    branches: [experiment/stage10-idempotent-prefix-cleanup]
+    paths:
+      - 'scripts/pinned_prefix_cleanup.py'
+      - 'tests/test_pinned_prefix_cleanup.py'
+      - 'scripts/solidworks_matched_root_trial.py'
+      - 'probes/solidworks_installer_ui_probe.cpp'
+      - 'scripts/solidworks_bootstrap_trial.py'
+      - 'tests/test_solidworks_bootstrap_trial.py'
+      - 'probes/synthetic_child_owner.swift'
+      - 'scripts/patch_wiage_synthetic_child_identity.py'
+      - 'scripts/private_root_native_relay.py'
+      - 'tests/test_private_root_native_relay.py'
+      - '.github/workflows/stage10-idempotent-prefix-cleanup.yml'
+permissions:
+  contents: read
+jobs:
+  source-regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m unittest discover -s tests -p 'test_pinned_prefix_cleanup.py' -v
+          python -m unittest discover -s tests -p 'test_solidworks_matched_root_trial.py' -v
+          python -m unittest discover -s tests -p 'test_private_root_native_relay.py' -v
+          python -m unittest discover -s tests -p 'test_solidworks_bootstrap_trial.py' -v
+  windows-fixture:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          cmake -S probes/installer-ui -B build/installer-ui -G "Visual Studio 18 2026" -A x64
+          if ($LASTEXITCODE -ne 0) { throw "Configure failed" }
+          cmake --build build/installer-ui --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw "Build failed" }
+          & build/installer-ui/Release/solidworks_installer_ui_probe.exe --self-test
+          if ($LASTEXITCODE -ne 0) { throw "Fixture failed" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: owner-capture-synthetic-probe
+          path: build/installer-ui/Release/solidworks_installer_ui_probe.exe
+          retention-days: 1
+          if-no-files-found: error
+  native-observation:
+    needs: [source-regression, windows-fixture]
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: owner-capture-synthetic-probe
+          path: build
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/wiage-11.13-runtime.tar.gz
+          key: wiage-public-native-input-d0cea7ff492dd3801dfa26a2a7d5ed1331e60f65929318d17301a3ce9cbba56c
+      - name: Compile and verify pinned runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          ARCHIVE="$RUNNER_TEMP/wiage-11.13-runtime.tar.gz"
+          if [[ ! -f "$ARCHIVE" ]]; then
+            curl --fail --location --retry 3 --max-time 300 --output "$ARCHIVE" \
+              "https://github.com/dttdrv/mage/releases/download/preview-2026-08-02/wiage-runtime.tar.gz"
+          fi
+          printf '%s  %s\n' d0cea7ff492dd3801dfa26a2a7d5ed1331e60f65929318d17301a3ce9cbba56c "$ARCHIVE" | shasum -a 256 -c -
+          python3 -m scripts.wine_engine_archive --archive "$ARCHIVE"
+          mkdir -p "$RUNNER_TEMP/msxml3-wine-build"
+          COPYFILE_DISABLE=1 tar --exclude='._*' --exclude='*/._*' -xzf "$ARCHIVE" -C "$RUNNER_TEMP/msxml3-wine-build"
+          WINE_BIN="$RUNNER_TEMP/msxml3-wine-build/wiage/bin/wine"
+          test -x "$WINE_BIN"
+          echo "SWCOMPAT_WINE=$WINE_BIN" >> "$GITHUB_ENV"
+          echo "WINEMSYNC=0" >> "$GITHUB_ENV"
+          echo "MAGE_BACKGROUND_EXE=rundll32.exe:services.exe:explorer.exe:conhost.exe" >> "$GITHUB_ENV"
+      - name: Verify live and already-stopped pinned Wine session cleanup
+        shell: bash
+        run: |
+          set -euo pipefail
+          export WINEPREFIX="$RUNNER_TEMP/netfx40-msxml3-prefix" WINEARCH=win64 WINEDEBUG=-all
+          python3 -m swcompat --wine "$SWCOMPAT_WINE" --prefix "$WINEPREFIX" --logs-dir "$RUNNER_TEMP/synthetic-cleanup-logs" init --timeout 120 --skip-bootstrap-mono-gecko
+          touch "$WINEPREFIX/.swcompat-netfx481-disposable" "$WINEPREFIX/.swcompat-solidworks-installer-disposable"
+          python3 - <<'PY'
+          import os, subprocess, time
+          from pathlib import Path
+          from scripts.private_root_native_relay import read_line
+          from scripts.pinned_prefix_cleanup import quiesce_pinned_prefix, _verify_lock
+          root = Path(os.environ["RUNNER_TEMP"]).resolve()
+          prefix = root / "netfx40-msxml3-prefix"
+          wine = root / "msxml3-wine-build/wiage/bin/wine"
+          fixture = Path("build/solidworks_installer_ui_probe.exe").resolve()
+          p = subprocess.Popen([str(wine), str(fixture), "--owner-capture-fixture"],
+              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+              start_new_session=True, bufsize=0)
+          try:
+              if read_line(p.stdout.fileno(), time.monotonic()+15) != b"SWCOMPAT_OWNER_FIXTURE=READY":
+                  raise SystemExit("Synthetic fixture not ready")
+              if p.poll() is not None or _verify_lock(prefix, Path(f"/tmp/.wine-{os.getuid()}")):
+                  raise SystemExit("Active Wine session was not detected")
+              if not quiesce_pinned_prefix(wine, prefix):
+                  raise SystemExit("Live Wine session cleanup failed")
+              p.wait(timeout=10)
+              print("SWCOMPAT_PINNED_CLEANUP_LIVE=PASS", flush=True)
+              # Upstream -k returns 1 for the already-stopped case.
+              stopped = subprocess.run([str(wine.with_name("wineserver")), "-k"],
+                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                  timeout=18, env=dict(os.environ, WINEPREFIX=str(prefix)))
+              if stopped.returncode != 1:
+                  raise SystemExit("Already-stopped kill status differential not reproduced")
+              if not quiesce_pinned_prefix(wine, prefix):
+                  raise SystemExit("Already-stopped Wine session cleanup failed")
+              print("SWCOMPAT_PINNED_CLEANUP_IDLE=PASS", flush=True)
+          finally:
+              if p.poll() is None:
+                  p.kill()
+                  p.wait(timeout=5)
+              p.stdout.close()
+          PY
