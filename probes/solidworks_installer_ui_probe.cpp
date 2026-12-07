@@ -954,7 +954,71 @@ static int private_root_launch(int control) {
         waited == WAIT_OBJECT_0 || waited == WAIT_TIMEOUT) ? 0 : 1;
 }
 
+
+// Native input control: self-authored fixture only, no vendor window or action.
+static HWND input_button = nullptr;
+static unsigned input_clicks = 0;
+static LRESULT CALLBACK input_fixture_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_COMMAND && LOWORD(wp) == 101 && HIWORD(wp) == BN_CLICKED &&
+        reinterpret_cast<HWND>(lp) == input_button && input_button &&
+        GetParent(input_button) == hwnd) {
+        ++input_clicks;
+        if (input_clicks == 1) {
+            puts("SWCOMPAT_INPUT_BUTTON=CLICKED");
+            std::fflush(stdout);
+        }
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+static int native_input_fixture() {
+    WNDCLASSW wc = {};
+    wc.lpfnWndProc = input_fixture_proc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"SWCompatNativeInputFixture";
+    wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+    HWND hwnd = RegisterClassW(&wc) ? CreateWindowW(wc.lpszClassName,
+        L"SWCOMPAT native input fixture", WS_OVERLAPPEDWINDOW,
+        100, 100, 360, 280, nullptr, nullptr, wc.hInstance, nullptr) : nullptr;
+    if (!hwnd) return 1;
+    RECT r = {};
+    if (!GetClientRect(hwnd, &r)) { DestroyWindow(hwnd); return 1; }
+    input_button = CreateWindowW(L"BUTTON", L"Synthetic click",
+        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+        (r.right-180)/2, (r.bottom-100)/2, 180, 100,
+        hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(101)), wc.hInstance, nullptr);
+    if (!input_button) { DestroyWindow(hwnd); return 1; }
+    ShowWindow(hwnd, SW_SHOWNORMAL);
+    UpdateWindow(hwnd);
+    SetForegroundWindow(hwnd);
+    DWORD owner = 0;
+    if (!GetWindowThreadProcessId(hwnd, &owner) || owner != GetCurrentProcessId()) {
+        DestroyWindow(hwnd); return 1;
+    }
+    puts("SWCOMPAT_INPUT_FIXTURE=READY");
+    std::fflush(stdout);
+    const ULONGLONG deadline = GetTickCount64() + 20000;
+    ULONGLONG clicked_at = 0;
+    while (GetTickCount64() < deadline && IsWindow(hwnd)) {
+        MSG msg;
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        if (input_clicks && !clicked_at) clicked_at = GetTickCount64();
+        if (clicked_at && GetTickCount64() - clicked_at >= 1000) break;
+        Sleep(10);
+    }
+    const bool ok = IsWindow(hwnd) && input_clicks == 1;
+    DestroyWindow(hwnd);
+    puts(ok ? "SWCOMPAT_INPUT_FIXTURE=PASS" : "SWCOMPAT_INPUT_FIXTURE=FAIL");
+    return ok ? 0 : 1;
+}
+
 int wmain(int argc, wchar_t **argv) {
+    if (argc == 2 && std::wcscmp(argv[1], L"--native-input-fixture") == 0)
+        return native_input_fixture();
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-ambiguous-fixture") == 0)
         return owner_capture_fixture(true);
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-headless-fixture") == 0) {
