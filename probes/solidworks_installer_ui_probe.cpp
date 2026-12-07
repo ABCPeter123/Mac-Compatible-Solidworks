@@ -842,7 +842,106 @@ static int owner_discovery_fixture(bool nested) {
     return ok ? 0 : 1;
 }
 
+
+// The host must stage a digest-verified original file in this fixed directory.
+// This candidate is not called by the active licensed workflow. Child handles
+// are restricted to NUL, so installer stdout cannot impersonate the launcher.
+static int private_root_launch(int control) {
+    wchar_t enabled[4] = {};
+    if (GetEnvironmentVariableW(L"SWCOMPAT_PRIVATE_ROOT_LAUNCH", enabled, 4) != 1 ||
+        enabled[0] != L'1') return 2;
+    const wchar_t *directory = L"C:\\swcompat-private-launch";
+    const wchar_t *executable = L"C:\\swcompat-private-launch\\SolidworksSetup.exe";
+    DWORD attrs = GetFileAttributesW(executable);
+    if (attrs == INVALID_FILE_ATTRIBUTES ||
+        (attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) return 2;
+    attrs = GetFileAttributesW(directory);
+    if (attrs == INVALID_FILE_ATTRIBUTES || !(attrs & FILE_ATTRIBUTE_DIRECTORY) ||
+        (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) return 2;
+    SECURITY_ATTRIBUTES security = {sizeof(security), nullptr, TRUE};
+    HANDLE sink = CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, &security, OPEN_EXISTING, 0, nullptr);
+    if (sink == INVALID_HANDLE_VALUE) return 2;
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+    if (!size || size > 65536) { CloseHandle(sink); return 2; }
+    std::vector<unsigned char> storage(size);
+    auto list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(storage.data());
+    if (!InitializeProcThreadAttributeList(list, 1, 0, &size)) {
+        CloseHandle(sink);
+        return 2;
+    }
+    if (!UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+            &sink, sizeof(sink), nullptr, nullptr)) {
+        DeleteProcThreadAttributeList(list);
+        CloseHandle(sink);
+        return 2;
+    }
+    STARTUPINFOEXW startup = {};
+    startup.StartupInfo.cb = sizeof(startup);
+    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    startup.StartupInfo.hStdInput = sink;
+    startup.StartupInfo.hStdOutput = sink;
+    startup.StartupInfo.hStdError = sink;
+    startup.lpAttributeList = list;
+    std::wstring command = L"\"" + std::wstring(executable) + L"\"";
+    if (control == 1) command += L" --owner-capture-fixture";
+    if (control == 2) command += L" --owner-child-fixture";
+    PROCESS_INFORMATION root = {};
+    BOOL launched = CreateProcessW(executable, &command[0], nullptr, nullptr, TRUE,
+        EXTENDED_STARTUPINFO_PRESENT, nullptr, directory, &startup.StartupInfo, &root);
+    DeleteProcThreadAttributeList(list);
+    CloseHandle(sink);
+    if (!launched) {
+        puts("SWCOMPAT_PRIVATE_ROOT=START_FAILED");
+        return 1;
+    }
+    CloseHandle(root.hThread);
+    puts("SWCOMPAT_PRIVATE_ROOT=STARTED");
+    std::fflush(stdout);
+    bool ok = false;
+    const ULONGLONG deadline = GetTickCount64() + (control ? 6000 : 60000);
+    while (GetTickCount64() < deadline && WaitForSingleObject(root.hProcess, 0) == WAIT_TIMEOUT) {
+        HeldChain before;
+        if (!discover_root_window(root.hProcess, before)) { Sleep(100); continue; }
+        if (control && before.identity.count != static_cast<unsigned>(control)) break;
+        LONG native = resolve_held_chain(before);
+        if (!native) break;
+        std::printf("SWCOMPAT_CHAIN_NATIVE_PID=%ld\n", native);
+        std::fflush(stdout);
+        char ack = 0;
+        DWORD bytes = 0;
+        if (!ReadFile(GetStdHandle(STD_INPUT_HANDLE), &ack, 1, &bytes, nullptr) ||
+            bytes != 1 || ack != 'A') break;
+        HeldChain after;
+        ok = discover_root_window(root.hProcess, after) &&
+             same_held_window(before, after) && resolve_held_chain(after) == native;
+        break;
+    }
+    puts(ok ? "SWCOMPAT_PRIVATE_IDENTITY=PASS" : "SWCOMPAT_PRIVATE_IDENTITY=FAIL");
+    std::fflush(stdout);
+    // A successful observation is not an installation result. The host must
+    // quiesce the disposable prefix, including detached children, after trial.
+    DWORD code = 1;
+    const DWORD waited = WaitForSingleObject(root.hProcess, control ? 35000 : 15000);
+    if (waited == WAIT_OBJECT_0 && GetExitCodeProcess(root.hProcess, &code))
+        puts(code == 0 ? "SWCOMPAT_PRIVATE_ROOT_EXIT=ZERO" : "SWCOMPAT_PRIVATE_ROOT_EXIT=NONZERO");
+    else if (waited == WAIT_TIMEOUT)
+        puts("SWCOMPAT_PRIVATE_ROOT_EXIT=TIMEOUT");
+    else
+        puts("SWCOMPAT_PRIVATE_ROOT_EXIT=UNKNOWN");
+    CloseHandle(root.hProcess);
+    return ok && (control ? waited == WAIT_OBJECT_0 && code == 0 :
+        waited == WAIT_OBJECT_0 || waited == WAIT_TIMEOUT) ? 0 : 1;
+}
+
 int wmain(int argc, wchar_t **argv) {
+    if (argc == 2 && std::wcscmp(argv[1], L"--owner-private-staged-direct") == 0)
+        return private_root_launch(1);
+    if (argc == 2 && std::wcscmp(argv[1], L"--owner-private-staged-nested") == 0)
+        return private_root_launch(2);
+    if (argc == 2 && std::wcscmp(argv[1], L"--owner-private-staged-launch") == 0)
+        return private_root_launch(0);
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-discovery-direct-control") == 0)
         return owner_discovery_fixture(false);
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-discovery-nested-control") == 0)
