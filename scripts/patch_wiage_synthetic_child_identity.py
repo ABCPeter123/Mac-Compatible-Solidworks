@@ -128,6 +128,7 @@ static NTSTATUS swcompat_chain_native_pid(void *info, ULONG size, ULONG *ret_siz
     }
     SERVER_END_REQ;
     if (status) { free(buffer); return status; }
+    status = STATUS_DATA_ERROR;
     if (used > capacity || count > 8192) goto invalid;
     for (i = 0; i < count; ++i)
     {
@@ -146,22 +147,28 @@ static NTSTATUS swcompat_chain_native_pid(void *info, ULONG size, ULONG *ret_siz
         {
             const struct swcompat_chain_node *node = &request->nodes[j];
             if (row->pid != node->pid) continue;
-            if (++matches[j] != 1 || row->parent_pid != (j ? request->nodes[j-1].pid : caller) ||
-                (UINT64)row->start_time != node->created ||
-                row->unix_pid <= 1 || !row->thread_count) goto invalid;
+            if (++matches[j] != 1) goto invalid;
+            if (row->parent_pid != (j ? request->nodes[j-1].pid : caller))
+            { status = STATUS_OBJECT_TYPE_MISMATCH; goto invalid; }
+            if ((UINT64)row->start_time != node->created)
+            { status = STATUS_REVISION_MISMATCH; goto invalid; }
+            if (row->unix_pid <= 1 || !row->thread_count)
+            { status = STATUS_PROCESS_IS_TERMINATING; goto invalid; }
             if (j == request->count - 1) native_pid = row->unix_pid;
         }
     }
-    if (pos != used || native_pid <= 1) goto invalid;
+    if (pos != used) goto invalid;
+    status = STATUS_NOT_FOUND;
     for (j = 0; j < request->count; ++j)
         if (matches[j] != 1) goto invalid;
+    if (native_pid <= 1) goto invalid;
     free(buffer);
     request->native_pid = native_pid;
     if (ret_size) *ret_size = sizeof(*request);
     return STATUS_SUCCESS;
 invalid:
     free(buffer);
-    return STATUS_INVALID_PARAMETER;
+    return status;
 }
 
 '''
