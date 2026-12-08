@@ -246,6 +246,28 @@ class Netfx40LegacyTests(unittest.TestCase):
             legacy.inspect(*(Path("/unused") for _ in range(6)),
                            enable_win7_setup=1)
 
+    def test_pinned_timeout_requires_actual_quiescence_not_pipe_closure(self):
+        wine, prefix = Path("/wine"), Path("/prefix")
+        for opted_in, status, cleanup, proved, expected, calls in (
+            ("true", "TIMEOUT", "PIPE_CLOSED", True, "PREFIX_REAPED", 1),
+            ("true", "TIMEOUT", "PIPE_CLOSED", False, "UNVERIFIED", 1),
+            ("true", "TIMEOUT", "GROUP_REAPED", True, "PREFIX_REAPED", 1),
+            ("true", "TIMEOUT", "PREFIX_REAPED", False, "UNVERIFIED", 1),
+            ("true", "TIMEOUT", "UNVERIFIED", True, "UNVERIFIED", 0),
+            ("true", "EXIT_CAPTURED", "PIPE_CLOSED", True, "PIPE_CLOSED", 0),
+            ("false", "TIMEOUT", "PIPE_CLOSED", True, "PIPE_CLOSED", 0),
+        ):
+            with self.subTest(status=status, cleanup=cleanup, proved=proved, opted_in=opted_in), \
+                 mock.patch.dict(os.environ, {"SWCOMPAT_PINNED_CLR_CLEANUP": opted_in}), \
+                 mock.patch.object(legacy, "quiesce_pinned_clr_prefix", return_value=proved) as proof:
+                result = legacy._confirm_pinned_timeout_cleanup(wine, prefix, {
+                    "status": status, "setup_cleanup": cleanup, "category": "NOT_AVAILABLE",
+                    "exit_hex": "NOT_VERIFIED"})
+                self.assertEqual(result["setup_cleanup"], expected)
+                self.assertEqual(result["status"], status)
+                self.assertEqual(result["exit_hex"], "NOT_VERIFIED")
+                self.assertEqual(proof.call_count, calls)
+
     def test_rejects_unmarked_prefix(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp)
