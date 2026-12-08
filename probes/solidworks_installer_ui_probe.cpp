@@ -8,6 +8,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <tlhelp32.h>
+#include <UIAutomation.h>
 #include <cstdio>
 #include <cwchar>
 #include <cwctype>
@@ -1073,7 +1074,98 @@ static int native_input_file_fixture(bool local_control) {
     return closed && input_marker_ok ? result : 1;
 }
 
+
+static const char *synthetic_uia_invoke(HWND button, DWORD expected) {
+    DWORD owner = 0;
+    if (!button || !IsWindow(button) ||
+        !GetWindowThreadProcessId(button, &owner) || owner != expected)
+        return "OWNER_REJECTED";
+    HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    if (FAILED(hr)) return "COM_FAILED";
+    IUIAutomation *automation = nullptr;
+    IUIAutomationElement *element = nullptr;
+    IUIAutomationInvokePattern *invoke = nullptr;
+    const char *result = "AUTOMATION_FAILED";
+    do {
+        hr = CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER,
+                              IID_PPV_ARGS(&automation));
+        if (FAILED(hr) || !automation) break;
+        result = "ELEMENT_FAILED";
+        hr = automation->ElementFromHandle(button, &element);
+        if (FAILED(hr) || !element) break;
+        int pid = 0, type = 0;
+        result = "ELEMENT_REJECTED";
+        if (FAILED(element->get_CurrentProcessId(&pid)) ||
+            static_cast<DWORD>(pid) != expected ||
+            FAILED(element->get_CurrentControlType(&type)) ||
+            type != UIA_ButtonControlTypeId) break;
+        BOOL enabled = FALSE;
+        if (FAILED(element->get_CurrentIsEnabled(&enabled)) || !enabled) break;
+        result = "INVOKE_UNAVAILABLE";
+        hr = element->GetCurrentPatternAs(UIA_InvokePatternId, IID_PPV_ARGS(&invoke));
+        if (FAILED(hr) || !invoke) break;
+        owner = 0;
+        result = "OWNER_CHANGED";
+        if (!GetWindowThreadProcessId(button, &owner) || owner != expected) break;
+        result = SUCCEEDED(invoke->Invoke()) ? "INVOKED" : "INVOKE_FAILED";
+    } while (false);
+    if (invoke) invoke->Release();
+    if (element) element->Release();
+    if (automation) automation->Release();
+    CoUninitialize();
+    return result;
+}
+
+// Only create and inspect our own exact synthetic child. No arbitrary
+// handles, text, targets, vendor windows, credentials or installer actions.
+static int native_input_uia_control() {
+    wchar_t executable[32768] = {};
+    DWORD length = GetModuleFileNameW(nullptr, executable, 32768);
+    if (!length || length >= 32768) return 2;
+    std::wstring command = L"\"" + std::wstring(executable) +
+        L"\" --native-input-file-fixture";
+    STARTUPINFOW startup = {};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION child = {};
+    if (!CreateProcessW(executable, &command[0], nullptr, nullptr, FALSE, 0,
+                        nullptr, nullptr, &startup, &child)) return 2;
+    CloseHandle(child.hThread);
+    const char *state = "FIXTURE_NOT_READY";
+    bool negative = false;
+    const ULONGLONG deadline = GetTickCount64() + 8000;
+    while (GetTickCount64() < deadline &&
+           WaitForSingleObject(child.hProcess, 0) == WAIT_TIMEOUT) {
+        ChildIdentity id = {child.dwProcessId};
+        if (!EnumWindows(find_child_identity, reinterpret_cast<LPARAM>(&id)) ||
+            id.count != 1 || !responds_to_null(id.hwnd)) { Sleep(50); continue; }
+        HWND button = GetDlgItem(id.hwnd, 101);
+        DWORD owner = 0;
+        if (!button || GetParent(button) != id.hwnd ||
+            !GetWindowThreadProcessId(button, &owner) || owner != child.dwProcessId ||
+            !IsWindowVisible(button) || !IsWindowEnabled(button)) { Sleep(50); continue; }
+        negative = std::string(synthetic_uia_invoke(button, GetCurrentProcessId())) == "OWNER_REJECTED";
+        if (!negative) { state = "NEGATIVE_FAILED"; break; }
+        state = synthetic_uia_invoke(button, child.dwProcessId);
+        break;
+    }
+    std::printf("SWCOMPAT_UIA_WRONG_OWNER=%s\n", negative ? "REJECTED" : "NOT_VERIFIED");
+    std::printf("SWCOMPAT_UIA_RESULT=%s\n", state);
+    std::fflush(stdout);
+    DWORD code = 2;
+    const DWORD waited = WaitForSingleObject(child.hProcess, 25000);
+    if (waited == WAIT_OBJECT_0) GetExitCodeProcess(child.hProcess, &code);
+    else {
+        TerminateProcess(child.hProcess, 2);
+        WaitForSingleObject(child.hProcess, 5000);
+    }
+    CloseHandle(child.hProcess);
+    if (negative && std::string(state) == "INVOKED" && code == 0) return 0;
+    return 1;
+}
+
 int wmain(int argc, wchar_t **argv) {
+    if (argc == 2 && std::wcscmp(argv[1], L"--native-input-uia-control") == 0)
+        return native_input_uia_control();
     if (argc == 2 && std::wcscmp(argv[1], L"--native-input-file-local-control") == 0)
         return native_input_file_fixture(true);
     if (argc == 2 && std::wcscmp(argv[1], L"--native-input-file-fixture") == 0)
