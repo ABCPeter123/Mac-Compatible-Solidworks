@@ -8,6 +8,9 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <tlhelp32.h>
+// WIN32_LEAN_AND_MEAN excludes the COM declarations required by UIA's IDL headers.
+#include <objbase.h>
+#include <oleauto.h>
 #include <UIAutomation.h>
 #include <cstdio>
 #include <cwchar>
