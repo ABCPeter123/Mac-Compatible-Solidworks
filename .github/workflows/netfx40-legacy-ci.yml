@@ -2493,9 +2493,13 @@ jobs:
           set -euo pipefail
           PREFIX="$RUNNER_TEMP/netfx40-msxml3-prefix"
           test -f "$PREFIX/.swcompat-solidworks-installer-disposable"
+          recovery_args=()
+          if [[ "${{ inputs.try_matched_root_identity }}" == true ]]; then
+            recovery_args+=(--retry-controller-timeout)
+          fi
           python3 -m scripts.netfx481_webview2_persistence --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" \
             --probe build/webview2_controller_probe.exe --initial build/solidworks-webview2-prerequisite.json \
-            --restart build/solidworks-webview2-restart.json --output build/solidworks-webview2-persistence.json
+            --restart build/solidworks-webview2-restart.json --output build/solidworks-webview2-persistence.json "${recovery_args[@]}"
           python3 -m scripts.netfx481_solidworks_gate --report build/netfx481-ipd-apply-candidate.json \
             --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" --managed build/netfx481_runtime_probe.exe
       - name: Measure browser DOM and composition in the verified CLR and WebView2 prefix
