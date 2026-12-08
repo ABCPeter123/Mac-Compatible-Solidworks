@@ -1669,6 +1669,7 @@ jobs:
         shell: bash
         env:
           SWCOMPAT_WIN7_SETUP: ${{ inputs.win7_setup }}
+          SWCOMPAT_PINNED_CLR_CLEANUP: ${{ inputs.wine_baseline == 'wiage-11.13' }}
         run: |
           set -euo pipefail
           # macOS ships Bash 3.2. With nounset, expanding an empty array
@@ -1713,6 +1714,7 @@ jobs:
         shell: bash
         env:
           SWCOMPAT_WIN7_SETUP: ${{ inputs.win7_setup }}
+          SWCOMPAT_PINNED_CLR_CLEANUP: ${{ inputs.wine_baseline == 'wiage-11.13' }}
           SWCOMPAT_IPD_SYNC_RETRY: ${{ inputs.try_481_ipd_apply_candidate }}
           SWCOMPAT_START_WITHOUT_MSYNC: ${{ inputs.start_without_msync }}
           SWCOMPAT_RETRY_WINE_BASELINE: ${{ inputs.wine_baseline }}
