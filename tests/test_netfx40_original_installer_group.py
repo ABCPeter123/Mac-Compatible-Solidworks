@@ -261,6 +261,8 @@ class OriginalMicrosoftGroupCleanupTests(unittest.TestCase):
                 mock.patch.object(legacy, "windows_media_path", return_value=r"Z:\\original.exe"),
                 mock.patch.object(legacy, "_run", return_value=selftest),
                 mock.patch.object(legacy, "_run_traced", return_value=installed),
+                mock.patch.object(legacy, "enable_msi_logging", return_value="APPLIED"),
+                mock.patch.object(legacy, "restore_msi_logging") as restore,
                 mock.patch.object(legacy, "probe") as probe,
                 mock.patch.object(legacy, "clr_load") as clr,
                 mock.patch.object(legacy, "wineboot_restart") as restart,
@@ -268,12 +270,15 @@ class OriginalMicrosoftGroupCleanupTests(unittest.TestCase):
                 result = legacy.inspect(
                     wine, prefix, installer, launcher, loader, managed,
                     timeout=330, enable_custom_action_type=True,
-                    enable_extended_setup_wait=True,
+                    enable_extended_setup_wait=True, enable_verbose_msi=True,
                 )
             self.assertEqual(result["status"], "BLOCKED_INSTALLER_CLEANUP")
             self.assertEqual(result["installer_cleanup"], "UNVERIFIED")
             self.assertTrue(legacy.validate(result))
             self.assertEqual(inventory.call_count, 1)
+            restore.assert_not_called()
+            self.assertEqual(result["msi_logging_policy"], {
+                "activation": "APPLIED", "restoration": "RESTORE_FAILED"})
             clr.assert_not_called()
             probe.assert_not_called()
             restart.assert_not_called()
