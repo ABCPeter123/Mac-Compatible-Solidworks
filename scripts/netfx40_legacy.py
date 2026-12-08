@@ -38,6 +38,7 @@ from scripts.netfx40_wine_msi_errors import parse as parse_wine_msi, empty as em
 from scripts.netfx40_msi_logging_policy import apply as enable_msi_logging, restore as restore_msi_logging, blank as blank_logging, validate as validate_logging
 from scripts.wine_mono_removal import inventory, remove_mono
 from scripts.netfx40_private_action import store as store_private_action
+from scripts.pinned_prefix_cleanup import quiesce_pinned_clr_prefix
 from scripts import netfx40_dll_relay as dll_relay
 from swcompat.wine_paths import windows_media_path
 
@@ -361,17 +362,34 @@ def _run_traced_impl(wine: Path, prefix: Path, fixture: Path,
     return result
 
 
+def _confirm_pinned_timeout_cleanup(wine, prefix, result):
+    # The Win32 launcher can report TIMEOUT after its own wait, with a closed
+    # trace pipe but a live detached Wine client. Only the exact pinned CI
+    # experiment opts into the independent server lock/socket proof.
+    if (os.environ.get("SWCOMPAT_PINNED_CLR_CLEANUP") == "true"
+            and result.get("status") == "TIMEOUT"):
+        safe_pipe = result.get("setup_cleanup") in {
+            "PIPE_CLOSED", "GROUP_REAPED", "PREFIX_REAPED"}
+        if safe_pipe and quiesce_pinned_clr_prefix(wine, prefix):
+            result["setup_cleanup"] = "PREFIX_REAPED"
+        else:
+            result["setup_cleanup"] = "UNVERIFIED"
+    return result
+
+
 def _run_traced(wine, prefix, fixture, arguments, *, setup=True, timeout=75,
                 store_private=False, relay_output=None):
     if relay_output is None:
-        return _run_traced_impl(wine, prefix, fixture, arguments, setup=setup,
-                                timeout=timeout, store_private=store_private)
+        return _confirm_pinned_timeout_cleanup(wine, prefix,
+            _run_traced_impl(wine, prefix, fixture, arguments, setup=setup,
+                             timeout=timeout, store_private=store_private))
     if relay_output.resolve().is_relative_to(prefix.resolve()) or relay_output.exists() or relay_output.is_symlink():
         raise ValueError("Relay output must be a fresh external report")
     capture = dll_relay.Capture()
     dll_relay.apply(wine, prefix)
     result = _run_traced_impl(wine, prefix, fixture, arguments, setup=setup,
                               timeout=timeout, store_private=store_private, relay=capture)
+    result = _confirm_pinned_timeout_cleanup(wine, prefix, result)
     safe = result.get("setup_cleanup") in {"PIPE_CLOSED", "GROUP_REAPED", "PREFIX_REAPED"}
     if safe:
         dll_relay.restore(wine, prefix)
