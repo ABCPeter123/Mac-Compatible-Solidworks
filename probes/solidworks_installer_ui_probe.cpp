@@ -12,6 +12,7 @@
 #include <objbase.h>
 #include <oleauto.h>
 #include <UIAutomation.h>
+#include <oleacc.h>
 #include <cstdio>
 #include <cwchar>
 #include <cwctype>
@@ -1097,11 +1098,15 @@ static const char *synthetic_uia_invoke(HWND button, DWORD expected) {
         hr = automation->ElementFromHandle(button, &element);
         if (FAILED(hr) || !element) break;
         int pid = 0, type = 0;
-        result = "ELEMENT_REJECTED";
-        if (FAILED(element->get_CurrentProcessId(&pid)) ||
-            static_cast<DWORD>(pid) != expected ||
-            FAILED(element->get_CurrentControlType(&type)) ||
-            type != UIA_ButtonControlTypeId) break;
+        result = "ELEMENT_PID_QUERY_FAILED";
+        if (FAILED(element->get_CurrentProcessId(&pid))) break;
+        result = "ELEMENT_PID_MISMATCH";
+        if (static_cast<DWORD>(pid) != expected) break;
+        result = "ELEMENT_TYPE_QUERY_FAILED";
+        if (FAILED(element->get_CurrentControlType(&type))) break;
+        result = "ELEMENT_TYPE_MISMATCH";
+        if (type != UIA_ButtonControlTypeId) break;
+        result = "ELEMENT_ENABLED_FAILED";
         BOOL enabled = FALSE;
         if (FAILED(element->get_CurrentIsEnabled(&enabled)) || !enabled) break;
         result = "INVOKE_UNAVAILABLE";
@@ -1121,7 +1126,50 @@ static const char *synthetic_uia_invoke(HWND button, DWORD expected) {
 
 // Only create and inspect our own exact synthetic child. No arbitrary
 // handles, text, targets, vendor windows, credentials or installer actions.
-static int native_input_uia_control() {
+
+static const char *synthetic_msaa_invoke(HWND button, DWORD expected) {
+    DWORD owner = 0;
+    if (!button || !IsWindow(button) ||
+        !GetWindowThreadProcessId(button, &owner) || owner != expected)
+        return "OWNER_REJECTED";
+    HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    if (FAILED(hr)) return "COM_FAILED";
+    IAccessible *acc = nullptr;
+    VARIANT self, role, state;
+    VariantInit(&self); VariantInit(&role); VariantInit(&state);
+    V_VT(&self) = VT_I4; V_I4(&self) = CHILDID_SELF;
+    BSTR action = nullptr;
+    const char *result = "ACCESSIBLE_FAILED";
+    do {
+        hr = AccessibleObjectFromWindow(button, OBJID_CLIENT, IID_IAccessible,
+                                        reinterpret_cast<void **>(&acc));
+        if (FAILED(hr) || !acc) break;
+        HWND resolved = nullptr;
+        result = "ACCESSIBLE_WINDOW_MISMATCH";
+        if (FAILED(WindowFromAccessibleObject(acc, &resolved)) || resolved != button) break;
+        result = "ROLE_QUERY_FAILED";
+        if (FAILED(acc->get_accRole(self, &role)) || V_VT(&role) != VT_I4) break;
+        result = "ROLE_MISMATCH";
+        if (V_I4(&role) != ROLE_SYSTEM_PUSHBUTTON) break;
+        result = "STATE_REJECTED";
+        if (FAILED(acc->get_accState(self, &state)) || V_VT(&state) != VT_I4 ||
+            (V_I4(&state) & (STATE_SYSTEM_UNAVAILABLE | STATE_SYSTEM_INVISIBLE))) break;
+        result = "DEFAULT_ACTION_UNAVAILABLE";
+        if (acc->get_accDefaultAction(self, &action) != S_OK ||
+            !action || !SysStringLen(action)) break;
+        owner = 0;
+        result = "OWNER_CHANGED";
+        if (!GetWindowThreadProcessId(button, &owner) || owner != expected) break;
+        result = acc->accDoDefaultAction(self) == S_OK ? "INVOKED" : "INVOKE_FAILED";
+    } while (false);
+    SysFreeString(action);
+    VariantClear(&role); VariantClear(&state);
+    if (acc) acc->Release();
+    CoUninitialize();
+    return result;
+}
+
+static int native_input_uia_control(bool msaa = false) {
     wchar_t executable[32768] = {};
     DWORD length = GetModuleFileNameW(nullptr, executable, 32768);
     if (!length || length >= 32768) return 2;
@@ -1146,13 +1194,14 @@ static int native_input_uia_control() {
         if (!button || GetParent(button) != id.hwnd ||
             !GetWindowThreadProcessId(button, &owner) || owner != child.dwProcessId ||
             !IsWindowVisible(button) || !IsWindowEnabled(button)) { Sleep(50); continue; }
-        negative = std::string(synthetic_uia_invoke(button, GetCurrentProcessId())) == "OWNER_REJECTED";
+        auto invoke = msaa ? synthetic_msaa_invoke : synthetic_uia_invoke;
+        negative = std::string(invoke(button, GetCurrentProcessId())) == "OWNER_REJECTED";
         if (!negative) { state = "NEGATIVE_FAILED"; break; }
-        state = synthetic_uia_invoke(button, child.dwProcessId);
+        state = invoke(button, child.dwProcessId);
         break;
     }
-    std::printf("SWCOMPAT_UIA_WRONG_OWNER=%s\n", negative ? "REJECTED" : "NOT_VERIFIED");
-    std::printf("SWCOMPAT_UIA_RESULT=%s\n", state);
+    std::printf("SWCOMPAT_%s_WRONG_OWNER=%s\n", msaa ? "MSAA" : "UIA", negative ? "REJECTED" : "NOT_VERIFIED");
+    std::printf("SWCOMPAT_%s_RESULT=%s\n", msaa ? "MSAA" : "UIA", state);
     std::fflush(stdout);
     DWORD code = 2;
     const DWORD waited = WaitForSingleObject(child.hProcess, 25000);
@@ -1167,6 +1216,8 @@ static int native_input_uia_control() {
 }
 
 int wmain(int argc, wchar_t **argv) {
+    if (argc == 2 && std::wcscmp(argv[1], L"--native-input-msaa-control") == 0)
+        return native_input_uia_control(true);
     if (argc == 2 && std::wcscmp(argv[1], L"--native-input-uia-control") == 0)
         return native_input_uia_control();
     if (argc == 2 && std::wcscmp(argv[1], L"--native-input-file-local-control") == 0)
