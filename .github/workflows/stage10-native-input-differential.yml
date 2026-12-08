@@ -1,7 +1,7 @@
-name: Pinned Wine standard MSAA pushbutton differential
+name: Pinned Wine MSAA pushbutton provider regression
 on:
   push:
-    branches: [experiment/stage10-msaa-pushbutton]
+    branches: [experiment/stage10-msaa-regression-controls]
     paths:
       - 'scripts/patch_wiage_oleacc_pushbutton.py'
       - 'scripts/synthetic_msaa_differential.py'
