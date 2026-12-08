@@ -11,7 +11,8 @@ import ScreenCaptureKit
     }
 
     @MainActor static func main() async {
-        guard CommandLine.arguments.count == 1 else { emit("INVALID"); return }
+        let args = Array(CommandLine.arguments.dropFirst())
+        guard args.isEmpty || args == ["--activate-fixture"] else { emit("INVALID"); return }
         guard let line = readLine(), line.count <= 10,
             let expected = Int32(line), expected > 1,
             String(expected) == line else { emit("INVALID"); return }
@@ -36,6 +37,17 @@ import ScreenCaptureKit
             guard CGPreflightPostEventAccess() else {
                 emit("INPUT_PERMISSION_UNAVAILABLE"); return
             }
+            if args == ["--activate-fixture"] {
+                guard let app = NSRunningApplication(processIdentifier: expected),
+                      app.activate(options: []) else {
+                    emit("ACTIVATION_FAILED"); return
+                }
+                let deadline = ProcessInfo.processInfo.systemUptime + 2
+                while !app.isActive && ProcessInfo.processInfo.systemUptime < deadline {
+                    try await Task.sleep(nanoseconds: 100_000_000)
+                }
+                guard app.isActive else { emit("ACTIVATION_FAILED"); return }
+            }
             // Recheck the same window immediately before the targeted event.
             let again = try await SCShareableContent.excludingDesktopWindows(true,
                 onScreenWindowsOnly: true)
@@ -56,6 +68,7 @@ import ScreenCaptureKit
             down.setIntegerValueField(.mouseEventClickState, value: 1)
             up.setIntegerValueField(.mouseEventClickState, value: 1)
             down.postToPid(expected)
+            try await Task.sleep(nanoseconds: 100_000_000)
             up.postToPid(expected)
             emit("POSTED")
         } catch {
