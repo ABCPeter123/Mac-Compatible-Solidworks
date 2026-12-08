@@ -88,6 +88,24 @@ def install(root, wine, prefix):
             raise ValueError("Rebuilt oleacc bytes mismatch")
     print("SWCOMPAT_OLEACC_MATCHED_BYTES=PASS", flush=True)
 
+
+def negative_controls(wine, prefix, fixture):
+    try:
+        with tempfile.TemporaryDirectory(dir=prefix/"drive_c") as directory:
+            result = subprocess.run([str(wine), str(fixture), "--native-input-msaa-negative-wine"],
+                cwd=directory, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, timeout=30)
+            expected = [b"SWCOMPAT_MSAA_"+name+b"=REJECTED" for name in (
+                b"DISABLED", b"HIDDEN", b"INVALID_CHILD", b"UNSUPPORTED_STYLE")]
+            lines = result.stdout.splitlines()
+            for line in lines:
+                if re.fullmatch(rb"SWCOMPAT_MSAA_(DISABLED|HIDDEN|INVALID_CHILD|UNSUPPORTED_STYLE)=(REJECTED|FAIL)", line):
+                    print(line.decode("ascii"), flush=True)
+            if result.returncode or lines != expected:
+                raise ValueError("Actual patched provider negative controls failed")
+    finally:
+        quiesce(wine, prefix)
+
 def main():
     root = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
     wine = root/"owner-wine/wiage/bin/wine"
@@ -95,7 +113,7 @@ def main():
     fixture = Path("build/solidworks_installer_ui_probe.exe").resolve(strict=True)
     if (os.environ.get("GITHUB_ACTIONS") != "true"
         or os.environ.get("GITHUB_REPOSITORY") != "ABCPeter123/Mac-Compatible-Solidworks"
-        or os.environ.get("GITHUB_REF") != "refs/heads/experiment/stage10-msaa-pushbutton"
+        or os.environ.get("GITHUB_REF") != "refs/heads/experiment/stage10-msaa-regression-controls"
         or Path(os.environ["SWCOMPAT_WINE"]).resolve() != wine.resolve()
         or Path(os.environ["WINEPREFIX"]).resolve() != prefix
         or prefix.is_symlink() or not (prefix/".swcompat-netfx481-disposable").is_file()
@@ -109,6 +127,7 @@ def main():
         install(root, wine, prefix)
         if not case(wine, prefix, fixture, "MSAA", "PATCHED"):
             raise ValueError("Patched MSAA action not established")
+        negative_controls(wine, prefix, fixture)
         case(wine, prefix, fixture, "UIA", "PATCHED")
     else:
         raise ValueError("Unexpected differential mode")
