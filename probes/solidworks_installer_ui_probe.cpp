@@ -958,7 +958,19 @@ static int private_root_launch(int control) {
 // Native input control: self-authored fixture only, no vendor window or action.
 static HWND input_button = nullptr;
 static unsigned input_clicks = 0;
+static unsigned button_down = 0, button_up = 0, parent_down = 0, parent_up = 0;
+static unsigned nc_down = 0, nc_up = 0;
+static WNDPROC original_button_proc = nullptr;
+static LRESULT CALLBACK input_button_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_LBUTTONDOWN) ++button_down;
+    if (msg == WM_LBUTTONUP) ++button_up;
+    return CallWindowProcW(original_button_proc, hwnd, msg, wp, lp);
+}
 static LRESULT CALLBACK input_fixture_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_LBUTTONDOWN) ++parent_down;
+    if (msg == WM_LBUTTONUP) ++parent_up;
+    if (msg == WM_NCLBUTTONDOWN) ++nc_down;
+    if (msg == WM_NCLBUTTONUP) ++nc_up;
     if (msg == WM_COMMAND && LOWORD(wp) == 101 && HIWORD(wp) == BN_CLICKED &&
         reinterpret_cast<HWND>(lp) == input_button && input_button &&
         GetParent(input_button) == hwnd) {
@@ -972,7 +984,7 @@ static LRESULT CALLBACK input_fixture_proc(HWND hwnd, UINT msg, WPARAM wp, LPARA
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
-static int native_input_fixture() {
+static int native_input_fixture(bool local_control = false) {
     WNDCLASSW wc = {};
     wc.lpfnWndProc = input_fixture_proc;
     wc.hInstance = GetModuleHandleW(nullptr);
@@ -989,12 +1001,23 @@ static int native_input_fixture() {
         (r.right-180)/2, (r.bottom-100)/2, 180, 100,
         hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(101)), wc.hInstance, nullptr);
     if (!input_button) { DestroyWindow(hwnd); return 1; }
+    original_button_proc = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(
+        input_button, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(input_button_proc)));
+    if (!original_button_proc) { DestroyWindow(hwnd); return 1; }
     ShowWindow(hwnd, SW_SHOWNORMAL);
     UpdateWindow(hwnd);
     SetForegroundWindow(hwnd);
     DWORD owner = 0;
     if (!GetWindowThreadProcessId(hwnd, &owner) || owner != GetCurrentProcessId()) {
         DestroyWindow(hwnd); return 1;
+    }
+    if (local_control) {
+        // Local standard-button behavior, not a native input delivery claim.
+        SendMessageW(input_button, BM_CLICK, 0, 0);
+        const bool ok = input_clicks == 1;
+        DestroyWindow(hwnd);
+        puts(ok ? "SWCOMPAT_INPUT_LOCAL=PASS" : "SWCOMPAT_INPUT_LOCAL=FAIL");
+        return ok ? 0 : 1;
     }
     puts("SWCOMPAT_INPUT_FIXTURE=READY");
     std::fflush(stdout);
@@ -1011,12 +1034,21 @@ static int native_input_fixture() {
         Sleep(10);
     }
     const bool ok = IsWindow(hwnd) && input_clicks == 1;
+    // Fixed presence categories only; no positions, handles, titles or key data.
+    std::printf("SWCOMPAT_INPUT_MESSAGES=B%u%u_P%u%u_N%u%u_F%u\n",
+        unsigned(button_down != 0), unsigned(button_up != 0),
+        unsigned(parent_down != 0), unsigned(parent_up != 0),
+        unsigned(nc_down != 0), unsigned(nc_up != 0),
+        unsigned(GetForegroundWindow() == hwnd));
+    std::fflush(stdout);
     DestroyWindow(hwnd);
     puts(ok ? "SWCOMPAT_INPUT_FIXTURE=PASS" : "SWCOMPAT_INPUT_FIXTURE=FAIL");
     return ok ? 0 : 1;
 }
 
 int wmain(int argc, wchar_t **argv) {
+    if (argc == 2 && std::wcscmp(argv[1], L"--native-input-local-control") == 0)
+        return native_input_fixture(true);
     if (argc == 2 && std::wcscmp(argv[1], L"--native-input-fixture") == 0)
         return native_input_fixture();
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-ambiguous-fixture") == 0)
