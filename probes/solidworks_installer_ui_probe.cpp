@@ -1215,7 +1215,61 @@ static int native_input_uia_control(bool msaa = false) {
     return 1;
 }
 
+
+/* Actual provider negative controls on our own windows, not the controller's
+ * pre-invocation filters. No vendor targets, arbitrary handles or input text. */
+static bool msaa_rejected_action(HWND hwnd, bool require_unsupported, bool wrong_child) {
+    IAccessible *acc = nullptr;
+    if (FAILED(AccessibleObjectFromWindow(hwnd, OBJID_CLIENT, IID_IAccessible,
+            reinterpret_cast<void **>(&acc))) || !acc) return false;
+    HWND mapped = nullptr;
+    VARIANT id; VariantInit(&id);
+    V_VT(&id) = VT_I4; V_I4(&id) = wrong_child ? 999 : CHILDID_SELF;
+    const bool identity = SUCCEEDED(WindowFromAccessibleObject(acc, &mapped)) && mapped == hwnd;
+    HRESULT action = identity ? acc->accDoDefaultAction(id) : S_OK;
+    acc->Release();
+    // An unsupported style may have its own implemented default action on
+    // genuine Windows; only test that restriction on the patched Wine proxy.
+    return identity && (require_unsupported ? action == E_NOTIMPL : FAILED(action));
+}
+
+static int msaa_negative_controls(bool patched_wine) {
+    if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
+    HWND parent = CreateWindowExW(0, L"STATIC", L"SWCOMPAT MSAA negative fixture",
+        WS_OVERLAPPEDWINDOW | WS_VISIBLE, 100, 100, 320, 240,
+        nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    HWND button = parent ? CreateWindowExW(0, L"BUTTON", L"Self-authored",
+        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 20, 20, 120, 40,
+        parent, reinterpret_cast<HMENU>(101), GetModuleHandleW(nullptr), nullptr) : nullptr;
+    HWND other = parent ? CreateWindowExW(0, L"BUTTON", L"Checkbox",
+        WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, 20, 80, 120, 40,
+        parent, reinterpret_cast<HMENU>(102), GetModuleHandleW(nullptr), nullptr) : nullptr;
+    bool disabled = false, hidden = false, invalid = false, style = false;
+    if (button && other) {
+        EnableWindow(button, FALSE);
+        disabled = msaa_rejected_action(button, false, false);
+        EnableWindow(button, TRUE);
+        ShowWindow(button, SW_HIDE);
+        hidden = msaa_rejected_action(button, false, false);
+        ShowWindow(button, SW_SHOW);
+        invalid = msaa_rejected_action(button, false, true);
+        if (patched_wine) {
+            style = msaa_rejected_action(other, true, false) &&
+                SendMessageW(other, BM_GETCHECK, 0, 0) == BST_UNCHECKED;
+        }
+    }
+    if (parent) DestroyWindow(parent);
+    CoUninitialize();
+    std::printf("SWCOMPAT_MSAA_DISABLED=%s\n", disabled ? "REJECTED" : "FAIL");
+    std::printf("SWCOMPAT_MSAA_HIDDEN=%s\n", hidden ? "REJECTED" : "FAIL");
+    std::printf("SWCOMPAT_MSAA_INVALID_CHILD=%s\n", invalid ? "REJECTED" : "FAIL");
+    if (patched_wine) std::printf("SWCOMPAT_MSAA_UNSUPPORTED_STYLE=%s\n", style ? "REJECTED" : "FAIL");
+    return disabled && hidden && invalid && (!patched_wine || style) ? 0 : 1;
+}
+
 int wmain(int argc, wchar_t **argv) {
+    if (argc == 2 && std::wcscmp(argv[1], L"--native-input-msaa-negative-wine") == 0)
+        return msaa_negative_controls(true);
     if (argc == 2 && std::wcscmp(argv[1], L"--native-input-msaa-control") == 0)
         return native_input_uia_control(true);
     if (argc == 2 && std::wcscmp(argv[1], L"--native-input-uia-control") == 0)
