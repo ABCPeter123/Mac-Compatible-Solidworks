@@ -1,0 +1,92 @@
+name: Native AppKit input delivery reference
+on:
+  push:
+    branches: [experiment/stage10-appkit-input-control]
+    paths:
+      - 'probes/synthetic_appkit_input.swift'
+      - 'probes/synthetic_native_input.swift'
+      - '.github/workflows/stage10-appkit-input-control.yml'
+permissions:
+  contents: read
+jobs:
+  appkit-reference:
+    runs-on: macos-26
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile native reference and unchanged event sender
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          mkdir -p build
+          xcrun swiftc -parse-as-library probes/synthetic_appkit_input.swift -o build/synthetic_appkit_input
+          xcrun swiftc -parse-as-library probes/synthetic_native_input.swift -o build/synthetic_native_input
+      - name: Compare actual native button action with process-targeted event posting
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re, subprocess, time
+          from pathlib import Path
+          from scripts.private_root_native_relay import read_line
+
+          fixture = Path("build/synthetic_appkit_input").resolve()
+          helper = Path("build/synthetic_native_input").resolve()
+          local = subprocess.run([str(fixture), "--local"], capture_output=True, timeout=15)
+          if local.returncode or local.stdout != b"SWCOMPAT_APPKIT_LOCAL=PASS\n":
+              raise SystemExit("AppKit local button control failed")
+          print("SWCOMPAT_APPKIT_LOCAL=PASS", flush=True)
+
+          def case(activate):
+              label = "ACTIVATED" if activate else "BASELINE"
+              p = subprocess.Popen([str(fixture)], stdin=subprocess.DEVNULL,
+                  stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+              try:
+                  fd = p.stdout.fileno()
+                  if read_line(fd, time.monotonic()+10) != b"SWCOMPAT_APPKIT_FIXTURE=READY":
+                      raise SystemExit("AppKit fixture not ready")
+                  wrong = subprocess.run([str(helper)], input=f"{os.getpid()}\n".encode(),
+                      capture_output=True, timeout=5)
+                  if wrong.returncode or wrong.stdout.strip() != b"SWCOMPAT_NATIVE_INPUT=OWNER_REJECTED":
+                      raise SystemExit("Wrong native owner not rejected")
+                  print(label + " SWCOMPAT_APPKIT_WRONG_OWNER=REJECTED", flush=True)
+                  actual = subprocess.run([str(helper)] + (["--activate-fixture"] if activate else []),
+                      input=f"{p.pid}\n".encode(), capture_output=True, timeout=7)
+                  allowed = {b"SWCOMPAT_NATIVE_INPUT="+state for state in (
+                      b"POSTED", b"INVALID", b"CAPTURE_PERMISSION_UNAVAILABLE", b"OWNER_REJECTED",
+                      b"GEOMETRY_REJECTED", b"INPUT_PERMISSION_UNAVAILABLE",
+                      b"EVENT_CREATION_FAILED", b"ENUMERATION_FAILED", b"ACTIVATION_FAILED")}
+                  status = actual.stdout.strip()
+                  if actual.returncode or status not in allowed:
+                      raise SystemExit("Unexpected sender result")
+                  print(label + " " + status.decode("ascii"), flush=True)
+                  summary = read_line(fd, time.monotonic()+25)
+                  if not re.fullmatch(rb"SWCOMPAT_APPKIT_MESSAGES=D[01]_U[01]_A[01]", summary):
+                      raise SystemExit("Unexpected native message summary")
+                  print(label + " " + summary.decode("ascii"), flush=True)
+                  final = read_line(fd, time.monotonic()+5)
+                  rc = p.wait(timeout=5)
+                  if p.stdout.read(1):
+                      raise SystemExit("Unexpected trailing fixture output")
+                  if (status == b"SWCOMPAT_NATIVE_INPUT=POSTED"
+                          and re.fullmatch(rb"SWCOMPAT_APPKIT_MESSAGES=D1_U[01]_A1", summary)
+                          and final == b"SWCOMPAT_APPKIT_INPUT=PASS" and rc == 0):
+                      return True
+                  if final != b"SWCOMPAT_APPKIT_INPUT=FAIL" or rc != 1:
+                      raise SystemExit("Inconsistent native fixture termination")
+                  return False
+              finally:
+                  if p.poll() is None:
+                      p.kill()
+                      p.wait(timeout=5)
+                  p.stdout.close()
+
+          baseline = case(False)
+          activated = case(True)
+          print("SWCOMPAT_APPKIT_BASELINE=" + ("PASS" if baseline else "FAIL"), flush=True)
+          print("SWCOMPAT_APPKIT_ACTIVATED=" + ("PASS" if activated else "FAIL"), flush=True)
+          if not (baseline or activated):
+              raise SystemExit("Native AppKit input delivery not established")
+          PY
