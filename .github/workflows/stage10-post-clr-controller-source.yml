@@ -1,7 +1,7 @@
-name: Stage 10 post CLR controller recovery source guardrails
+name: Stage 10 CLR timeout quiescence source guardrails
 on:
   push:
-    branches: [experiment/stage10-post-clr-controller-retry]
+    branches: [experiment/stage10-clr-timeout-quiescence]
     paths:
       - '.github/workflows/stage10-post-clr-controller-source.yml'
       - '.github/workflows/netfx40-legacy-ci.yml'
