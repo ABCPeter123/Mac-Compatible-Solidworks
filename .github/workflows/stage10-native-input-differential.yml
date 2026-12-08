@@ -1,11 +1,11 @@
-name: Native input dedicated marker channel differential
+name: Cross-process synthetic UI Automation semantic control
 on:
   push:
-    branches: [experiment/stage10-native-input-marker-channel]
+    branches: [experiment/stage10-uia-semantic-control]
     paths:
       - 'scripts/synthetic_input_markers.py'
       - 'tests/test_synthetic_input_markers.py'
-      - 'probes/synthetic_native_input.swift'
+      - 'probes/installer-ui/CMakeLists.txt'
       - 'probes/solidworks_installer_ui_probe.cpp'
       - 'scripts/solidworks_bootstrap_trial.py'
       - 'tests/test_solidworks_bootstrap_trial.py'
@@ -60,8 +60,13 @@ jobs:
             if ((Get-FileHash swcompat-native-input-markers.txt -Algorithm SHA256).Hash -cne $before) { throw "Stale marker changed" }
             Write-Output "SWCOMPAT_INPUT_FILE_STALE=REJECTED"
           } finally { Pop-Location; Remove-Item -LiteralPath $markers -Recurse -Force }
-          exit 0
-      - uses: actions/upload-artifact@v4
+          $uia = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          New-Item -ItemType Directory -Path $uia | Out-Null
+          Push-Location $uia
+          try {
+            $result = @(& $fixture --native-input-uia-control)
+            $rc = $LASTEXITCODE
+            $result | Where-Object { $_ -match '^SWCOMPAT_UIA_(WRONG_OWNER|RESULT)=[A-Z_]+
         with:
           name: owner-capture-synthetic-probe
           path: build/installer-ui/Release/solidworks_installer_ui_probe.exe
@@ -89,7 +94,6 @@ jobs:
         run: |
           set -euo pipefail
           test "$(uname -m)" = arm64
-          xcrun swiftc -parse-as-library probes/synthetic_native_input.swift -o build/synthetic_native_input
           ARCHIVE="$RUNNER_TEMP/wiage-11.13-runtime.tar.gz"
           if [[ ! -f "$ARCHIVE" ]]; then
             curl --fail --location --retry 3 --max-time 300 --output "$ARCHIVE" \
@@ -104,7 +108,7 @@ jobs:
           echo "SWCOMPAT_WINE=$WINE_BIN" >> "$GITHUB_ENV"
           echo "WINEMSYNC=0" >> "$GITHUB_ENV"
           echo "MAGE_BACKGROUND_EXE=rundll32.exe:services.exe:explorer.exe:conhost.exe" >> "$GITHUB_ENV"
-      - name: Verify native click reaches self-authored Win32 button
+      - name: Verify cross-process UIA semantic action in Wine
         shell: bash
         run: |
           set -euo pipefail
@@ -112,81 +116,44 @@ jobs:
           python3 -m swcompat --wine "$SWCOMPAT_WINE" --prefix "$WINEPREFIX" --logs-dir "$RUNNER_TEMP/synthetic-input-logs" init --timeout 120 --skip-bootstrap-mono-gecko
           touch "$WINEPREFIX/.swcompat-netfx481-disposable"
           python3 - <<'PY'
-          import os, re, subprocess, tempfile, time
+          import os, re, subprocess, tempfile
           from pathlib import Path
-          from scripts.synthetic_input_markers import Reader, NAME
+          from scripts.synthetic_input_markers import NAME, snapshot
+          from scripts.pinned_prefix_cleanup import _verify_lock
           wine = Path(os.environ["SWCOMPAT_WINE"])
           prefix = Path(os.environ["WINEPREFIX"])
           fixture = Path("build/solidworks_installer_ui_probe.exe").resolve()
-          helper = Path("build/synthetic_native_input").resolve()
-          local = subprocess.run([str(wine), str(fixture), "--native-input-local-control"],
-              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=15)
-          if local.returncode or local.stdout.splitlines() != [
-                  b"SWCOMPAT_INPUT_BUTTON=CLICKED", b"SWCOMPAT_INPUT_LOCAL=PASS"]:
-              raise SystemExit("Local standard button failed")
-          print("SWCOMPAT_INPUT_LOCAL=PASS", flush=True)
-
-          def case(activate, directory):
-              marker = directory / NAME
-              if marker.exists() or marker.is_symlink():
-                  raise SystemExit("Stale fixture markers")
-              reader = Reader(marker)
-              p = subprocess.Popen([str(wine), str(fixture), "--native-input-file-fixture"],
-                  cwd=directory, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                  stderr=subprocess.DEVNULL, start_new_session=True)
-              try:
-                  if reader.read(time.monotonic()+10) != b"SWCOMPAT_INPUT_FIXTURE=READY":
-                      raise SystemExit("Synthetic button not ready")
-                  wrong = subprocess.run([str(helper)], input=f"{os.getpid()}\n".encode(),
-                      capture_output=True, timeout=5)
-                  if wrong.returncode or wrong.stdout.strip() != b"SWCOMPAT_NATIVE_INPUT=OWNER_REJECTED":
-                      raise SystemExit("Wrong native owner control failed")
-                  print("SWCOMPAT_NATIVE_INPUT_WRONG_OWNER=REJECTED", flush=True)
-                  actual = subprocess.run([str(helper)] + (["--activate-fixture"] if activate else []),
-                      input=f"{p.pid}\n".encode(), capture_output=True, timeout=7)
-                  allowed = {b"SWCOMPAT_NATIVE_INPUT="+x for x in (
-                      b"POSTED", b"INVALID", b"CAPTURE_PERMISSION_UNAVAILABLE",
-                      b"OWNER_REJECTED", b"GEOMETRY_REJECTED", b"INPUT_PERMISSION_UNAVAILABLE",
-                      b"EVENT_CREATION_FAILED", b"ENUMERATION_FAILED", b"ACTIVATION_FAILED")}
-                  status = actual.stdout.strip()
-                  if actual.returncode or status not in allowed:
-                      raise SystemExit("Unexpected native input status")
-                  print(("ACTIVATED " if activate else "BASELINE ")+status.decode("ascii"), flush=True)
-                  clicked = False
-                  line = reader.read(time.monotonic()+25)
-                  if line == b"SWCOMPAT_INPUT_BUTTON=CLICKED":
-                      clicked = True
-                      line = reader.read(time.monotonic()+5)
-                  if not re.fullmatch(rb"SWCOMPAT_INPUT_MESSAGES=B[01]{2}_P[01]{2}_N[01]{2}_F[01]",line):
-                      raise SystemExit("Unexpected message summary")
-                  print(("ACTIVATED " if activate else "BASELINE ")+line.decode("ascii"),flush=True)
-                  final = reader.read(time.monotonic()+5)
-                  rc = p.wait(timeout=5)
-                  reader.finish()
-                  if (status == b"SWCOMPAT_NATIVE_INPUT=POSTED" and clicked
-                      and final == b"SWCOMPAT_INPUT_FIXTURE=PASS" and rc == 0):
-                      return True
-                  if final != b"SWCOMPAT_INPUT_FIXTURE=FAIL" or rc != 1 or clicked:
-                      raise SystemExit("Unexpected synthetic fixture termination")
-                  return False
-              finally:
-                  if p.poll() is None:
-                      p.kill()
-                      p.wait(timeout=5)
-
           try:
-              with tempfile.TemporaryDirectory(dir=prefix / "drive_c") as baseline_dir:
-                  baseline = case(False, Path(baseline_dir))
-              with tempfile.TemporaryDirectory(dir=prefix / "drive_c") as activated_dir:
-                  activated = case(True, Path(activated_dir))
-              print("SWCOMPAT_INPUT_BASELINE=" + ("PASS" if baseline else "FAIL"),flush=True)
-              print("SWCOMPAT_INPUT_ACTIVATED=" + ("PASS" if activated else "FAIL"),flush=True)
-              if not (baseline or activated):
-                  raise SystemExit("Native button delivery not established")
+              with tempfile.TemporaryDirectory(dir=prefix / "drive_c") as directory:
+                  p = subprocess.run([str(wine), str(fixture), "--native-input-uia-control"],
+                      cwd=directory, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                      stderr=subprocess.DEVNULL, timeout=45)
+                  records = p.stdout.splitlines()
+                  allowed = {b"SWCOMPAT_UIA_RESULT="+s for s in (
+                      b"OWNER_REJECTED", b"COM_FAILED", b"AUTOMATION_FAILED",
+                      b"ELEMENT_FAILED", b"ELEMENT_REJECTED", b"INVOKE_UNAVAILABLE",
+                      b"OWNER_CHANGED", b"INVOKE_FAILED", b"INVOKED",
+                      b"FIXTURE_NOT_READY", b"NEGATIVE_FAILED")}
+                  if len(records) != 2 or records[0] not in {
+                          b"SWCOMPAT_UIA_WRONG_OWNER=REJECTED",
+                          b"SWCOMPAT_UIA_WRONG_OWNER=NOT_VERIFIED"} or records[1] not in allowed:
+                      raise SystemExit("Unexpected synthetic controller output")
+                  for record in records:
+                      print(record.decode("ascii"), flush=True)
+                  lines, complete = snapshot(Path(directory)/NAME)
+                  if lines and lines[0] == b"SWCOMPAT_INPUT_FIXTURE=READY":
+                      print("SWCOMPAT_UIA_FIXTURE_READY=YES", flush=True)
+                  if b"SWCOMPAT_INPUT_BUTTON=CLICKED" in lines:
+                      print("SWCOMPAT_UIA_FIXTURE_CLICKED=YES", flush=True)
+                  if (p.returncode or records != [b"SWCOMPAT_UIA_WRONG_OWNER=REJECTED",
+                          b"SWCOMPAT_UIA_RESULT=INVOKED"] or not complete or len(lines) != 4
+                          or lines[0] != b"SWCOMPAT_INPUT_FIXTURE=READY"
+                          or lines[1] != b"SWCOMPAT_INPUT_BUTTON=CLICKED"
+                          or not re.fullmatch(rb"SWCOMPAT_INPUT_MESSAGES=B[01]{2}_P[01]{2}_N[01]{2}_F[01]", lines[2])
+                          or lines[3] != b"SWCOMPAT_INPUT_FIXTURE=PASS"):
+                      raise SystemExit("Wine UIA semantic button delivery not established")
+                  print("SWCOMPAT_UIA_WINE=PASS", flush=True)
           finally:
-              # This test runs sequentially in one disposable prefix.
-              # Idle -k can return 1; still require bounded wait and exact lock proof.
-              from scripts.pinned_prefix_cleanup import _verify_lock
               server = wine.with_name("wineserver")
               for arg, permitted in (("-k", {0,1}), ("-w",{0})):
                   result = subprocess.run([str(server),arg],env=dict(os.environ,WINEPREFIX=str(prefix)),
