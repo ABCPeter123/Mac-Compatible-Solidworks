@@ -180,6 +180,45 @@ class InstallerMediaPreflightTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 inventory(alias)
 
+    def test_vba_package_group_partial_then_complete(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "VBA71.MSI").write_bytes(b"synthetic")
+            group = inventory(root)["package_indicators"]["vba71"]
+            self.assertTrue(group["observed"])
+            self.assertFalse(group["all_public_filenames_observed"])
+            self.assertEqual(group["observed_public_filenames"], ["vba71.msi"])
+            (root / "vba71_1033.msi").write_bytes(b"synthetic")
+            group = inventory(root)["package_indicators"]["vba71"]
+            self.assertTrue(group["all_public_filenames_observed"])
+            self.assertEqual(group["observed_public_filenames"], ["vba71.msi", "vba71_1033.msi"])
+
+    def test_cli_refuses_existing_output_and_preserves_media_hardlink(self):
+        import os
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "media"
+            root.mkdir()
+            package = root / "setup.exe"
+            synthetic_pe(package)
+            original = package.read_bytes()
+            output = root.parent / "existing.json"
+            output.write_bytes(b"existing report")
+            command = [sys.executable, "-m", "scripts.installer_media_preflight",
+                       "--media", str(root), "--output", str(output)]
+            result = subprocess.run(command, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(output.read_bytes(), b"existing report")
+            self.assertNotIn(str(root.parent), result.stderr)
+            output.unlink()
+            try:
+                os.link(package, output)
+            except (OSError, NotImplementedError):
+                self.skipTest("Hardlink creation unavailable")
+            result = subprocess.run(command, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(package.read_bytes(), original)
+            self.assertEqual(output.read_bytes(), original)
+
 
 if __name__ == "__main__":
     unittest.main()
