@@ -1,8 +1,10 @@
-name: Native input delivery and activation differential
+name: Native input dedicated marker channel differential
 on:
   push:
-    branches: [experiment/stage10-native-input-differential]
+    branches: [experiment/stage10-native-input-marker-channel]
     paths:
+      - 'scripts/synthetic_input_markers.py'
+      - 'tests/test_synthetic_input_markers.py'
       - 'probes/synthetic_native_input.swift'
       - 'probes/solidworks_installer_ui_probe.cpp'
       - 'scripts/solidworks_bootstrap_trial.py'
@@ -24,6 +26,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: |
+          python -m unittest discover -s tests -p 'test_synthetic_input_markers.py' -v
           python -m unittest discover -s tests -p 'test_private_root_native_relay.py' -v
           python -m unittest discover -s tests -p 'test_solidworks_bootstrap_trial.py' -v
   windows-fixture:
@@ -42,6 +45,18 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Fixture failed" }
           & build/installer-ui/Release/solidworks_installer_ui_probe.exe --native-input-local-control
           if ($LASTEXITCODE -ne 0) { throw "Local button failed" }
+          $fixture = (Resolve-Path build/installer-ui/Release/solidworks_installer_ui_probe.exe).Path
+          $markers = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          New-Item -ItemType Directory -Path $markers | Out-Null
+          Push-Location $markers
+          try {
+            & $fixture --native-input-file-local-control
+            if ($LASTEXITCODE -ne 0) { throw "File local button failed" }
+            $lines = @(Get-Content swcompat-native-input-markers.txt)
+            if ($lines.Count -ne 2 -or $lines[0] -cne "SWCOMPAT_INPUT_BUTTON=CLICKED" -or $lines[1] -cne "SWCOMPAT_INPUT_LOCAL=PASS") { throw "Invalid local marker protocol" }
+            & $fixture --native-input-file-local-control
+            if ($LASTEXITCODE -ne 1) { throw "Stale marker not rejected" }
+          } finally { Pop-Location; Remove-Item -LiteralPath $markers -Recurse -Force }
       - uses: actions/upload-artifact@v4
         with:
           name: owner-capture-synthetic-probe
@@ -93,10 +108,9 @@ jobs:
           python3 -m swcompat --wine "$SWCOMPAT_WINE" --prefix "$WINEPREFIX" --logs-dir "$RUNNER_TEMP/synthetic-input-logs" init --timeout 120 --skip-bootstrap-mono-gecko
           touch "$WINEPREFIX/.swcompat-netfx481-disposable"
           python3 - <<'PY'
-          import os, re, subprocess, time
+          import os, re, subprocess, tempfile, time
           from pathlib import Path
-          from scripts.private_root_native_relay import read_line
-          from scripts.netfx40_legacy import _terminate_private_setup_wineserver
+          from scripts.synthetic_input_markers import Reader, NAME
           wine = Path(os.environ["SWCOMPAT_WINE"])
           prefix = Path(os.environ["WINEPREFIX"])
           fixture = Path("build/solidworks_installer_ui_probe.exe").resolve()
@@ -108,13 +122,16 @@ jobs:
               raise SystemExit("Local standard button failed")
           print("SWCOMPAT_INPUT_LOCAL=PASS", flush=True)
 
-          def case(activate):
-              p = subprocess.Popen([str(wine), str(fixture), "--native-input-fixture"],
-                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                  start_new_session=True, bufsize=0)
+          def case(activate, directory):
+              marker = directory / NAME
+              if marker.exists() or marker.is_symlink():
+                  raise SystemExit("Stale fixture markers")
+              reader = Reader(marker)
+              p = subprocess.Popen([str(wine), str(fixture), "--native-input-file-fixture"],
+                  cwd=directory, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                  stderr=subprocess.DEVNULL, start_new_session=True)
               try:
-                  fd = p.stdout.fileno()
-                  if read_line(fd, time.monotonic()+10) != b"SWCOMPAT_INPUT_FIXTURE=READY":
+                  if reader.read(time.monotonic()+10) != b"SWCOMPAT_INPUT_FIXTURE=READY":
                       raise SystemExit("Synthetic button not ready")
                   wrong = subprocess.run([str(helper)], input=f"{os.getpid()}\n".encode(),
                       capture_output=True, timeout=5)
@@ -132,15 +149,16 @@ jobs:
                       raise SystemExit("Unexpected native input status")
                   print(("ACTIVATED " if activate else "BASELINE ")+status.decode("ascii"), flush=True)
                   clicked = False
-                  line = read_line(fd, time.monotonic()+25)
+                  line = reader.read(time.monotonic()+25)
                   if line == b"SWCOMPAT_INPUT_BUTTON=CLICKED":
                       clicked = True
-                      line = read_line(fd,time.monotonic()+5)
+                      line = reader.read(time.monotonic()+5)
                   if not re.fullmatch(rb"SWCOMPAT_INPUT_MESSAGES=B[01]{2}_P[01]{2}_N[01]{2}_F[01]",line):
                       raise SystemExit("Unexpected message summary")
                   print(("ACTIVATED " if activate else "BASELINE ")+line.decode("ascii"),flush=True)
-                  final = read_line(fd,time.monotonic()+5)
+                  final = reader.read(time.monotonic()+5)
                   rc = p.wait(timeout=5)
+                  reader.finish()
                   if (status == b"SWCOMPAT_NATIVE_INPUT=POSTED" and clicked
                       and final == b"SWCOMPAT_INPUT_FIXTURE=PASS" and rc == 0):
                       return True
@@ -151,11 +169,12 @@ jobs:
                   if p.poll() is None:
                       p.kill()
                       p.wait(timeout=5)
-                  p.stdout.close()
 
           try:
-              baseline = case(False)
-              activated = case(True)
+              with tempfile.TemporaryDirectory(dir=prefix / "drive_c") as baseline_dir:
+                  baseline = case(False, Path(baseline_dir))
+              with tempfile.TemporaryDirectory(dir=prefix / "drive_c") as activated_dir:
+                  activated = case(True, Path(activated_dir))
               print("SWCOMPAT_INPUT_BASELINE=" + ("PASS" if baseline else "FAIL"),flush=True)
               print("SWCOMPAT_INPUT_ACTIVATED=" + ("PASS" if activated else "FAIL"),flush=True)
               if not (baseline or activated):
