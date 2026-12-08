@@ -513,11 +513,18 @@ def inspect(wine: Path, prefix: Path, installer: Path, launcher: Path,
             report["msi_logging_policy"]["restoration"] = restore_msi_logging(wine, prefix, action)
             report["status"] = "BLOCKED_MSI_LOGGING"
             return report
+        installed = None
         try:
             installed = setup_runner(wine, prefix, launcher, setup_args,
                                      setup=True, timeout=min(timeout + 40, 390))
         finally:
-            report["msi_logging_policy"]["restoration"] = restore_msi_logging(wine, prefix, action)
+            # Never start reg.exe against a possibly still-active installer.
+            # The policy is confined to this disposable prefix; report that
+            # restoration was not achieved and let CI discard the prefix.
+            if installed is None or installed.get("setup_cleanup") == "UNVERIFIED":
+                report["msi_logging_policy"]["restoration"] = "RESTORE_FAILED"
+            else:
+                report["msi_logging_policy"]["restoration"] = restore_msi_logging(wine, prefix, action)
     else:
         installed = setup_runner(wine, prefix, launcher, setup_args,
                                  setup=True, timeout=min(timeout + 40, 390))
