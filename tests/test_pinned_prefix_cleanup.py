@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from scripts.pinned_prefix_cleanup import _verify_lock, quiesce_pinned_prefix
+from scripts.pinned_prefix_cleanup import _verify_lock, quiesce_pinned_prefix, quiesce_pinned_clr_prefix
 
 
 @unittest.skipIf(os.name == "nt", "POSIX Wine server lock")
@@ -85,3 +85,21 @@ class PinnedCleanupTests(unittest.TestCase):
                     (prefix/".swcompat-solidworks-installer-disposable").unlink()
                     self.assertFalse(quiesce_pinned_prefix(wine,prefix))
                     run.assert_not_called()
+
+    def test_early_clr_proof_keeps_later_marker_requirement(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            prefix, wine, _, _, _ = self.fixture(root)
+            (prefix / ".swcompat-solidworks-installer-disposable").unlink()
+            with patch.dict(os.environ, {"RUNNER_TEMP": str(root)}), \
+                 patch("scripts.pinned_prefix_cleanup.subprocess.run",
+                       side_effect=[subprocess.CompletedProcess([], 1),
+                                    subprocess.CompletedProcess([], 0)]) as run, \
+                 patch("scripts.pinned_prefix_cleanup._verify_lock", return_value=True) as proof:
+                self.assertFalse(quiesce_pinned_prefix(wine, prefix))
+                self.assertTrue(quiesce_pinned_clr_prefix(wine, prefix))
+                self.assertEqual(run.call_count, 2)
+                proof.assert_called_once()
+                (prefix / ".swcompat-netfx481-disposable").unlink()
+                self.assertFalse(quiesce_pinned_clr_prefix(wine, prefix))
+                self.assertEqual(run.call_count, 2)
