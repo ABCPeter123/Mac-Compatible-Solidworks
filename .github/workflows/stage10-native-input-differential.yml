@@ -1,8 +1,10 @@
-name: Cross-process synthetic UI Automation semantic control
+name: Pinned Wine standard MSAA pushbutton differential
 on:
   push:
-    branches: [experiment/stage10-uia-semantic-control]
+    branches: [experiment/stage10-msaa-pushbutton]
     paths:
+      - 'scripts/patch_wiage_oleacc_pushbutton.py'
+      - 'scripts/synthetic_msaa_differential.py'
       - 'scripts/synthetic_input_markers.py'
       - 'tests/test_synthetic_input_markers.py'
       - 'probes/installer-ui/CMakeLists.txt'
@@ -72,6 +74,17 @@ jobs:
             if ($lines.Count -ne 4 -or $lines[0] -cne "SWCOMPAT_INPUT_FIXTURE=READY" -or $lines[1] -cne "SWCOMPAT_INPUT_BUTTON=CLICKED" -or $lines[2] -cnotmatch '^SWCOMPAT_INPUT_MESSAGES=B[01]{2}_P[01]{2}_N[01]{2}_F[01]$' -or $lines[3] -cne "SWCOMPAT_INPUT_FIXTURE=PASS") { throw "Windows UIA child did not confirm click" }
             Write-Output "SWCOMPAT_UIA_WINDOWS=PASS"
           } finally { Pop-Location; Remove-Item -LiteralPath $uia -Recurse -Force }
+          $msaa = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          New-Item -ItemType Directory -Path $msaa | Out-Null
+          Push-Location $msaa
+          try {
+            $result = @(& $fixture --native-input-msaa-control)
+            $rc = $LASTEXITCODE
+            if ($rc -ne 0 -or $result.Count -ne 2 -or $result[0] -cne "SWCOMPAT_MSAA_WRONG_OWNER=REJECTED" -or $result[1] -cne "SWCOMPAT_MSAA_RESULT=INVOKED") { throw "Windows MSAA invocation failed" }
+            $lines = @(Get-Content swcompat-native-input-markers.txt)
+            if ($lines.Count -ne 4 -or $lines[0] -cne "SWCOMPAT_INPUT_FIXTURE=READY" -or $lines[1] -cne "SWCOMPAT_INPUT_BUTTON=CLICKED" -or $lines[2] -cnotmatch '^SWCOMPAT_INPUT_MESSAGES=B[01]{2}_P[01]{2}_N[01]{2}_F[01]$' -or $lines[3] -cne "SWCOMPAT_INPUT_FIXTURE=PASS") { throw "Windows MSAA child did not confirm click" }
+            Write-Output "SWCOMPAT_MSAA_WINDOWS=PASS"
+          } finally { Pop-Location; Remove-Item -LiteralPath $msaa -Recurse -Force }
           exit 0
       - uses: actions/upload-artifact@v4
         with:
@@ -82,7 +95,7 @@ jobs:
   native-observation:
     needs: [source-regression, windows-fixture]
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -115,58 +128,34 @@ jobs:
           echo "SWCOMPAT_WINE=$WINE_BIN" >> "$GITHUB_ENV"
           echo "WINEMSYNC=0" >> "$GITHUB_ENV"
           echo "MAGE_BACKGROUND_EXE=rundll32.exe:services.exe:explorer.exe:conhost.exe" >> "$GITHUB_ENV"
-      - name: Verify cross-process UIA semantic action in Wine
+      - name: Compare unmodified MSAA and UIA then build narrow source patch
         shell: bash
         run: |
           set -euo pipefail
           export WINEPREFIX="$RUNNER_TEMP/netfx40-msxml3-prefix" WINEARCH=win64 WINEDEBUG=-all
+          export WINEDLLOVERRIDES="oleacc=b;uiautomationcore=b"
           python3 -m swcompat --wine "$SWCOMPAT_WINE" --prefix "$WINEPREFIX" --logs-dir "$RUNNER_TEMP/synthetic-input-logs" init --timeout 120 --skip-bootstrap-mono-gecko
           touch "$WINEPREFIX/.swcompat-netfx481-disposable"
-          python3 - <<'PY'
-          import os, re, subprocess, tempfile
-          from pathlib import Path
-          from scripts.synthetic_input_markers import NAME, snapshot
-          from scripts.pinned_prefix_cleanup import _verify_lock
-          wine = Path(os.environ["SWCOMPAT_WINE"])
-          prefix = Path(os.environ["WINEPREFIX"])
-          fixture = Path("build/solidworks_installer_ui_probe.exe").resolve()
-          try:
-              with tempfile.TemporaryDirectory(dir=prefix / "drive_c") as directory:
-                  p = subprocess.run([str(wine), str(fixture), "--native-input-uia-control"],
-                      cwd=directory, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                      stderr=subprocess.DEVNULL, timeout=45)
-                  records = p.stdout.splitlines()
-                  allowed = {b"SWCOMPAT_UIA_RESULT="+s for s in (
-                      b"OWNER_REJECTED", b"COM_FAILED", b"AUTOMATION_FAILED",
-                      b"ELEMENT_FAILED", b"ELEMENT_REJECTED", b"INVOKE_UNAVAILABLE",
-                      b"OWNER_CHANGED", b"INVOKE_FAILED", b"INVOKED",
-                      b"FIXTURE_NOT_READY", b"NEGATIVE_FAILED")}
-                  if len(records) != 2 or records[0] not in {
-                          b"SWCOMPAT_UIA_WRONG_OWNER=REJECTED",
-                          b"SWCOMPAT_UIA_WRONG_OWNER=NOT_VERIFIED"} or records[1] not in allowed:
-                      raise SystemExit("Unexpected synthetic controller output")
-                  for record in records:
-                      print(record.decode("ascii"), flush=True)
-                  lines, complete = snapshot(Path(directory)/NAME)
-                  if lines and lines[0] == b"SWCOMPAT_INPUT_FIXTURE=READY":
-                      print("SWCOMPAT_UIA_FIXTURE_READY=YES", flush=True)
-                  if b"SWCOMPAT_INPUT_BUTTON=CLICKED" in lines:
-                      print("SWCOMPAT_UIA_FIXTURE_CLICKED=YES", flush=True)
-                  if (p.returncode or records != [b"SWCOMPAT_UIA_WRONG_OWNER=REJECTED",
-                          b"SWCOMPAT_UIA_RESULT=INVOKED"] or not complete or len(lines) != 4
-                          or lines[0] != b"SWCOMPAT_INPUT_FIXTURE=READY"
-                          or lines[1] != b"SWCOMPAT_INPUT_BUTTON=CLICKED"
-                          or not re.fullmatch(rb"SWCOMPAT_INPUT_MESSAGES=B[01]{2}_P[01]{2}_N[01]{2}_F[01]", lines[2])
-                          or lines[3] != b"SWCOMPAT_INPUT_FIXTURE=PASS"):
-                      raise SystemExit("Wine UIA semantic button delivery not established")
-                  print("SWCOMPAT_UIA_WINE=PASS", flush=True)
-          finally:
-              server = wine.with_name("wineserver")
-              for arg, permitted in (("-k", {0,1}), ("-w",{0})):
-                  result = subprocess.run([str(server),arg],env=dict(os.environ,WINEPREFIX=str(prefix)),
-                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,timeout=18)
-                  if result.returncode not in permitted:
-                      raise SystemExit("Synthetic session cleanup failed")
-              if not _verify_lock(prefix,Path(f"/tmp/.wine-{os.getuid()}")):
-                  raise SystemExit("Synthetic session lock proof failed")
-          PY
+          python3 -m scripts.synthetic_msaa_differential baseline
+          src="$RUNNER_TEMP/oleacc-source"
+          build="$RUNNER_TEMP/oleacc-build"
+          git init "$src"
+          git -C "$src" remote add origin https://github.com/dttdrv/wiage.git
+          git -C "$src" fetch --depth 1 origin f72bc6d08d6239b9c831454a8b3dca0251c0c1f3
+          git -C "$src" checkout --detach FETCH_HEAD
+          python3 -m scripts.patch_wiage_oleacc_pushbutton "$src"
+          brew install bison flex mingw-w64
+          export PATH="$(brew --prefix bison)/bin:$(brew --prefix flex)/bin:$PATH"
+          export MACOSX_DEPLOYMENT_TARGET=26.0
+          mkdir "$build"
+          (
+            cd "$build"
+            "$src/configure" --host=x86_64-apple-darwin --enable-archs=i386,x86_64 \
+              --disable-tests CC="clang -arch x86_64" CXX="clang++ -arch x86_64" OBJC="clang -arch x86_64" \
+              --without-x --without-wayland --without-freetype --without-fontconfig --without-gstreamer \
+              --without-sdl --without-gnutls --without-cups --without-sane --without-gphoto \
+              --without-ffmpeg --without-krb5 --without-netapi --without-pcap --without-usb \
+              --without-inotify --without-capi --without-v4l2 ac_cv_func_pipe2=no >configure.log 2>&1 || { tail -80 configure.log; exit 1; }
+            make -j"$(sysctl -n hw.ncpu)" dlls/oleacc/x86_64-windows/oleacc.dll >make.log 2>&1 || { tail -120 make.log; exit 1; }
+          )
+          python3 -m scripts.synthetic_msaa_differential install-and-test
