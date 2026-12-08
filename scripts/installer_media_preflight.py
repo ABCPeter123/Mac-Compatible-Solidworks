@@ -164,7 +164,7 @@ def inventory(media: Path, *, max_files: int = MAX_FILES, max_entries: int = MAX
     if not media.is_file() and not media.is_dir():
         raise ValueError("Media must be a regular file or directory")
     count, skipped_symlinks = 0, 0
-    groups_found: set[str] = set()
+    public_names_found: set[str] = set()
     kinds: Counter[str] = Counter()
     root_setup = nested_setup = bootstrapper = incomplete = False
     setup_file: Path | None = None
@@ -207,9 +207,9 @@ def inventory(media: Path, *, max_files: int = MAX_FILES, max_entries: int = MAX
         kinds[extension if extension in (".exe", ".dll", ".msi", ".cab", ".xml", ".zip")
               else "other"] += 1
         name = current.name.casefold()
-        for component, filenames in PACKAGE_GROUPS.items():
+        for filenames in PACKAGE_GROUPS.values():
             if name in filenames:
-                groups_found.add(component)
+                public_names_found.add(name)
         if name == "setup.exe":
             if one_file or current.parent == media:
                 root_setup = True
@@ -241,7 +241,9 @@ def inventory(media: Path, *, max_files: int = MAX_FILES, max_entries: int = MAX
             "bootstrapper_observed": bootstrapper,
         },
         "package_indicators": {
-            component: {"observed": component in groups_found,
+            component: {"observed": any(name in public_names_found for name in filenames),
+                        "all_public_filenames_observed": all(name in public_names_found for name in filenames),
+                        "observed_public_filenames": [name for name in filenames if name in public_names_found],
                         "expected_public_filenames": list(filenames)}
             for component, filenames in PACKAGE_GROUPS.items()
         },
@@ -276,8 +278,14 @@ def main(argv: list[str] | None = None) -> int:
         report = inventory(source, max_files=args.max_files)
     except (OSError, ValueError):
         parser.error("Media inventory failed")
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    # Never overwrite an existing file: a path outside media may be a hardlink
+    # to an original package. Exclusive creation also rejects existing symlinks.
+    try:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        with output.open("x", encoding="utf-8") as handle:
+            handle.write(json.dumps(report, indent=2) + "\n")
+    except OSError:
+        parser.error("Cannot create new sanitized report; choose an unused output path")
     print("SOLIDWORKS media preflight: completed (no installation attempted)")
     print("Files examined:", report["files_examined"])
     print("Root setup.exe observed:", report["entrypoints"]["root_setup_observed"])
