@@ -956,6 +956,20 @@ static int private_root_launch(int control) {
 
 
 // Native input control: self-authored fixture only, no vendor window or action.
+static HANDLE input_marker_file = INVALID_HANDLE_VALUE;
+static bool input_marker_ok = true;
+static void input_emit(const char *line) {
+    if (input_marker_file == INVALID_HANDLE_VALUE) {
+        if (puts(line) == EOF || std::fflush(stdout) != 0) input_marker_ok = false;
+        return;
+    }
+    const std::string record = std::string(line) + "\n";
+    DWORD written = 0;
+    if (!WriteFile(input_marker_file, record.data(), static_cast<DWORD>(record.size()),
+                   &written, nullptr) || written != record.size() ||
+        !FlushFileBuffers(input_marker_file)) input_marker_ok = false;
+}
+
 static HWND input_button = nullptr;
 static unsigned input_clicks = 0;
 static unsigned button_down = 0, button_up = 0, parent_down = 0, parent_up = 0;
@@ -976,8 +990,7 @@ static LRESULT CALLBACK input_fixture_proc(HWND hwnd, UINT msg, WPARAM wp, LPARA
         GetParent(input_button) == hwnd) {
         ++input_clicks;
         if (input_clicks == 1) {
-            puts("SWCOMPAT_INPUT_BUTTON=CLICKED");
-            std::fflush(stdout);
+            input_emit("SWCOMPAT_INPUT_BUTTON=CLICKED");
         }
         return 0;
     }
@@ -1014,13 +1027,13 @@ static int native_input_fixture(bool local_control = false) {
     if (local_control) {
         // Local standard-button behavior, not a native input delivery claim.
         SendMessageW(input_button, BM_CLICK, 0, 0);
-        const bool ok = input_clicks == 1;
+        const bool ok = input_clicks == 1 && input_marker_ok;
         DestroyWindow(hwnd);
-        puts(ok ? "SWCOMPAT_INPUT_LOCAL=PASS" : "SWCOMPAT_INPUT_LOCAL=FAIL");
-        return ok ? 0 : 1;
+        input_emit(ok ? "SWCOMPAT_INPUT_LOCAL=PASS" : "SWCOMPAT_INPUT_LOCAL=FAIL");
+        return ok && input_marker_ok ? 0 : 1;
     }
-    puts("SWCOMPAT_INPUT_FIXTURE=READY");
-    std::fflush(stdout);
+    input_emit("SWCOMPAT_INPUT_FIXTURE=READY");
+    if (!input_marker_ok) { DestroyWindow(hwnd); return 1; }
     const ULONGLONG deadline = GetTickCount64() + 20000;
     ULONGLONG clicked_at = 0;
     while (GetTickCount64() < deadline && IsWindow(hwnd)) {
@@ -1033,20 +1046,38 @@ static int native_input_fixture(bool local_control = false) {
         if (clicked_at && GetTickCount64() - clicked_at >= 1000) break;
         Sleep(10);
     }
-    const bool ok = IsWindow(hwnd) && input_clicks == 1;
+    const bool ok = IsWindow(hwnd) && input_clicks == 1 && input_marker_ok;
     // Fixed presence categories only; no positions, handles, titles or key data.
-    std::printf("SWCOMPAT_INPUT_MESSAGES=B%u%u_P%u%u_N%u%u_F%u\n",
+    char summary[96] = {};
+    std::snprintf(summary, sizeof(summary), "SWCOMPAT_INPUT_MESSAGES=B%u%u_P%u%u_N%u%u_F%u",
         unsigned(button_down != 0), unsigned(button_up != 0),
         unsigned(parent_down != 0), unsigned(parent_up != 0),
         unsigned(nc_down != 0), unsigned(nc_up != 0),
         unsigned(GetForegroundWindow() == hwnd));
-    std::fflush(stdout);
+    input_emit(summary);
     DestroyWindow(hwnd);
-    puts(ok ? "SWCOMPAT_INPUT_FIXTURE=PASS" : "SWCOMPAT_INPUT_FIXTURE=FAIL");
-    return ok ? 0 : 1;
+    input_emit(ok && input_marker_ok ? "SWCOMPAT_INPUT_FIXTURE=PASS" : "SWCOMPAT_INPUT_FIXTURE=FAIL");
+    return ok && input_marker_ok ? 0 : 1;
+}
+
+static int native_input_file_fixture(bool local_control) {
+    // Caller supplies a fresh disposable working directory, never a vendor path.
+    // CREATE_NEW rejects stale results. Wine stdout is not this protocol.
+    input_marker_file = CreateFileW(L"swcompat-native-input-markers.txt",
+        GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW,
+        FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (input_marker_file == INVALID_HANDLE_VALUE) return 1;
+    const int result = native_input_fixture(local_control);
+    const bool closed = CloseHandle(input_marker_file) != FALSE;
+    input_marker_file = INVALID_HANDLE_VALUE;
+    return closed && input_marker_ok ? result : 1;
 }
 
 int wmain(int argc, wchar_t **argv) {
+    if (argc == 2 && std::wcscmp(argv[1], L"--native-input-file-local-control") == 0)
+        return native_input_file_fixture(true);
+    if (argc == 2 && std::wcscmp(argv[1], L"--native-input-file-fixture") == 0)
+        return native_input_file_fixture(false);
     if (argc == 2 && std::wcscmp(argv[1], L"--native-input-local-control") == 0)
         return native_input_fixture(true);
     if (argc == 2 && std::wcscmp(argv[1], L"--native-input-fixture") == 0)
