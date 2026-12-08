@@ -66,7 +66,14 @@ jobs:
           try {
             $result = @(& $fixture --native-input-uia-control)
             $rc = $LASTEXITCODE
-            $result | Where-Object { $_ -match '^SWCOMPAT_UIA_(WRONG_OWNER|RESULT)=[A-Z_]+
+            $result | Where-Object { $_ -match '^SWCOMPAT_UIA_(WRONG_OWNER|RESULT)=[A-Z_]+$' } | Write-Output
+            if ($rc -ne 0 -or $result.Count -ne 2 -or $result[0] -cne "SWCOMPAT_UIA_WRONG_OWNER=REJECTED" -or $result[1] -cne "SWCOMPAT_UIA_RESULT=INVOKED") { throw "Windows UIA invocation failed" }
+            $lines = @(Get-Content swcompat-native-input-markers.txt)
+            if ($lines.Count -ne 4 -or $lines[0] -cne "SWCOMPAT_INPUT_FIXTURE=READY" -or $lines[1] -cne "SWCOMPAT_INPUT_BUTTON=CLICKED" -or $lines[2] -cnotmatch '^SWCOMPAT_INPUT_MESSAGES=B[01]{2}_P[01]{2}_N[01]{2}_F[01]$' -or $lines[3] -cne "SWCOMPAT_INPUT_FIXTURE=PASS") { throw "Windows UIA child did not confirm click" }
+            Write-Output "SWCOMPAT_UIA_WINDOWS=PASS"
+          } finally { Pop-Location; Remove-Item -LiteralPath $uia -Recurse -Force }
+          exit 0
+      - uses: actions/upload-artifact@v4
         with:
           name: owner-capture-synthetic-probe
           path: build/installer-ui/Release/solidworks_installer_ui_probe.exe
