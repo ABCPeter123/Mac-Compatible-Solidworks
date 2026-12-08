@@ -48,7 +48,7 @@ Only share the resulting **sanitized JSON report**, not the installer, serial nu
 ## What the scanner records
 
 - Whether a root-level `setup.exe`, nested `setup.exe`, or `SolidworksSetup.exe` was observed.
-- Counts of files by broad extension and presence of specific **published** prerequisite filenames.
+- Counts of files by broad extension and presence of specific **published** prerequisite filenames. Each group reports the exact allowlisted names observed and whether every listed filename was observed. In particular, one VBA package alone does not establish both VBA packages are present.
 - The selected entrypoint's PE architecture, if recognizable, and broad categories of standard imported Windows DLLs.
 - Whether scan limits were reached or symlinks/junctions were skipped.
 - Total entries examined, including directories, with a hard 100,000-entry traversal budget and a separate regular-file limit.
@@ -56,7 +56,7 @@ Only share the resulting **sanitized JSON report**, not the installer, serial nu
 
 The scanner refuses a symlink or junction as its immediate media root and does not descend through encountered symlinks or junctions. Local paths are omitted from its routine success and inventory-error messages. This is a local read-only scanner for a stable media directory, not a security boundary against concurrent hostile filesystem changes.
 
-It **does not** record original directory paths, non-whitelisted filenames, raw imported DLL names, file hashes, license information, or binary contents. No network request is made. It never runs an executable. The JSON output is refused when its path is inside the installation-media directory.
+It **does not** record original directory paths, non-whitelisted filenames, raw imported DLL names, file hashes, license information, or binary contents. No network request is made. It never runs an executable. The JSON output is refused when its path is inside the installation-media directory or already exists. Choose a new output filename for each scan. This protects original packages even if an existing output is a hardlink to one. The scanner does not certify package completeness, signatures or validity.
 
 The PE import parser only reads up to 32 MiB of the entrypoint and covers a bounded set of standard import descriptors. It is **not** a complete dependency graph. Dynamic `LoadLibrary` calls, delay-loaded imports, encrypted installers, internal embedded MSI payloads, and installers downloaded at runtime may not appear.
 
