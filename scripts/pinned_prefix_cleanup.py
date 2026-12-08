@@ -64,6 +64,15 @@ def _verify_lock(prefix: Path, base: Path) -> bool:
 
 
 def quiesce_pinned_prefix(wine: Path, prefix: Path) -> bool:
+    return _quiesce(wine, prefix, installer_marker=True)
+
+
+def quiesce_pinned_clr_prefix(wine: Path, prefix: Path) -> bool:
+    """Same pinned Wine proof before the later SOLIDWORKS marker exists."""
+    return _quiesce(wine, prefix, installer_marker=False)
+
+
+def _quiesce(wine: Path, prefix: Path, *, installer_marker: bool) -> bool:
     if os.name == "nt" or not os.environ.get("RUNNER_TEMP"):
         return False
     try:
@@ -80,7 +89,7 @@ def quiesce_pinned_prefix(wine: Path, prefix: Path) -> bool:
             ".swcompat-netfx481-disposable", ".swcompat-solidworks-installer-disposable",
             "drive_c", "system.reg")):
             return False
-        if not (prefix / ".swcompat-solidworks-installer-disposable").is_file():
+        if installer_marker and not (prefix / ".swcompat-solidworks-installer-disposable").is_file():
             return False
         server = wine.with_name("wineserver")
         if (wine.is_symlink() or not wine.is_file() or server.is_symlink()
