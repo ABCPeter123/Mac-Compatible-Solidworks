@@ -106,6 +106,26 @@ def negative_controls(wine, prefix, fixture):
     finally:
         quiesce(wine, prefix)
 
+
+def census(wine, prefix, fixture):
+    try:
+        with tempfile.TemporaryDirectory(dir=prefix/"drive_c") as directory:
+            result = subprocess.run([str(wine), str(fixture), "--native-input-msaa-census-control"],
+                cwd=directory, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, timeout=45)
+            lines, complete = snapshot(Path(directory)/NAME)
+            expected = [b"SWCOMPAT_CENSUS_WRONG_OWNER=REJECTED", b"SWCOMPAT_CENSUS_FIXTURE=PASS"]
+            if (result.returncode or result.stdout.splitlines() != expected or not complete
+                or len(lines) != 3 or lines[0] != b"SWCOMPAT_INPUT_FIXTURE=READY"
+                or not re.fullmatch(rb"SWCOMPAT_INPUT_MESSAGES=B00_P00_N00_F[01]", lines[1])
+                or lines[2] != b"SWCOMPAT_INPUT_FIXTURE=FAIL"):
+                raise ValueError("Read-only cross-process census or absence-of-action proof failed")
+            for line in expected:
+                print(line.decode("ascii"), flush=True)
+            print("SWCOMPAT_CENSUS_NO_ACTION=PASS", flush=True)
+    finally:
+        quiesce(wine, prefix)
+
 def main():
     root = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
     wine = root/"owner-wine/wiage/bin/wine"
@@ -113,7 +133,7 @@ def main():
     fixture = Path("build/solidworks_installer_ui_probe.exe").resolve(strict=True)
     if (os.environ.get("GITHUB_ACTIONS") != "true"
         or os.environ.get("GITHUB_REPOSITORY") != "ABCPeter123/Mac-Compatible-Solidworks"
-        or os.environ.get("GITHUB_REF") != "refs/heads/experiment/stage10-msaa-regression-controls"
+        or os.environ.get("GITHUB_REF") != "refs/heads/experiment/stage10-msaa-readonly-census"
         or Path(os.environ["SWCOMPAT_WINE"]).resolve() != wine.resolve()
         or Path(os.environ["WINEPREFIX"]).resolve() != prefix
         or prefix.is_symlink() or not (prefix/".swcompat-netfx481-disposable").is_file()
@@ -128,6 +148,7 @@ def main():
         if not case(wine, prefix, fixture, "MSAA", "PATCHED"):
             raise ValueError("Patched MSAA action not established")
         negative_controls(wine, prefix, fixture)
+        census(wine, prefix, fixture)
         case(wine, prefix, fixture, "UIA", "PATCHED")
     else:
         raise ValueError("Unexpected differential mode")
