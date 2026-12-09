@@ -96,3 +96,37 @@ class PersistenceRecoveryTests(unittest.TestCase):
         report, *_ = self.measure([dict(TIMEOUT,private_path="SECRET"),
                                    dict(READY,private_path="SECRET")])
         self.assertNotIn("SECRET",json.dumps(report))
+
+    def test_pinned_recovery_scope_public_msaa_and_existing_arms(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            prefix = root / "netfx40-msxml3-prefix"
+            prefix.mkdir()
+            wine = root / "msxml3-wine-build/wiage/bin/wine"
+            base = {"GITHUB_ACTIONS":"true", "GITHUB_REPOSITORY":"ABCPeter123/Mac-Compatible-Solidworks",
+                    "WINEMSYNC":"0"}
+            for event, branch in (
+                ("push", "stage10-matched-msaa-integration"),
+                ("push", "stage10-matched-root-integration"),
+                ("push", "stage10-authentic-integrated"),
+                ("workflow_dispatch", "stage10-authentic-integrated"),
+            ):
+                persistence.require_recovery_scope(dict(base, GITHUB_EVENT_NAME=event,
+                    GITHUB_REF="refs/heads/experiment/"+branch), wine, prefix, root)
+            valid = dict(base, GITHUB_EVENT_NAME="push",
+                         GITHUB_REF="refs/heads/experiment/stage10-matched-msaa-integration")
+            for field, value in (("GITHUB_ACTIONS","false"), ("GITHUB_REPOSITORY","other/repo"),
+                                 ("GITHUB_EVENT_NAME","pull_request"), ("GITHUB_EVENT_NAME","workflow_dispatch"),
+                                 ("GITHUB_REF","refs/heads/experiment/stage10-matched-msaa-integration-copy"),
+                                 ("WINEMSYNC","1")):
+                with self.subTest(field=field, value=value):
+                    with self.assertRaisesRegex(ValueError, "scope"):
+                        persistence.require_recovery_scope(dict(valid, **{field:value}), wine, prefix, root)
+            with self.assertRaisesRegex(ValueError, "scope"):
+                persistence.require_recovery_scope(valid, root/"untrusted/wine", prefix, root)
+            target = root/"target"
+            target.touch()
+            (prefix/".swcompat-webview2-disposable").symlink_to(target)
+            with self.assertRaisesRegex(ValueError, "scope"):
+                persistence.require_recovery_scope(valid, wine, prefix, root)
