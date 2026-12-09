@@ -379,6 +379,11 @@ jobs:
           test "${{ inputs.wine_baseline }}" = wiage-11.13
           test "${{ inputs.use_macos26_runner }}" = true
           case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
+            push:refs/heads/experiment/stage10-matched-msaa-integration)
+              test "${{ inputs.try_matched_root_identity }}" = true
+              test "${{ inputs.try_solidworks_after_ipd }}" = false
+              test "${{ inputs.observe_installer_native_pixels }}" = false
+              ;;
             push:refs/heads/experiment/stage10-matched-root-integration)
               test "${{ inputs.try_matched_root_identity }}" = true
               test "${{ inputs.try_solidworks_after_ipd }}" = false
@@ -427,7 +432,10 @@ jobs:
                 test "${{ inputs.start_without_msync }}" = true
                 test "${{ inputs.observe_installer_native_pixels }}" = true
               elif [ "${{ inputs.try_matched_root_identity }}" = true ]; then
-                test "$GITHUB_REF" = refs/heads/experiment/stage10-matched-root-integration
+                case "$GITHUB_REF" in
+                  refs/heads/experiment/stage10-matched-root-integration|refs/heads/experiment/stage10-matched-msaa-integration) ;;
+                  *) exit 1 ;;
+                esac
                 test "${{ inputs.start_without_msync }}" = true
               elif [ "${{ inputs.start_without_msync }}" = true ]; then
                 test "$GITHUB_REF" = refs/heads/experiment/stage10-msync-disabled-integration
@@ -461,6 +469,11 @@ jobs:
           test "${{ inputs.try_matched_graphics_after_ipd }}" = true
           test "${{ inputs.start_without_msync }}" = true
           case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
+            push:refs/heads/experiment/stage10-matched-msaa-integration)
+              test "${{ inputs.try_matched_root_identity }}" = true
+              test "${{ inputs.try_solidworks_after_ipd }}" = false
+              test "${{ inputs.observe_installer_native_pixels }}" = false
+              ;;
             push:refs/heads/experiment/stage10-matched-root-integration)
               test "${{ inputs.try_solidworks_after_ipd }}" = false
               test "${{ inputs.observe_installer_native_pixels }}" = false
@@ -2553,6 +2566,7 @@ jobs:
           SWCOMPAT_BUILD_CHILD_TRANSFER: '1'
           SWCOMPAT_PRESERVE_FREETYPE: '1'
           SWCOMPAT_BUILD_ROOT_IDENTITY: ${{ inputs.try_matched_root_identity && '1' || '0' }}
+          SWCOMPAT_BUILD_MSAA_CENSUS: ${{ github.ref == 'refs/heads/experiment/stage10-matched-msaa-integration' && '1' || '0' }}
         run: bash scripts/build_wiage_dxmt_bridge.sh
       - name: Verify all matched native components and existing prefix copy
         if: inputs.try_matched_graphics_after_ipd
@@ -2574,6 +2588,14 @@ jobs:
           if [[ "${{ inputs.try_matched_root_identity }}" == true ]]; then
             cmp "$build/dlls/ntdll/ntdll.so" "$engine/lib/wine/x86_64-unix/ntdll.so"
             test -f "$engine/lib/wine/x86_64-unix/ntdll.so.swcompat-original"
+          fi
+          if [[ "$GITHUB_REF" == refs/heads/experiment/stage10-matched-msaa-integration ]]; then
+            test ! -L "$prefix/drive_c/windows/system32/oleacc.dll"
+            cmp "$build/dlls/oleacc/x86_64-windows/oleacc.dll" "$engine/lib/wine/x86_64-windows/oleacc.dll"
+            cmp "$build/dlls/oleacc/x86_64-windows/oleacc.dll" "$prefix/drive_c/windows/system32/oleacc.dll"
+            test -f "$engine/lib/wine/x86_64-windows/oleacc.dll.swcompat-original"
+            test -f "$prefix/drive_c/windows/system32/oleacc.dll.swcompat-original"
+            echo "Matched MSAA bytes and backups: PASS"
           fi
           echo "Integrated matched native component bytes and backups: PASS"
       - name: Restore pinned public DXMT archive
@@ -2718,6 +2740,14 @@ jobs:
           if [[ "${{ inputs.try_matched_root_identity }}" == true ]]; then
             cmp "$native/dlls/ntdll/ntdll.so" "$engine/lib/wine/x86_64-unix/ntdll.so"
             test -f "$engine/lib/wine/x86_64-unix/ntdll.so.swcompat-original"
+          fi
+          if [[ "$GITHUB_REF" == refs/heads/experiment/stage10-matched-msaa-integration ]]; then
+            test ! -L "$PREFIX/drive_c/windows/system32/oleacc.dll"
+            cmp "$native/dlls/oleacc/x86_64-windows/oleacc.dll" "$engine/lib/wine/x86_64-windows/oleacc.dll"
+            cmp "$native/dlls/oleacc/x86_64-windows/oleacc.dll" "$PREFIX/drive_c/windows/system32/oleacc.dll"
+            test -f "$engine/lib/wine/x86_64-windows/oleacc.dll.swcompat-original"
+            test -f "$PREFIX/drive_c/windows/system32/oleacc.dll.swcompat-original"
+            echo "Matched MSAA bytes and backups: PASS"
           fi
           echo "Post-browser live CLR and matched component integrity: PASS"
       - uses: actions/upload-artifact@v4
