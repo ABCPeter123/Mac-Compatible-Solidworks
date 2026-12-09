@@ -39,6 +39,10 @@ if [ "${SWCOMPAT_BUILD_ROOT_IDENTITY:-0}" = 1 ]; then
   test "${SWCOMPAT_BUILD_DCOMP_SURFACE:-0}" = 1
   python3 scripts/patch_wiage_synthetic_child_identity.py "$src"
 fi
+if [ "${SWCOMPAT_BUILD_MSAA_CENSUS:-0}" = 1 ]; then
+  test "${SWCOMPAT_BUILD_ROOT_IDENTITY:-0}" = 1
+  python3 scripts/patch_wiage_oleacc_pushbutton.py "$src"
+fi
 brew install bison flex mingw-w64
 export PATH="$(brew --prefix bison)/bin:$(brew --prefix flex)/bin:$PATH"
 export MACOSX_DEPLOYMENT_TARGET=26.0
@@ -90,6 +94,7 @@ mkdir "$build"
  if [ "${SWCOMPAT_BUILD_CHILD_TRANSFER:-0}" = 1 ]; then targets+=(server/wineserver dlls/win32u/win32u.so); fi
  if [ "${SWCOMPAT_BUILD_DCOMP_SURFACE:-0}" = 1 ]; then targets+=(dlls/dcomp/x86_64-windows/dcomp.dll); fi
  if [ "${SWCOMPAT_BUILD_ROOT_IDENTITY:-0}" = 1 ]; then targets+=(dlls/ntdll/ntdll.so); fi
+ if [ "${SWCOMPAT_BUILD_MSAA_CENSUS:-0}" = 1 ]; then targets+=(dlls/oleacc/x86_64-windows/oleacc.dll); fi
  make -j"$(sysctl -n hw.ncpu)" "${targets[@]}" >make.log 2>&1 || { tail -120 make.log; exit 1; }
 )
 # Validate every native build product before replacing any component.
