@@ -962,7 +962,7 @@ static int private_root_launch(int control) {
                  resolve_held_chain(final_chain) == native;
             if (ok) {
                 if (census.complete)
-                    std::printf("SWCOMPAT_PRIVATE_CENSUS=%u,%u,%u,%u\\n",
+                    std::printf("SWCOMPAT_PRIVATE_CENSUS=%u,%u,%u,%u\n",
                         census.examined, census.mapped, census.pushbuttons, census.enabled);
                 else
                     puts("SWCOMPAT_PRIVATE_CENSUS=UNAVAILABLE");
