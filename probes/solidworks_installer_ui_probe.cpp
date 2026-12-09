@@ -13,6 +13,7 @@
 #include <oleauto.h>
 #include <UIAutomation.h>
 #include <oleacc.h>
+#include "msaa_readonly_census.h"
 #include <cstdio>
 #include <cwchar>
 #include <cwctype>
@@ -1267,7 +1268,54 @@ static int msaa_negative_controls(bool patched_wine) {
     return disabled && hidden && invalid && (!patched_wine || style) ? 0 : 1;
 }
 
+
+static int msaa_census_control() {
+    wchar_t executable[32768] = {};
+    DWORD length = GetModuleFileNameW(nullptr, executable, 32768);
+    if (!length || length >= 32768) return 2;
+    std::wstring command = L"\"" + std::wstring(executable) +
+        L"\" --native-input-file-fixture";
+    STARTUPINFOW startup = {};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION child = {};
+    if (!CreateProcessW(executable, &command[0], nullptr, nullptr, FALSE, 0,
+                        nullptr, nullptr, &startup, &child)) return 2;
+    CloseHandle(child.hThread);
+    bool ok = false, negative = false;
+    const ULONGLONG deadline = GetTickCount64() + 8000;
+    while (GetTickCount64() < deadline &&
+           WaitForSingleObject(child.hProcess, 0) == WAIT_TIMEOUT) {
+        ChildIdentity id = {child.dwProcessId};
+        if (!EnumWindows(find_child_identity, reinterpret_cast<LPARAM>(&id)) ||
+            id.count != 1 || !responds_to_null(id.hwnd)) { Sleep(50); continue; }
+        HWND button = GetDlgItem(id.hwnd, 101);
+        if (!button || !IsWindowVisible(button) || !IsWindowEnabled(button)) {
+            Sleep(50); continue;
+        }
+        auto denied = msaa_readonly_census(id.hwnd, GetCurrentProcessId());
+        negative = !denied.complete && !denied.examined && !denied.mapped &&
+            !denied.pushbuttons && !denied.enabled;
+        auto observed = msaa_readonly_census(id.hwnd, child.dwProcessId);
+        ok = observed.complete && observed.examined == 2 &&
+            observed.mapped >= 1 && observed.pushbuttons == 1 && observed.enabled == 1;
+        break;
+    }
+    DWORD code = 2;
+    if (WaitForSingleObject(child.hProcess, 25000) == WAIT_OBJECT_0)
+        GetExitCodeProcess(child.hProcess, &code);
+    else {
+        TerminateProcess(child.hProcess, 2);
+        WaitForSingleObject(child.hProcess, 5000);
+    }
+    CloseHandle(child.hProcess);
+    std::printf("SWCOMPAT_CENSUS_WRONG_OWNER=%s\n", negative ? "REJECTED" : "FAIL");
+    std::printf("SWCOMPAT_CENSUS_FIXTURE=%s\n", ok ? "PASS" : "FAIL");
+    return negative && ok && code == 1 ? 0 : 1;
+}
+
 int wmain(int argc, wchar_t **argv) {
+    if (argc == 2 && std::wcscmp(argv[1], L"--native-input-msaa-census-control") == 0)
+        return msaa_census_control();
     if (argc == 2 && std::wcscmp(argv[1], L"--native-input-msaa-negative-wine") == 0)
         return msaa_negative_controls(true);
     if (argc == 2 && std::wcscmp(argv[1], L"--native-input-msaa-control") == 0)
