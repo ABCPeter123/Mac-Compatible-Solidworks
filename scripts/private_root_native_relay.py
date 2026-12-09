@@ -58,10 +58,23 @@ def parse_observation(data: bytes) -> str:
     return state
 
 
+
+def parse_census(packet: bytes):
+    if packet == b"SWCOMPAT_PRIVATE_CENSUS=UNAVAILABLE":
+        return None
+    match = re.fullmatch(rb"SWCOMPAT_PRIVATE_CENSUS=(0|[1-9][0-9]?),(0|[1-9][0-9]?),(0|[1-9][0-9]?),(0|[1-9][0-9]?)", packet)
+    if not match:
+        raise ValueError("Invalid census packet")
+    examined, mapped, pushbuttons, enabled = map(int, match.groups())
+    if not 1 <= examined <= 64 or not 0 <= enabled <= pushbuttons <= mapped <= examined:
+        raise ValueError("Invalid census counts")
+    return {"examined": examined, "mapped": mapped,
+            "pushbuttons": pushbuttons, "enabled": enabled}
+
 ROOT_EXITS = frozenset({"ZERO", "NONZERO", "TIMEOUT", "UNKNOWN"})
 
 def observe(process: subprocess.Popen, observer: Path, env: dict,
-            *, timeout: float = 90, synthetic_oracle=None) -> dict:
+            *, timeout: float = 90, synthetic_oracle=None, require_census=False) -> dict:
     """Consume a staged-root transaction. No PID or raw output is returned."""
     if not 0 < timeout <= 120:
         raise ValueError("Invalid observation deadline")
@@ -111,6 +124,7 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
         process.stdin.write(b"A")
         process.stdin.flush()
         process.stdin.close()
+        census = parse_census(read_line(fd, deadline)) if require_census else None
         if read_line(fd, deadline) != b"SWCOMPAT_PRIVATE_IDENTITY=PASS":
             return failure("IDENTITY_RECHECK_FAILED")
         packet = read_line(fd, deadline)
@@ -127,6 +141,8 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
         if remaining <= 0 or not select.select([fd], [], [], remaining)[0] or os.read(fd, 1):
             return failure("UNEXPECTED_OUTPUT")
         report.update(identity="PASS", observation=state, root_exit=root_exit)
+        if require_census:
+            report["census"] = census
         return report
     except (TimeoutError, subprocess.TimeoutExpired):
         return failure("OBSERVER_TIMEOUT")
@@ -170,12 +186,12 @@ def finish_disposable_trial(process: subprocess.Popen, wine: Path, prefix: Path,
 
 def observe_and_finish(process: subprocess.Popen, observer: Path, wine: Path,
                        prefix: Path, env: dict, *, timeout: float = 90,
-                       synthetic_oracle=None, cleanup_fn=None) -> dict:
+                       synthetic_oracle=None, cleanup_fn=None, require_census=False) -> dict:
     """Return only sanitized evidence and require prefix shutdown for success."""
     report = None
     try:
         report = observe(process, observer, env, timeout=timeout,
-                         synthetic_oracle=synthetic_oracle)
+                         synthetic_oracle=synthetic_oracle, require_census=require_census)
     finally:
         quiesced = (finish_disposable_trial(process, wine, prefix) if cleanup_fn is None else
                     finish_disposable_trial(process, wine, prefix, cleanup_fn=cleanup_fn))
@@ -183,4 +199,5 @@ def observe_and_finish(process: subprocess.Popen, observer: Path, wine: Path,
     if not quiesced:
         report["identity"] = "NOT_VERIFIED"
         report["observation"] = "CLEANUP_FAILED"
+        report.pop("census", None)
     return report
