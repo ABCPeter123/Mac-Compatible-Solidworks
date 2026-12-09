@@ -60,6 +60,25 @@ def measure(initial: dict, restart: dict, wine: Path, prefix: Path,
     return result
 
 
+def require_recovery_scope(env, wine, prefix, runner):
+    """Only explicitly approved pinned-runtime experiments may retry."""
+    scope = (env.get("GITHUB_EVENT_NAME"), env.get("GITHUB_REF"))
+    if (env.get("GITHUB_ACTIONS") != "true"
+            or env.get("GITHUB_REPOSITORY") != "ABCPeter123/Mac-Compatible-Solidworks"
+            or scope not in {
+                ("push", "refs/heads/experiment/stage10-authentic-integrated"),
+                ("workflow_dispatch", "refs/heads/experiment/stage10-authentic-integrated"),
+                ("push", "refs/heads/experiment/stage10-matched-root-integration"),
+                ("push", "refs/heads/experiment/stage10-matched-msaa-integration"),
+            }
+            or env.get("WINEMSYNC") != "0"
+            or wine != runner / "msxml3-wine-build/wiage/bin/wine"
+            or any((prefix / marker).is_symlink() for marker in (
+                ".swcompat-webview2-disposable", ".swcompat-solidworks-installer-disposable",
+                ".swcompat-netfx481-disposable"))):
+        raise ValueError("Unexpected pinned recovery scope")
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
     for key in ("wine", "prefix", "probe", "initial", "restart", "output"):
@@ -80,20 +99,7 @@ def main() -> int:
     initial = load_report(a.initial)
     restart = load_report(a.restart)
     if a.retry_controller_timeout:
-        scope = (os.environ.get("GITHUB_EVENT_NAME"), os.environ.get("GITHUB_REF"))
-        if (os.environ.get("GITHUB_ACTIONS") != "true"
-                or os.environ.get("GITHUB_REPOSITORY") != "ABCPeter123/Mac-Compatible-Solidworks"
-                or scope not in {
-                    ("push", "refs/heads/experiment/stage10-authentic-integrated"),
-                    ("workflow_dispatch", "refs/heads/experiment/stage10-authentic-integrated"),
-                    ("push", "refs/heads/experiment/stage10-matched-root-integration"),
-                }
-                or os.environ.get("WINEMSYNC") != "0"
-                or a.wine != runner / "msxml3-wine-build/wiage/bin/wine"
-                or any((a.prefix / marker).is_symlink() for marker in (
-                    ".swcompat-webview2-disposable", ".swcompat-solidworks-installer-disposable",
-                    ".swcompat-netfx481-disposable"))):
-            raise ValueError("Unexpected pinned recovery scope")
+        require_recovery_scope(os.environ, a.wine, a.prefix, runner)
     result = measure(initial, restart, a.wine.resolve(strict=True),
                      a.prefix.resolve(strict=True), a.probe.resolve(strict=True),
                      retry_timeout=a.retry_controller_timeout)
