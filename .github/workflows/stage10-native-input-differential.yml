@@ -1,7 +1,7 @@
-name: Pinned Wine MSAA pushbutton provider regression
+name: Read-only cross-process MSAA control census
 on:
   push:
-    branches: [experiment/stage10-msaa-regression-controls]
+    branches: [experiment/stage10-msaa-readonly-census]
     paths:
       - 'scripts/patch_wiage_oleacc_pushbutton.py'
       - 'scripts/synthetic_msaa_differential.py'
@@ -9,6 +9,7 @@ on:
       - 'tests/test_synthetic_input_markers.py'
       - 'probes/installer-ui/CMakeLists.txt'
       - 'probes/solidworks_installer_ui_probe.cpp'
+      - 'probes/msaa_readonly_census.h'
       - 'scripts/solidworks_bootstrap_trial.py'
       - 'tests/test_solidworks_bootstrap_trial.py'
       - 'probes/synthetic_child_owner.swift'
@@ -85,6 +86,17 @@ jobs:
             if ($lines.Count -ne 4 -or $lines[0] -cne "SWCOMPAT_INPUT_FIXTURE=READY" -or $lines[1] -cne "SWCOMPAT_INPUT_BUTTON=CLICKED" -or $lines[2] -cnotmatch '^SWCOMPAT_INPUT_MESSAGES=B[01]{2}_P[01]{2}_N[01]{2}_F[01]$' -or $lines[3] -cne "SWCOMPAT_INPUT_FIXTURE=PASS") { throw "Windows MSAA child did not confirm click" }
             Write-Output "SWCOMPAT_MSAA_WINDOWS=PASS"
           } finally { Pop-Location; Remove-Item -LiteralPath $msaa -Recurse -Force }
+          $census = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString())
+          New-Item -ItemType Directory -Path $census | Out-Null
+          Push-Location $census
+          try {
+            $result = @(& $fixture --native-input-msaa-census-control)
+            $rc = $LASTEXITCODE
+            if ($rc -ne 0 -or $result.Count -ne 2 -or $result[0] -cne "SWCOMPAT_CENSUS_WRONG_OWNER=REJECTED" -or $result[1] -cne "SWCOMPAT_CENSUS_FIXTURE=PASS") { throw "Windows census failed" }
+            $lines = @(Get-Content swcompat-native-input-markers.txt)
+            if ($lines.Count -ne 3 -or $lines[0] -cne "SWCOMPAT_INPUT_FIXTURE=READY" -or $lines[1] -cnotmatch '^SWCOMPAT_INPUT_MESSAGES=B00_P00_N00_F[01]$' -or $lines[2] -cne "SWCOMPAT_INPUT_FIXTURE=FAIL") { throw "Census no-action proof failed" }
+            Write-Output "SWCOMPAT_CENSUS_WINDOWS=PASS"
+          } finally { Pop-Location; Remove-Item -LiteralPath $census -Recurse -Force }
           exit 0
       - uses: actions/upload-artifact@v4
         with:
