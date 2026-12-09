@@ -103,6 +103,20 @@ def main():
         if prefix.exists() or prefix.is_symlink():
             validate_prefix(prefix)
             entries.append((source, prefix / "drive_c/windows/system32/dcomp.dll", prefix, True))
+    if os.environ.get("SWCOMPAT_BUILD_MSAA_CENSUS") == "1":
+        if os.environ.get("SWCOMPAT_BUILD_ROOT_IDENTITY") != "1":
+            raise ValueError("MSAA census requires matched root identity")
+        prefix = root / "netfx40-msxml3-prefix"
+        validate_prefix(prefix)
+        source = build / "dlls/oleacc/x86_64-windows/oleacc.dll"
+        data = source.read_bytes()
+        offset = int.from_bytes(data[60:64], "little")
+        if data[:2] != b"MZ" or data[offset:offset+6] != b"PE\0\0\x64\x86":
+            raise ValueError("Invalid rebuilt MSAA x64 PE")
+        entries.extend([
+            (source, engine / "lib/wine/x86_64-windows/oleacc.dll", engine, False),
+            (source, prefix / "drive_c/windows/system32/oleacc.dll", prefix, False),
+        ])
     install_set(entries)
     print("Matched disposable Wine component installation: PASS")
 
