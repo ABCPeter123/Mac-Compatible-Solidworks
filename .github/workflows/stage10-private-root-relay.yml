@@ -1,8 +1,10 @@
-name: Private root relay and same-prefix cleanup synthetic controls
+name: Held root identity and read-only MSAA census
 on:
   push:
-    branches: [experiment/stage10-private-root-relay]
+    branches: [experiment/stage10-held-msaa-census]
     paths:
+      - 'probes/msaa_readonly_census.h'
+      - 'scripts/patch_wiage_oleacc_pushbutton.py'
       - 'probes/installer_owner_capture.swift'
       - 'probes/solidworks_installer_ui_probe.cpp'
       - 'scripts/solidworks_bootstrap_trial.py'
@@ -59,6 +61,10 @@ jobs:
         with:
           name: owner-capture-synthetic-probe
           path: build
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/wiage-11.13-runtime.tar.gz
+          key: wiage-public-native-input-d0cea7ff492dd3801dfa26a2a7d5ed1331e60f65929318d17301a3ce9cbba56c
       - name: Compile and verify pinned runtime
         shell: bash
         run: |
@@ -67,13 +73,15 @@ jobs:
           xcrun swiftc -parse-as-library probes/installer_owner_capture.swift -o build/installer_owner_capture
           xcrun swiftc -parse-as-library probes/synthetic_child_owner.swift -o build/synthetic_child_owner
           ARCHIVE="$RUNNER_TEMP/wiage-11.13-runtime.tar.gz"
-          curl --fail --location --retry 3 --max-time 300 --output "$ARCHIVE" \
+          if [[ ! -f "$ARCHIVE" ]]; then
+            curl --fail --location --retry 3 --max-time 300 --output "$ARCHIVE" \
             "https://github.com/dttdrv/mage/releases/download/preview-2026-08-02/wiage-runtime.tar.gz"
+          fi
           printf '%s  %s\n' d0cea7ff492dd3801dfa26a2a7d5ed1331e60f65929318d17301a3ce9cbba56c "$ARCHIVE" | shasum -a 256 -c -
           python3 -m scripts.wine_engine_archive --archive "$ARCHIVE"
-          mkdir -p "$RUNNER_TEMP/owner-wine"
-          COPYFILE_DISABLE=1 tar --exclude='._*' --exclude='*/._*' -xzf "$ARCHIVE" -C "$RUNNER_TEMP/owner-wine"
-          WINE_BIN="$RUNNER_TEMP/owner-wine/wiage/bin/wine"
+          mkdir -p "$RUNNER_TEMP/msxml3-wine-build"
+          COPYFILE_DISABLE=1 tar --exclude='._*' --exclude='*/._*' -xzf "$ARCHIVE" -C "$RUNNER_TEMP/msxml3-wine-build"
+          WINE_BIN="$RUNNER_TEMP/msxml3-wine-build/wiage/bin/wine"
           test -x "$WINE_BIN"
           echo "SWCOMPAT_WINE=$WINE_BIN" >> "$GITHUB_ENV"
           echo "WINEMSYNC=0" >> "$GITHUB_ENV"
@@ -90,6 +98,7 @@ jobs:
           git -C "$src" checkout --detach FETCH_HEAD
           test "$(git -C "$src" rev-parse HEAD)" = f72bc6d08d6239b9c831454a8b3dca0251c0c1f3
           python3 scripts/patch_wiage_synthetic_child_identity.py "$src"
+          python3 -m scripts.patch_wiage_oleacc_pushbutton "$src"
           brew install bison flex mingw-w64
           export PATH="$(brew --prefix bison)/bin:$(brew --prefix flex)/bin:$PATH"
           export MACOSX_DEPLOYMENT_TARGET=26.0
@@ -102,13 +111,19 @@ jobs:
             --without-ffmpeg --without-krb5 --without-netapi --without-pcap --without-usb \
             --without-inotify --without-capi --without-v4l2 ac_cv_func_pipe2=no \
             >configure.log 2>&1 || { tail -80 configure.log; exit 1; }
-          make -j"$(sysctl -n hw.ncpu)" dlls/ntdll/ntdll.so >make.log 2>&1 || { tail -100 make.log; exit 1; }
+          make -j"$(sysctl -n hw.ncpu)" dlls/ntdll/ntdll.so dlls/oleacc/x86_64-windows/oleacc.dll >make.log 2>&1 || { tail -100 make.log; exit 1; }
           test -f dlls/ntdll/ntdll.so
           lipo dlls/ntdll/ntdll.so -verify_arch x86_64
-          target="$RUNNER_TEMP/owner-wine/wiage/lib/wine/x86_64-unix/ntdll.so"
+          target="$RUNNER_TEMP/msxml3-wine-build/wiage/lib/wine/x86_64-unix/ntdll.so"
           test -f "$target" && test ! -L "$target"
           cp dlls/ntdll/ntdll.so "$target"
           cmp dlls/ntdll/ntdll.so "$target"
+          oleacc="$RUNNER_TEMP/msxml3-wine-build/wiage/lib/wine/x86_64-windows/oleacc.dll"
+          test -f "$oleacc" && test ! -L "$oleacc"
+          test ! -e "$oleacc.swcompat-original"
+          cp "$oleacc" "$oleacc.swcompat-original"
+          cp dlls/oleacc/x86_64-windows/oleacc.dll "$oleacc"
+          cmp dlls/oleacc/x86_64-windows/oleacc.dll "$oleacc"
           echo "SWCOMPAT_SYNTHETIC_QUERY_BUILD=PASS"
       - name: Compare server-selected descendant with independent native owner before and after capture
         shell: bash
@@ -117,6 +132,7 @@ jobs:
           export WINEPREFIX="$RUNNER_TEMP/netfx40-msxml3-prefix" WINEARCH=win64 WINEDEBUG=-all
           python3 -m swcompat --wine "$SWCOMPAT_WINE" --prefix "$WINEPREFIX" --logs-dir "$RUNNER_TEMP/synthetic-owner-logs" init --timeout 120 --skip-bootstrap-mono-gecko
           touch "$WINEPREFIX/.swcompat-netfx481-disposable" "$WINEPREFIX/.swcompat-solidworks-installer-disposable"
+          cmp "$RUNNER_TEMP/pid-map-build/dlls/oleacc/x86_64-windows/oleacc.dll" "$WINEPREFIX/drive_c/windows/system32/oleacc.dll"
           python3 - <<'PY'
           import hashlib, os, re, subprocess
           from pathlib import Path
@@ -137,28 +153,41 @@ jobs:
                   raise ValueError("Synthetic native identity unavailable")
               return int(result.stdout)
 
-          stage_private_root(prefix, fixture, hashlib.sha256(fixture.read_bytes()).hexdigest(),
+          media = Path("build/synthetic-held-census-media.exe")
+          data = fixture.read_bytes()
+          with media.open("xb") as out:
+              out.write(data + bytes(max(0, 65536-len(data))))
+          staged = stage_private_root(prefix, media, hashlib.sha256(media.read_bytes()).hexdigest(),
               agree_disposable_prefix=True, agree_native_observation=True)
 
           def run_case(mode):
               if locate() is not None:
                   raise SystemExit("Synthetic title already present")
-              env = dict(os.environ, SWCOMPAT_SYNTHETIC_PID_MAP="1", SWCOMPAT_PRIVATE_ROOT_LAUNCH="1")
+              env = dict(os.environ, SWCOMPAT_SYNTHETIC_PID_MAP="1", SWCOMPAT_PRIVATE_ROOT_LAUNCH="1",
+                         SWCOMPAT_ROOT_MSAA_CENSUS="1", WINEDLLOVERRIDES="oleacc=b")
               p = subprocess.Popen([str(wine), str(fixture), mode],
                   env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                   start_new_session=True, bufsize=0)
               result = observe_and_finish(p, observer, wine, prefix, env,
-                                          timeout=65, synthetic_oracle=locate)
+                                          timeout=65, synthetic_oracle=locate, require_census=True)
               # Only fixed categories from the relay, no private process data.
               print(result, flush=True)
+              census = result.pop("census", None)
+              if not census or census["examined"] != 2 or census["pushbuttons"] != 1 or census["enabled"] != 1:
+                  raise SystemExit("Held synthetic census failed")
               if result != {"root_started": True, "identity": "PASS",
                   "observation": "INTERIOR_VARIATION", "root_exit": "ZERO", "cleanup": "PREFIX_REAPED"}:
                   raise SystemExit("Staged private relay failed")
               if locate() is not None:
                   raise SystemExit("Synthetic window survived prefix cleanup")
 
-          run_case("--owner-private-staged-direct")
-          print("SWCOMPAT_PRIVATE_RELAY_DIRECT=PASS", flush=True)
-          run_case("--owner-private-staged-nested")
-          print("SWCOMPAT_PRIVATE_RELAY_NESTED=PASS", flush=True)
+          try:
+              run_case("--owner-private-staged-direct")
+              print("SWCOMPAT_HELD_CENSUS_DIRECT=PASS", flush=True)
+              run_case("--owner-private-staged-nested")
+              print("SWCOMPAT_HELD_CENSUS_NESTED=PASS", flush=True)
+          finally:
+              staged.unlink()
+              staged.parent.rmdir()
+              media.unlink()
           PY
