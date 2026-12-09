@@ -21,10 +21,12 @@ def main():
     if (os.environ.get("GITHUB_REPOSITORY") != "ABCPeter123/Mac-Compatible-Solidworks" or
             scope not in {
                 ("push", "refs/heads/experiment/stage10-matched-root-integration"),
+                ("push", "refs/heads/experiment/stage10-matched-msaa-integration"),
                 ("push", "refs/heads/experiment/stage10-authentic-integrated"),
                 ("workflow_dispatch", "refs/heads/experiment/stage10-authentic-integrated"),
             }):
         raise SystemExit("Matched synthetic root control scope rejected")
+    census_requested = scope == ("push", "refs/heads/experiment/stage10-matched-msaa-integration")
     root = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
     prefix = root / "netfx40-msxml3-prefix"
     wine = Path(os.environ["SWCOMPAT_WINE"])
@@ -41,6 +43,10 @@ def main():
     media = Path("build/synthetic-matched-staged-media.exe")
     env = launch_environment(os.environ, prefix, "matched-native-dxmt")
     env.update(SWCOMPAT_SYNTHETIC_PID_MAP="1", SWCOMPAT_PRIVATE_ROOT_LAUNCH="1")
+    env.pop("SWCOMPAT_ROOT_MSAA_CENSUS", None)
+    if census_requested:
+        env["SWCOMPAT_ROOT_MSAA_CENSUS"] = "1"
+        env["WINEDLLOVERRIDES"] = env.get("WINEDLLOVERRIDES", "").strip(";") + ";oleacc=b"
 
     def locate():
         result = subprocess.run([str(locator)], stdout=subprocess.PIPE,
@@ -66,8 +72,12 @@ def main():
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 start_new_session=True, bufsize=0)
             result = observe_and_finish(p, observer, wine, prefix, env, timeout=65,
-                                        synthetic_oracle=locate)
+                                        synthetic_oracle=locate, require_census=census_requested)
             print(result, flush=True)
+            if census_requested:
+                if result.pop("census", None) != {"examined": 2, "mapped": 2, "pushbuttons": 1, "enabled": 1}:
+                    raise SystemExit("Matched held census failed")
+                print("SWCOMPAT_MATCHED_CENSUS_" + name + "=PASS", flush=True)
             if result != {"root_started": True, "identity": "PASS",
                           "observation": "INTERIOR_VARIATION", "root_exit": "ZERO",
                           "cleanup": "PREFIX_REAPED"} or locate() is not None:
