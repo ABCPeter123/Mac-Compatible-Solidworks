@@ -8,6 +8,9 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <tlhelp32.h>
+#include <objbase.h>
+#include <oleauto.h>
+#include "msaa_readonly_census.h"
 #include <cstdio>
 #include <cwchar>
 #include <cwctype>
@@ -234,7 +237,10 @@ static BOOL CALLBACK enumerate(HWND hwnd, LPARAM userdata) {
     return TRUE;
 }
 
+static unsigned census_fixture_clicks = 0;
 static LRESULT CALLBACK test_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
+    if (msg == WM_COMMAND && LOWORD(wparam) == 101 && HIWORD(wparam) == BN_CLICKED && lparam)
+        ++census_fixture_clicks;
     if (msg == WM_PAINT) {
         PAINTSTRUCT paint = {};
         HDC hdc = BeginPaint(hwnd, &paint);
@@ -297,6 +303,14 @@ static int owner_capture_fixture(bool ambiguous = false) {
         ShowWindow(second, SW_SHOWNORMAL);
         UpdateWindow(second);
     }
+    wchar_t census_flag[4] = {};
+    const bool census_requested = GetEnvironmentVariableW(L"SWCOMPAT_ROOT_MSAA_CENSUS",
+        census_flag, 4) == 1 && census_flag[0] == L'1';
+    if (census_requested && !CreateWindowW(L"BUTTON", L"Self-authored census fixture",
+            WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 8, 8, 100, 32, hwnd,
+            reinterpret_cast<HMENU>(static_cast<INT_PTR>(101)), wc.hInstance, nullptr)) {
+        DestroyWindow(hwnd); return 1;
+    }
     ShowWindow(hwnd, SW_SHOWNORMAL);
     UpdateWindow(hwnd);
     DWORD owner = 0;
@@ -316,7 +330,7 @@ static int owner_capture_fixture(bool ambiguous = false) {
     if (!IsWindow(hwnd)) return 1;
     if (second) DestroyWindow(second);
     DestroyWindow(hwnd);
-    return 0;
+    return census_requested && census_fixture_clicks ? 1 : 0;
 }
 
 // Synthetic-only bootstrapper: parent stays alive while a real Win32
@@ -917,6 +931,10 @@ static int private_root_launch(int control) {
     CloseHandle(root.hThread);
     puts("SWCOMPAT_PRIVATE_ROOT=STARTED");
     std::fflush(stdout);
+    wchar_t census_flag[4] = {};
+    // Explicit opt-in; the legacy protocol remains byte-for-byte unchanged.
+    const bool census_requested = GetEnvironmentVariableW(L"SWCOMPAT_ROOT_MSAA_CENSUS",
+        census_flag, 4) == 1 && census_flag[0] == L'1';
     bool ok = false;
     const ULONGLONG deadline = GetTickCount64() + (control ? 6000 : 60000);
     while (GetTickCount64() < deadline && WaitForSingleObject(root.hProcess, 0) == WAIT_TIMEOUT) {
@@ -935,6 +953,22 @@ static int private_root_launch(int control) {
         HeldChain after;
         ok = discover_root_window(root.hProcess, after) &&
              same_held_window(before, after) && resolve_held_chain(after) == native;
+        if (ok && census_requested) {
+            const DWORD owner = after.identity.nodes[after.identity.count - 1].pid;
+            const MsaaCensus census = msaa_readonly_census(after.window, owner);
+            HeldChain final_chain;
+            ok = discover_root_window(root.hProcess, final_chain) &&
+                 same_held_window(before, final_chain) &&
+                 resolve_held_chain(final_chain) == native;
+            if (ok) {
+                if (census.complete)
+                    std::printf("SWCOMPAT_PRIVATE_CENSUS=%u,%u,%u,%u\\n",
+                        census.examined, census.mapped, census.pushbuttons, census.enabled);
+                else
+                    puts("SWCOMPAT_PRIVATE_CENSUS=UNAVAILABLE");
+                std::fflush(stdout);
+            }
+        }
         break;
     }
     puts(ok ? "SWCOMPAT_PRIVATE_IDENTITY=PASS" : "SWCOMPAT_PRIVATE_IDENTITY=FAIL");
