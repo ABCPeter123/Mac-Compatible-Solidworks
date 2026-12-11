@@ -1,0 +1,24 @@
+name: Offline manager direct import readiness controls
+on:
+  push:
+    branches: [experiment/stage10-manager-import-readiness]
+    paths:
+      - 'scripts/solidworks_manager_import_readiness.py'
+      - 'tests/test_solidworks_manager_import_readiness.py'
+      - '.github/workflows/stage10-manager-import-readiness.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-26]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s tests -p 'test_solidworks_manager_import_readiness.py' -v
