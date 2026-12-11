@@ -591,6 +591,7 @@ jobs:
           python -m scripts.solidworks_private_media_fetch --destination build/SolidworksSetup.exe --output build/solidworks-windows-fetch.json
           if ($LASTEXITCODE -ne 0) { throw "Private installer download failed; inspect sanitized fetch status" }
       - name: Verify exact SHA256, original PE and Dassault Authenticode signature
+        id: outer_auth
         if: (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/stage10-authentic-integrated' && inputs.start_without_msync && inputs.try_matched_graphics_after_ipd && inputs.try_webview2_after_ipd && inputs.observe_installer_native_pixels)) && inputs.try_solidworks_after_ipd && inputs.try_481_ipd_apply_candidate && (!inputs.try_matched_graphics_after_ipd || (github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/stage10-authentic-integrated'))
         shell: pwsh
         env:
@@ -607,7 +608,7 @@ jobs:
           Write-Output "Original SOLIDWORKS publisher and SHA256: VERIFIED"
       - name: Authenticate extracted official Installation Manager root
         id: manager_auth
-        if: ${{ inputs.try_matched_root_identity && inputs.try_solidworks_after_ipd && inputs.observe_installer_native_pixels && github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/stage10-authentic-integrated' }}
+        if: ${{ steps.outer_auth.outcome == 'success' && inputs.try_matched_root_identity && inputs.try_solidworks_after_ipd && inputs.observe_installer_native_pixels && github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/stage10-authentic-integrated' }}
         shell: pwsh
         env:
           SWCOMPAT_INSTALLER_SHA256: ${{ secrets.SWCOMPAT_INSTALLER_SHA256 }}
