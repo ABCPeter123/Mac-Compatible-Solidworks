@@ -488,6 +488,7 @@ jobs:
           python3 -m unittest discover -s tests -p 'test_solidworks_private_root_stage.py' -v
           python3 -m unittest discover -s tests -p 'test_netfx481_webview2_persistence.py' -v
           python3 -m unittest discover -s tests -p 'test_solidworks_matched_root_trial.py' -v
+          python3 -m unittest discover -s tests -p 'test_solidworks_manager_extraction.py' -v
       - name: Verify matched installation rollback tests before original media work
         if: inputs.try_matched_graphics_after_ipd
         run: |
@@ -568,6 +569,8 @@ jobs:
     name: Authenticate original Microsoft .NET 4.0 and compile CLR probes
     # Do not fetch private media or compile Windows controls after a failed source gate.
     needs: [absolute-path-regressions]
+    outputs:
+      manager_sha256: ${{ steps.manager_auth.outputs.manager_sha256 }}
     runs-on: windows-2025
     timeout-minutes: ${{ inputs.try_webview2_after_ipd && 35 || inputs.try_solidworks_after_ipd && 35 || 20 }}
     steps:
@@ -602,6 +605,30 @@ jobs:
           if ($signature.Status -ne [System.Management.Automation.SignatureStatus]::Valid) { throw "Invalid Authenticode signature" }
           if ($null -eq $signature.SignerCertificate -or $signature.SignerCertificate.Subject -notmatch '(?i)SOLIDWORKS|DASSAULT') { throw "Unexpected executable publisher" }
           Write-Output "Original SOLIDWORKS publisher and SHA256: VERIFIED"
+      - name: Authenticate extracted official Installation Manager root
+        id: manager_auth
+        if: ${{ inputs.try_matched_root_identity && inputs.try_solidworks_after_ipd && inputs.observe_installer_native_pixels && github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/stage10-authentic-integrated' }}
+        shell: pwsh
+        env:
+          SWCOMPAT_INSTALLER_SHA256: ${{ secrets.SWCOMPAT_INSTALLER_SHA256 }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $directory = Join-Path $env:RUNNER_TEMP "swcompat-authenticated-manager"
+          if (Test-Path -LiteralPath $directory) { throw "Manager extraction directory already exists" }
+          try {
+            python -m scripts.solidworks_manager_extraction --media build/SolidworksSetup.exe --destination $directory --require-root
+            if ($LASTEXITCODE -ne 0) { throw "Manager extraction failed; inspect fixed diagnostic" }
+            $setup = Join-Path $directory "setup.exe"
+            $signature = Get-AuthenticodeSignature -LiteralPath $setup
+            if ($signature.Status -ne [System.Management.Automation.SignatureStatus]::Valid) { throw "Invalid extracted manager signature" }
+            if ($null -eq $signature.SignerCertificate -or $signature.SignerCertificate.Subject -notmatch '(?i)SOLIDWORKS|DASSAULT') { throw "Unexpected extracted manager publisher" }
+            $digest = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash
+            if ($digest -notmatch '^[a-fA-F0-9]{64}$') { throw "Invalid manager digest" }
+            "manager_sha256=$digest" >> $env:GITHUB_OUTPUT
+            Write-Output "SWCOMPAT_MANAGER_PUBLISHER=VERIFIED"
+          } finally {
+            if (Test-Path -LiteralPath $directory) { Remove-Item -LiteralPath $directory -Recurse -Force }
+          }
       - uses: actions/upload-artifact@v4
         if: always() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/stage10-authentic-integrated' && inputs.start_without_msync && inputs.try_matched_graphics_after_ipd && inputs.try_webview2_after_ipd && inputs.observe_installer_native_pixels)) && inputs.try_solidworks_after_ipd && inputs.try_481_ipd_apply_candidate && (!inputs.try_matched_graphics_after_ipd || (github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/stage10-authentic-integrated'))
         with:
@@ -2775,6 +2802,8 @@ jobs:
           SWCOMPAT_ROOT_OUTCOME: ${{ steps.integrated_root.outcome }}
           SWCOMPAT_ROOT_IDENTITY: ${{ inputs.try_matched_root_identity }}
           SWCOMPAT_ROOT_MSAA_CENSUS: ${{ inputs.try_matched_root_identity && github.ref == 'refs/heads/experiment/stage10-authentic-integrated' && '1' || '0' }}
+          SWCOMPAT_ROOT_MANAGER: ${{ inputs.try_matched_root_identity && github.ref == 'refs/heads/experiment/stage10-authentic-integrated' && '1' || '0' }}
+          SWCOMPAT_MANAGER_SHA256: ${{ needs.authentic-netfx40-windows.outputs.manager_sha256 }}
           SWCOMPAT_NATIVE_OBSERVATION: ${{ inputs.observe_installer_native_pixels }}
           SWCOMPAT_INSTALLER_URL: ${{ secrets.SWCOMPAT_INSTALLER_URL }}
           SWCOMPAT_INSTALLER_SHA256: ${{ secrets.SWCOMPAT_INSTALLER_SHA256 }}
