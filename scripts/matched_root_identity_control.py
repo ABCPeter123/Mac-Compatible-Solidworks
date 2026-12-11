@@ -26,7 +26,10 @@ def main():
                 ("workflow_dispatch", "refs/heads/experiment/stage10-authentic-integrated"),
             }):
         raise SystemExit("Matched synthetic root control scope rejected")
-    census_requested = scope == ("push", "refs/heads/experiment/stage10-matched-msaa-integration")
+    census_requested = scope[1] in {
+        "refs/heads/experiment/stage10-matched-msaa-integration",
+        "refs/heads/experiment/stage10-authentic-integrated",
+    }
     root = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
     prefix = root / "netfx40-msxml3-prefix"
     wine = Path(os.environ["SWCOMPAT_WINE"])
