@@ -72,9 +72,25 @@ def parse_census(packet: bytes):
             "pushbuttons": pushbuttons, "enabled": enabled}
 
 ROOT_EXITS = frozenset({"ZERO", "NONZERO", "TIMEOUT", "UNKNOWN"})
+DISCOVERY_REASONS = frozenset({"ROOT_LINK", "SNAPSHOT", "CHAIN_DEPTH", "WINDOW_ENUM",
+    "NO_WINDOW", "AMBIGUOUS_WINDOW", "UNRESPONSIVE_WINDOW", "CHAIN_RECHECK",
+    "NATIVE_MAPPING", "ROOT_EXITED"})
+EARLY_EXITS = frozenset({"ZERO", "DLL_NOT_FOUND", "INVALID_IMAGE", "DLL_INIT_FAILED",
+    "ACCESS_VIOLATION", "OTHER_NONZERO", "UNKNOWN"})
+
+def parse_discovery(packet):
+    match = re.fullmatch(rb"SWCOMPAT_PRIVATE_DISCOVERY=([A-Z_]+),([A-Z_]+)", packet)
+    if not match:
+        raise ValueError("Invalid discovery packet")
+    reason, status = (x.decode("ascii") for x in match.groups())
+    if reason not in DISCOVERY_REASONS or (
+            status not in EARLY_EXITS if reason == "ROOT_EXITED" else status != "RUNNING"):
+        raise ValueError("Invalid discovery category")
+    return reason, status
+
 
 def observe(process: subprocess.Popen, observer: Path, env: dict,
-            *, timeout: float = 90, synthetic_oracle=None, require_census=False) -> dict:
+            *, timeout: float = 90, synthetic_oracle=None, require_census=False, manager_diagnostics=False) -> dict:
     """Consume a staged-root transaction. No PID or raw output is returned."""
     if not 0 < timeout <= 120:
         raise ValueError("Invalid observation deadline")
@@ -97,6 +113,26 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
             return failure("UNEXPECTED_OUTPUT")
         report["root_started"] = True
         packet = read_line(fd, deadline)
+        if manager_diagnostics and packet.startswith(b"SWCOMPAT_PRIVATE_DISCOVERY="):
+            reason, early = parse_discovery(packet)
+            if read_line(fd, deadline) != b"SWCOMPAT_PRIVATE_IDENTITY=FAIL":
+                return failure("UNEXPECTED_OUTPUT")
+            match = re.fullmatch(rb"SWCOMPAT_PRIVATE_ROOT_EXIT=([A-Z]+)", read_line(fd, deadline))
+            if not match or match[1].decode("ascii") not in ROOT_EXITS:
+                return failure("UNEXPECTED_OUTPUT")
+            root_exit = match[1].decode("ascii")
+            if early == "ZERO" and root_exit != "ZERO":
+                return failure("UNEXPECTED_OUTPUT")
+            if early in EARLY_EXITS - {"ZERO", "UNKNOWN"} and root_exit != "NONZERO":
+                return failure("UNEXPECTED_OUTPUT")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or process.wait(timeout=remaining) != 1:
+                return failure("UNEXPECTED_OUTPUT")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not select.select([fd], [], [], remaining)[0] or os.read(fd, 1):
+                return failure("UNEXPECTED_OUTPUT")
+            report.update(discovery_reason=reason, early_exit=early, root_exit=root_exit)
+            return failure("IDENTITY_DISCOVERY_FAILED")
         if packet == b"SWCOMPAT_PRIVATE_IDENTITY=FAIL":
             return failure("IDENTITY_DISCOVERY_FAILED")
         pid = parse_owner(packet)
@@ -186,12 +222,13 @@ def finish_disposable_trial(process: subprocess.Popen, wine: Path, prefix: Path,
 
 def observe_and_finish(process: subprocess.Popen, observer: Path, wine: Path,
                        prefix: Path, env: dict, *, timeout: float = 90,
-                       synthetic_oracle=None, cleanup_fn=None, require_census=False) -> dict:
+                       synthetic_oracle=None, cleanup_fn=None, require_census=False, manager_diagnostics=False) -> dict:
     """Return only sanitized evidence and require prefix shutdown for success."""
     report = None
     try:
         report = observe(process, observer, env, timeout=timeout,
-                         synthetic_oracle=synthetic_oracle, require_census=require_census)
+                         synthetic_oracle=synthetic_oracle, require_census=require_census,
+                         manager_diagnostics=manager_diagnostics)
     finally:
         quiesced = (finish_disposable_trial(process, wine, prefix) if cleanup_fn is None else
                     finish_disposable_trial(process, wine, prefix, cleanup_fn=cleanup_fn))
@@ -200,4 +237,7 @@ def observe_and_finish(process: subprocess.Popen, observer: Path, wine: Path,
         report["identity"] = "NOT_VERIFIED"
         report["observation"] = "CLEANUP_FAILED"
         report.pop("census", None)
+        report.pop("discovery_reason", None)
+        report.pop("early_exit", None)
+        report["root_exit"] = "UNKNOWN"
     return report
