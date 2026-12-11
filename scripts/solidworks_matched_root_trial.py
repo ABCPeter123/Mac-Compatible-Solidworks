@@ -167,7 +167,8 @@ def run(env):
                 stderr=subprocess.DEVNULL, start_new_session=True, bufsize=0)
         with phase("RELAY"):
             report = observe_and_finish(p, observer.resolve(), wine, prefix, launch_env, timeout=100,
-                                        cleanup_fn=_terminate_private_setup_wineserver, require_census=True)
+                                        cleanup_fn=_terminate_private_setup_wineserver, require_census=True,
+                                        manager_diagnostics=True)
     finally:
         if report is None or report.get("cleanup") != "PREFIX_REAPED":
             # Retry only the canonical marked session, never a global kill.
