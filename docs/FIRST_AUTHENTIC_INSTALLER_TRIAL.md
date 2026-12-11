@@ -1,5 +1,23 @@
 # First authentic SOLIDWORKS installer test on Apple Silicon Wine
 
+## December 11: original census trial blocked by expired private URL
+
+[Run 48724396510](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/48724396510) at a7b14ed passed source preflight but Windows job 149778489287 reported `PRESIGNED_URL_EXPIRED` at 05:56:52 UTC. The original file was not downloaded or authenticated and the Mac job was skipped. The complete public MSAA integration remains verified at f012697 ([48291952326](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/48291952326)).
+
+Renew the existing signed GET URL from the owner's authenticated local AWS CLI. With the previously configured `$endpoint` and R2 profile, the following PowerShell commands use the documented private bucket/key (adjust only if the actual key differs). Use the seven-day maximum for this multi-day development cycle; this URL is a bearer credential, so keep the bucket private and the URL only in the GitHub Actions secret.
+
+```powershell
+$bucket = "swcompat-installer-private"
+$key = "SolidworksSetup.exe"
+$url = aws s3 presign "s3://$bucket/$key" --endpoint-url $endpoint --profile swcompat-r2 --region auto --expires-in 604800
+if ($LASTEXITCODE -ne 0 -or -not $url) { throw "Presign failed" }
+$url | gh secret set SWCOMPAT_INSTALLER_URL --repo ABCPeter123/Mac-Compatible-Solidworks
+if ($LASTEXITCODE -ne 0) { throw "Secret update failed" }
+Remove-Variable url
+```
+
+Keep the existing expected SHA-256 only if the original object is unchanged. The retried Windows publisher and hash gate remains mandatory. Optionally validate a local download and hash as described below before changing the secret. If GitHub CLI is unavailable, update the secret via repository Settings > Secrets and variables > Actions. Do not post the URL. After renewal retry the failed jobs of run 48724396510, not an older commit, with `gh run rerun 48724396510 --failed --repo ABCPeter123/Mac-Compatible-Solidworks` or the Actions UI. No repeat until the owner confirms renewal; if the rerun still uses the expired secret, dispatch a fresh run on the exact authorized branch with all three integrated/native observation flags. No public media cache or authorization bypass.
+
 ## December 7: scoped root observation and failure triage
 
 The authorized active branch is `experiment/stage10-authentic-integrated`; use [PROJECT_HANDOFF.md](PROJECT_HANDOFF.md) for its exact current SHA and run ID, not the historical commit references below. The combined public runtime [47850736069](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/47850736069) verified native CLR, all ten managed CAD controls, graphics authorization, both browser compositor profiles, direct and nested staged synthetic window ownership, native interior variation, post-capture identity and canonical session shutdown.
