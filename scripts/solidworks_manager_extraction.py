@@ -177,11 +177,14 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--media", required=True, type=Path)
     p.add_argument("--destination", required=True, type=Path)
+    p.add_argument("--require-root", action="store_true")
     a = p.parse_args()
     try:
         if a.destination.exists() or a.destination.is_symlink() or a.destination.parent.is_symlink():
             raise ExtractionError("DESTINATION_UNAVAILABLE")
         result = extract(a.media, os.environ.get("SWCOMPAT_INSTALLER_SHA256", ""), a.destination)
+        if a.require_root:
+            verified_root_setup(a.destination, result)
         print(json.dumps(result, sort_keys=True))
         return 0
     except ExtractionError as exc:
