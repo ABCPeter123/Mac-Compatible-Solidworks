@@ -50,20 +50,45 @@ class ExtractionTests(unittest.TestCase):
             self.assertEqual(hashlib.sha256(media.read_bytes()).hexdigest(), expected)
 
     def test_unsafe_paths_rejected_before_writing(self):
-        for name in ("../outside", "/absolute", "C:/path", "nested\\evil",
-                     "foo/../escape", "AUX.txt", "x/COM1", "foo:stream",
-                     "x./child", "space /child"):
+        for name, category in (
+            ("../outside","ENTRY_TRAVERSAL"), ("/absolute","ENTRY_ABSOLUTE"),
+            ("C:/path","ENTRY_CHARACTER"), ("C:\\path","ENTRY_CHARACTER"),
+            ("\\rooted","ENTRY_ABSOLUTE"), ("\\\\server\\share","ENTRY_ABSOLUTE"),
+            ("foo/../escape","ENTRY_TRAVERSAL"), ("foo\\..\\escape","ENTRY_TRAVERSAL"),
+            ("foo//child","ENTRY_TRAVERSAL"), ("AUX.txt","ENTRY_DEVICE_NAME"),
+            ("x/COM1","ENTRY_DEVICE_NAME"), ("CON .txt","ENTRY_DEVICE_NAME"),
+            ("CONIN$","ENTRY_DEVICE_NAME"), ("foo:stream","ENTRY_CHARACTER"),
+            ("x./child","ENTRY_TRAILING_ALIAS"), ("space /child","ENTRY_TRAILING_ALIAS"),
+            ("SHORT~1/file","ENTRY_CHARACTER")):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 media, expected = fixture(root, [(name,b"x")])
-                with self.assertRaisesRegex(extraction.ExtractionError, "^UNSAFE_ENTRY$"):
+                with self.assertRaisesRegex(extraction.ExtractionError, "^"+category+"$"):
                     extraction.extract(media, expected, root/"out")
                 self.assertFalse((root/"out").exists())
+
+    def test_windows_relative_separators_preserve_files_and_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            setup = root/"sample.exe"
+            synthetic_pe(setup)
+            media, expected = fixture(root, [
+                ("setup.exe", setup.read_bytes()),
+                ("sldim\\", b""),
+                ("sldim\\nested\\helper[1].dll", b"fixture"),
+                ("sldim/mixed\\resource.dat", b"resource")])
+            dest = root/"out"
+            report = extraction.extract(media, expected, dest)
+            self.assertEqual(report["entrypoint"], "ROOT_SETUP")
+            self.assertEqual((dest/"sldim/nested/helper[1].dll").read_bytes(), b"fixture")
+            self.assertEqual((dest/"sldim/mixed/resource.dat").read_bytes(), b"resource")
+            self.assertEqual((dest/"setup.exe").read_bytes(), setup.read_bytes())
 
     def test_case_collisions_and_file_parent_conflict(self):
         for entries in ([("foo/a",b"x"),("Foo/b",b"y")],
                         [("foo",b"x"),("foo/bar",b"y")],
-                        [("foo",b"x"),("FOO",b"y")]):
+                        [("foo",b"x"),("FOO",b"y")],
+                        [("foo/bar",b"x"),("foo\\bar",b"y")]):
             with self.subTest(entries=entries), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 media, expected = fixture(root, entries)
@@ -78,7 +103,7 @@ class ExtractionTests(unittest.TestCase):
             entry.create_system = 3
             entry.external_attr = (stat.S_IFLNK | 0o777) << 16
             media, expected = fixture(root, [(entry,b"outside")])
-            with self.assertRaisesRegex(extraction.ExtractionError, "^UNSAFE_ENTRY$"):
+            with self.assertRaisesRegex(extraction.ExtractionError, "^ENTRY_FILE_TYPE$"):
                 extraction.extract(media, expected, root/"out")
             self.assertFalse((root/"out").exists())
 
