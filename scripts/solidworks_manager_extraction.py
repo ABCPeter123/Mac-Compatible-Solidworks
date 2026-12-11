@@ -12,7 +12,9 @@ from pathlib import Path
 import re
 import shutil
 import stat
+import struct
 import zipfile
+import zlib
 
 from scripts.solidworks_bootstrap_trial import verify_media
 from scripts.installer_media_preflight import analyze_pe
@@ -21,11 +23,32 @@ MAX_ENTRIES = 10000
 MAX_TOTAL = 1024 * 1024 * 1024
 MAX_FILE = 256 * 1024 * 1024
 MAX_DEPTH = 16
+MAX_CENTRAL_DIRECTORY = 16 * 1024 * 1024
 SAFE_COMPONENT = re.compile(r"[A-Za-z0-9_ .()+,@!#%&'-]{1,120}")
 RESERVED = re.compile(r"(?i)(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?")
 
 class ExtractionError(ValueError):
     pass
+
+def check_directory_budget(media):
+    # Bounded non-ZIP64, single-disk EOCD inspection before ZipFile allocates
+    # central-directory metadata. Reject formats that need another extractor.
+    with media.open("rb") as src:
+        src.seek(0, os.SEEK_END)
+        end = src.tell()
+        src.seek(max(0, end - 65557))
+        tail = src.read(65557)
+    pos = tail.rfind(b"PK\x05\x06")
+    if pos < 0 or len(tail) - pos < 22:
+        raise ExtractionError("ZIP_UNSUPPORTED")
+    _, disk, central_disk, disk_count, count, size, offset, comment = struct.unpack_from(
+        "<4s4H2IH", tail, pos)
+    if disk or central_disk or disk_count != count or count == 0xffff or size == 0xffffffff or offset == 0xffffffff:
+        raise ExtractionError("ZIP_UNSUPPORTED")
+    if not 1 <= count <= MAX_ENTRIES or size > MAX_CENTRAL_DIRECTORY:
+        raise ExtractionError("ENTRY_LIMIT")
+    if pos + 22 + comment > len(tail) or size > end - len(tail) + pos:
+        raise ExtractionError("ZIP_UNSUPPORTED")
 
 def plan(archive):
     infos = archive.infolist()
@@ -87,12 +110,15 @@ def extract(media: Path, expected: str, destination: Path) -> dict:
     except (OSError, ValueError):
         raise ExtractionError("MEDIA_VERIFY") from None
     try:
+        check_directory_budget(media)
         archive = zipfile.ZipFile(media, "r")
     except (OSError, zipfile.BadZipFile):
         raise ExtractionError("ZIP_UNSUPPORTED") from None
     created = False
     try:
         with archive:
+            if destination.exists() or destination.is_symlink() or destination.parent.is_symlink():
+                raise ExtractionError("DESTINATION_UNAVAILABLE")
             entries, setup_parts, total = plan(archive)
             destination.mkdir(mode=0o700)
             created = True
@@ -123,7 +149,7 @@ def extract(media: Path, expected: str, destination: Path) -> dict:
                     "extraction":"ZIP_CRC_VERIFIED", "files":sum(not d for _,_,d in entries),
                     "bytes":written, "entrypoint":"ROOT_SETUP" if len(setup_parts)==1 else "NESTED_SETUP",
                     "architecture":meta["architecture"], "execution":"NOT_ATTEMPTED"}
-    except (OSError, ValueError, RuntimeError, NotImplementedError, zipfile.BadZipFile) as exc:
+    except (OSError, ValueError, RuntimeError, NotImplementedError, zipfile.BadZipFile, EOFError, zlib.error) as exc:
         if created:
             shutil.rmtree(destination)
         if isinstance(exc, ExtractionError):
@@ -141,7 +167,10 @@ def main():
         result = extract(a.media, os.environ.get("SWCOMPAT_INSTALLER_SHA256", ""), a.destination)
         print(json.dumps(result, sort_keys=True))
         return 0
-    except (OSError, ExtractionError):
+    except ExtractionError as exc:
+        print("SWCOMPAT_MANAGER_EXTRACTION=" + str(exc))
+        return 1
+    except OSError:
         print("SWCOMPAT_MANAGER_EXTRACTION=FAILED")
         return 1
 
