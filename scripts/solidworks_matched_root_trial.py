@@ -17,7 +17,7 @@ import subprocess
 import sys
 
 from scripts.solidworks_bootstrap_trial import launch_environment, validate_prefix, verify_media
-from scripts.solidworks_manager_extraction import extract, verified_root_setup
+from scripts.solidworks_manager_extraction import extract, verified_root_setup, verified_manager_engine
 from scripts.private_root_native_relay import observe_and_finish
 from scripts.pinned_prefix_cleanup import quiesce_pinned_prefix as _terminate_private_setup_wineserver
 
@@ -134,6 +134,8 @@ def preflight(env):
             raise ValueError("Invalid expected digest")
         if not re.fullmatch(r"[a-fA-F0-9]{64}", env.get("SWCOMPAT_MANAGER_SHA256", "")):
             raise ValueError("Invalid authenticated manager digest")
+        if not re.fullmatch(r"[a-fA-F0-9]{64}", env.get("SWCOMPAT_SLDIM_SHA256", "")):
+            raise ValueError("Invalid authenticated manager engine digest")
     return prefix, wine, launcher, observer
 
 
@@ -157,8 +159,8 @@ def run(env):
         extraction = extract(Path("build/SolidworksSetup.exe"),
                              env["SWCOMPAT_INSTALLER_SHA256"], directory)
     with phase("MANAGER_DIGEST"):
-        staged, _ = verified_root_setup(directory, extraction,
-                                        env["SWCOMPAT_MANAGER_SHA256"])
+        verified_root_setup(directory, extraction, env["SWCOMPAT_MANAGER_SHA256"])
+        staged, _ = verified_manager_engine(directory, extraction, env["SWCOMPAT_SLDIM_SHA256"])
     report = None
     try:
         with phase("LAUNCH_START"):
@@ -182,7 +184,7 @@ def run(env):
         except OSError:
             pass
     report.update(schema=3, media_verification="SHA256_VERIFIED",
-        launch_target="AUTHENTICATED_EXTRACTED_ROOT_SETUP",
+        launch_target="AUTHENTICATED_DOCUMENTED_SLDIM_ENGINE",
         manager_media_verification="WINDOWS_PUBLISHER_AND_CROSS_HOST_SHA256_VERIFIED",
         extraction=extraction,
         msaa_census_status="OBSERVED" if report.get("census") is not None else "NOT_VERIFIED",
