@@ -78,6 +78,9 @@ class MatchedRootTrialTests(unittest.TestCase):
         self.assertLess(auth.index("Get-AuthenticodeSignature"), auth.index("manager_sha256=$digest"))
         self.assertIn("--require-root", auth)
         self.assertIn("needs.authentic-netfx40-windows.outputs.manager_sha256", launch)
+        self.assertIn("needs.authentic-netfx40-windows.outputs.sldim_sha256", launch)
+        self.assertIn("SWCOMPAT_SLDIM_PUBLISHER=VERIFIED", auth)
+        self.assertIn("--require-manager-engine", auth)
 
 
     def fixture(self, root):
@@ -108,7 +111,7 @@ class MatchedRootTrialTests(unittest.TestCase):
         env = {**allowed(), "RUNNER_TEMP":str(runner), "SWCOMPAT_WINE":str(wine),
                "SWCOMPAT_ROOT_LAUNCHER_SHA256":hashlib.sha256(b"launcher").hexdigest(),
                "SWCOMPAT_ROOT_OBSERVER_SHA256":hashlib.sha256(b"observer").hexdigest(),
-               "SWCOMPAT_INSTALLER_SHA256":"0"*64, "SWCOMPAT_MANAGER_SHA256":"1"*64}
+               "SWCOMPAT_INSTALLER_SHA256":"0"*64, "SWCOMPAT_MANAGER_SHA256":"1"*64, "SWCOMPAT_SLDIM_SHA256":"2"*64}
         return env, prefix, engine, native
 
     def test_preflight_without_download(self):
@@ -132,7 +135,8 @@ class MatchedRootTrialTests(unittest.TestCase):
                                       ("SWCOMPAT_ROOT_LAUNCHER_SHA256","LAUNCHER_DIGEST"),
                                       ("SWCOMPAT_ROOT_OBSERVER_SHA256","OBSERVER_DIGEST"),
                                       ("SWCOMPAT_INSTALLER_SHA256","MEDIA_DIGEST_CONFIG"),
-                                      ("SWCOMPAT_MANAGER_SHA256","MEDIA_DIGEST_CONFIG")):
+                                      ("SWCOMPAT_MANAGER_SHA256","MEDIA_DIGEST_CONFIG"),
+                                      ("SWCOMPAT_SLDIM_SHA256","MEDIA_DIGEST_CONFIG")):
                     with self.subTest(key=key), self.assertRaises(TrialFailure) as failure:
                         preflight({**env,key:"private-test-value"})
                     self.assertEqual(str(failure.exception),category)
@@ -166,8 +170,10 @@ class MatchedRootTrialTests(unittest.TestCase):
             setup = target.read_bytes()
             with zipfile.ZipFile(target, "a") as archive:
                 archive.writestr("setup.exe", setup)
+                archive.writestr("sldim/sldim.exe", setup)
             env["SWCOMPAT_INSTALLER_SHA256"] = hashlib.sha256(target.read_bytes()).hexdigest()
             env["SWCOMPAT_MANAGER_SHA256"] = hashlib.sha256(setup).hexdigest()
+            env["SWCOMPAT_SLDIM_SHA256"] = hashlib.sha256(setup).hexdigest()
             env["SWCOMPAT_INSTALLER_URL"] = "secret-not-for-child"
             with chdir(root), patch("scripts.solidworks_matched_root_trial.sys.platform","darwin"), \
                  patch("scripts.solidworks_matched_root_trial._terminate_private_setup_wineserver",return_value=True), \
@@ -177,9 +183,10 @@ class MatchedRootTrialTests(unittest.TestCase):
                                      "root_exit":"TIMEOUT","cleanup":"PREFIX_REAPED",
                                      "census":{"examined":2,"mapped":2,"pushbuttons":1,"enabled":1}}) as relay:
                 report = run(env)
-                self.assertEqual(report["launch_target"],"AUTHENTICATED_EXTRACTED_ROOT_SETUP")
+                self.assertEqual(report["launch_target"],"AUTHENTICATED_DOCUMENTED_SLDIM_ENGINE")
                 self.assertEqual(popen.call_args.kwargs["env"]["SWCOMPAT_ROOT_MANAGER"],"1")
                 self.assertNotIn("SWCOMPAT_MANAGER_SHA256",popen.call_args.kwargs["env"])
+                self.assertNotIn("SWCOMPAT_SLDIM_SHA256",popen.call_args.kwargs["env"])
                 self.assertEqual(report["media_verification"],"SHA256_VERIFIED")
                 self.assertEqual(report["full_installation"],"NOT_VERIFIED")
                 self.assertEqual(report["msaa_census_status"],"OBSERVED")
@@ -188,7 +195,8 @@ class MatchedRootTrialTests(unittest.TestCase):
                 self.assertIn("oleacc=b",popen.call_args.kwargs["env"]["WINEDLLOVERRIDES"])
                 self.assertNotIn("SWCOMPAT_INSTALLER_SHA256",popen.call_args.kwargs["env"])
                 self.assertNotIn("SWCOMPAT_INSTALLER_URL",popen.call_args.kwargs["env"])
-                self.assertFalse((prefix / "drive_c/swcompat-private-launch").exists())
+                self.assertTrue((prefix / "drive_c/swcompat-private-launch/setup.exe").is_file())
+                self.assertFalse((prefix / "drive_c/swcompat-private-launch/sldim/sldim.exe").exists())
                 self.assertTrue(target.is_file())
 
     def test_unavailable_census_cannot_pass_cli(self):
