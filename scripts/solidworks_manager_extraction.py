@@ -6,6 +6,7 @@ Only fixed categories/counts are reported, never archive entry names.
 """
 from __future__ import annotations
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -155,6 +156,22 @@ def extract(media: Path, expected: str, destination: Path) -> dict:
         if isinstance(exc, ExtractionError):
             raise
         raise ExtractionError("EXTRACTION_FAILED") from None
+
+def verified_root_setup(destination: Path, report: dict, expected: str | None = None):
+    """Only the unique root setup may enter the authentic launch path."""
+    if report.get("entrypoint") != "ROOT_SETUP" or destination.is_symlink():
+        raise ExtractionError("ROOT_SETUP_REQUIRED")
+    matches = [p for p in destination.iterdir() if p.name.casefold() == "setup.exe"]
+    if len(matches) != 1 or matches[0].is_symlink() or not matches[0].is_file():
+        raise ExtractionError("ROOT_SETUP_REQUIRED")
+    setup = matches[0]
+    with setup.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    if expected is not None and (not re.fullmatch(r"[a-fA-F0-9]{64}", expected)
+                                 or digest != expected.lower()):
+        raise ExtractionError("INNER_DIGEST_MISMATCH")
+    return setup, digest
+
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
