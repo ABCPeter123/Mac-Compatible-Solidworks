@@ -486,6 +486,8 @@ jobs:
           esac
           python3 -m unittest discover -s tests -p 'test_private_root_native_relay.py' -v
           python3 -m unittest discover -s tests -p 'test_solidworks_private_root_stage.py' -v
+          python3 -m unittest discover -s tests -p 'test_netfx481_webview2_persistence.py' -v
+          python3 -m unittest discover -s tests -p 'test_solidworks_matched_root_trial.py' -v
       - name: Verify matched installation rollback tests before original media work
         if: inputs.try_matched_graphics_after_ipd
         run: |
