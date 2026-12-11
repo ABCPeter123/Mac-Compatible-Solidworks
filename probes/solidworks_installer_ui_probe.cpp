@@ -723,12 +723,13 @@ struct HeldChain {
     HeldChain &operator=(const HeldChain &) = delete;
 };
 
-static bool discover_root_window(HANDLE root, HeldChain &held) {
+static bool discover_root_window(HANDLE root, HeldChain &held, const char **reason = nullptr) {
+    auto fail = [reason](const char *category) { if (reason) *reason = category; return false; };
     ChainNode root_node = {};
     if (!read_chain_node(root, root_node) ||
-        !child_parent_link(root_node.pid, GetCurrentProcessId())) return false;
+        !child_parent_link(root_node.pid, GetCurrentProcessId())) return fail("ROOT_LINK");
     HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snapshot == INVALID_HANDLE_VALUE) return false;
+    if (snapshot == INVALID_HANDLE_VALUE) return fail("SNAPSHOT");
     std::vector<ProcessRow> rows;
     PROCESSENTRY32W row = {};
     row.dwSize = sizeof(row);
@@ -741,7 +742,7 @@ static bool discover_root_window(HANDLE root, HeldChain &held) {
         if (GetLastError() != ERROR_NO_MORE_FILES) complete = false;
     }
     CloseHandle(snapshot);
-    if (!complete) return false;
+    if (!complete) return fail("SNAPSHOT");
     RootWindowDiscovery found;
     found.pids.insert(root_node.pid);
     // Reject trees deeper than the bounded identity packet, rather than
@@ -751,49 +752,51 @@ static bool discover_root_window(HANDLE root, HeldChain &held) {
         for (const auto &p : rows)
             if (prior.count(p.parent)) found.pids.insert(p.pid);
         if (found.pids.size() == prior.size()) break;
-        if (depth == 7) return false;
+        if (depth == 7) return fail("CHAIN_DEPTH");
     }
-    if (!EnumWindows(find_root_window, reinterpret_cast<LPARAM>(&found)) ||
-        found.count != 1 || !responds_to_null(found.hwnd)) return false;
+    if (!EnumWindows(find_root_window, reinterpret_cast<LPARAM>(&found))) return fail("WINDOW_ENUM");
+    if (found.count == 0) return fail("NO_WINDOW");
+    if (found.count != 1) return fail("AMBIGUOUS_WINDOW");
+    if (!responds_to_null(found.hwnd)) return fail("UNRESPONSIVE_WINDOW");
     // Re-enumerate after the responsiveness call, which can pump startup
     // messages while a second window becomes visible.
     RootWindowDiscovery confirmed;
     confirmed.pids = found.pids;
     if (!EnumWindows(find_root_window, reinterpret_cast<LPARAM>(&confirmed)) ||
         confirmed.count != 1 || confirmed.hwnd != found.hwnd ||
-        confirmed.owner != found.owner) return false;
+        confirmed.owner != found.owner) return fail("CHAIN_RECHECK");
     std::vector<DWORD> reverse_path;
     DWORD pid = found.owner;
     while (true) {
         if (reverse_path.size() == 8 || !pid ||
             std::find(reverse_path.begin(), reverse_path.end(), pid) != reverse_path.end())
-            return false;
+            return fail("CHAIN_RECHECK");
         reverse_path.push_back(pid);
         if (pid == root_node.pid) break;
         auto it = std::find_if(rows.begin(), rows.end(),
                                [pid](const ProcessRow &p) { return p.pid == pid; });
-        if (it == rows.end() || !found.pids.count(it->parent)) return false;
+        if (it == rows.end() || !found.pids.count(it->parent)) return fail("CHAIN_RECHECK");
         pid = it->parent;
     }
     std::reverse(reverse_path.begin(), reverse_path.end());
     for (DWORD id : reverse_path) {
         HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, id);
-        if (!h) return false;
+        if (!h) return fail("CHAIN_RECHECK");
         held.handles.push_back(h);
         const unsigned index = held.identity.count;
         ChainNode &node = held.identity.nodes[index];
         if (!read_chain_node(h, node) || node.pid != id ||
             !child_parent_link(id, index ? held.identity.nodes[index-1].pid : GetCurrentProcessId()) ||
             (index && node.created < held.identity.nodes[index-1].created))
-            return false;
+            return fail("CHAIN_RECHECK");
         ++held.identity.count;
     }
     if (held.identity.nodes[0].pid != root_node.pid ||
         held.identity.nodes[0].created != root_node.created ||
-        WaitForSingleObject(root, 0) != WAIT_TIMEOUT) return false;
+        WaitForSingleObject(root, 0) != WAIT_TIMEOUT) return fail("CHAIN_RECHECK");
     DWORD owner = 0;
     if (!GetWindowThreadProcessId(found.hwnd, &owner) ||
-        owner != held.identity.nodes[held.identity.count-1].pid) return false;
+        owner != held.identity.nodes[held.identity.count-1].pid) return fail("CHAIN_RECHECK");
     held.window = found.hwnd;
     return true;
 }
@@ -941,14 +944,17 @@ static int private_root_launch(int control) {
     const bool census_requested = GetEnvironmentVariableW(L"SWCOMPAT_ROOT_MSAA_CENSUS",
         census_flag, 4) == 1 && census_flag[0] == L'1';
     bool ok = false;
+    const char *discovery = "NO_WINDOW";
+    bool owner_sent = false;
     const ULONGLONG deadline = GetTickCount64() + (control ? 6000 : 60000);
     while (GetTickCount64() < deadline && WaitForSingleObject(root.hProcess, 0) == WAIT_TIMEOUT) {
         HeldChain before;
-        if (!discover_root_window(root.hProcess, before)) { Sleep(100); continue; }
+        if (!discover_root_window(root.hProcess, before, &discovery)) { Sleep(100); continue; }
         if ((control == 1 || control == 2) &&
             before.identity.count != static_cast<unsigned>(control)) break;
         LONG native = resolve_held_chain(before);
-        if (!native) break;
+        if (!native) { discovery = "NATIVE_MAPPING"; break; }
+        owner_sent = true;
         std::printf("SWCOMPAT_CHAIN_NATIVE_PID=%ld\n", native);
         std::fflush(stdout);
         char ack = 0;
@@ -975,6 +981,26 @@ static int private_root_launch(int control) {
             }
         }
         break;
+    }
+    // Failure-only diagnostic packet; existing success protocol is unchanged.
+    if (!ok && manager_requested && !control && !owner_sent) {
+        DWORD early_code = 0;
+        const char *status = "RUNNING";
+        if (WaitForSingleObject(root.hProcess, 0) == WAIT_OBJECT_0) {
+            discovery = "ROOT_EXITED";
+            status = "UNKNOWN";
+            if (GetExitCodeProcess(root.hProcess, &early_code)) {
+                switch (early_code) {
+                    case 0: status = "ZERO"; break;
+                    case 0xc0000135u: status = "DLL_NOT_FOUND"; break;
+                    case 0xc000007bu: status = "INVALID_IMAGE"; break;
+                    case 0xc0000142u: status = "DLL_INIT_FAILED"; break;
+                    case 0xc0000005u: status = "ACCESS_VIOLATION"; break;
+                    default: status = "OTHER_NONZERO"; break;
+                }
+            }
+        }
+        std::printf("SWCOMPAT_PRIVATE_DISCOVERY=%s,%s\n", discovery, status);
     }
     puts(ok ? "SWCOMPAT_PRIVATE_IDENTITY=PASS" : "SWCOMPAT_PRIVATE_IDENTITY=FAIL");
     std::fflush(stdout);
