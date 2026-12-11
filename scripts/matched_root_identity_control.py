@@ -72,7 +72,8 @@ def main():
         staged = stage_private_root(prefix, media, hashlib.sha256(media.read_bytes()).hexdigest(),
             agree_disposable_prefix=True, agree_native_observation=True)
         if manager_requested:
-            manager = staged.with_name("setup.exe")
+            manager = staged.parent / "sldim/sldim.exe"
+            manager.parent.mkdir()
             staged.rename(manager)
             staged = manager
         for mode, name in (("--owner-private-staged-direct", "DIRECT"),
@@ -114,6 +115,8 @@ def main():
         if staged is not None:
             staged.unlink()
             staged.parent.rmdir()
+            if manager_requested:
+                staged.parent.parent.rmdir()
         media.unlink(missing_ok=True)
 
 
