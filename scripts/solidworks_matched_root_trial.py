@@ -32,6 +32,7 @@ def require_scope(env, platform):
             or env.get("SWCOMPAT_NATIVE_OBSERVATION") != "true"
             or env.get("SWCOMPAT_MATCHED_GRAPHICS") != "true"
             or env.get("SWCOMPAT_ROOT_IDENTITY") != "true"
+            or env.get("SWCOMPAT_ROOT_MSAA_CENSUS") != "1"
             or env.get("WINEMSYNC") != "0"):
         raise ValueError("Authorized native observation scope required")
     for gate in ("GRAPHICS", "MANAGED", "ACCELERATED", "CPU", "ROOT", "FINAL"):
@@ -74,6 +75,7 @@ COMPONENTS = (
     ("WIN32U", "dlls/win32u/win32u.so", "lib/wine/x86_64-unix/win32u.so"),
     ("WINEMAC", "dlls/winemac.drv/winemac.so", "lib/wine/x86_64-unix/winemac.so"),
     ("DCOMP", "dlls/dcomp/x86_64-windows/dcomp.dll", "lib/wine/x86_64-windows/dcomp.dll"),
+    ("OLEACC", "dlls/oleacc/x86_64-windows/oleacc.dll", "lib/wine/x86_64-windows/oleacc.dll"),
 )
 
 
@@ -113,6 +115,13 @@ def preflight(env):
     with phase("PREFIX_DCOMP"):
         require_component(prefix / "drive_c/windows/system32/dcomp.dll",
                           digest(native / "dlls/dcomp/x86_64-windows/dcomp.dll"))
+    with phase("PREFIX_OLEACC"):
+        require_component(prefix / "drive_c/windows/system32/oleacc.dll",
+                          digest(native / "dlls/oleacc/x86_64-windows/oleacc.dll"))
+        for original in (engine / "lib/wine/x86_64-windows/oleacc.dll.swcompat-original",
+                         prefix / "drive_c/windows/system32/oleacc.dll.swcompat-original"):
+            if original.is_symlink() or not original.is_file():
+                raise ValueError("Missing original accessibility component backup")
     launcher = Path("build/solidworks_installer_ui_probe.exe")
     observer = Path("build/installer_owner_capture")
     with phase("LAUNCHER_DIGEST"):
@@ -132,7 +141,9 @@ def run(env):
         if key.startswith("SWCOMPAT_") and (key.endswith("_SHA256") or key.endswith("_URL")
                 or key.endswith("_OUTCOME")):
             launch_env.pop(key)
-    launch_env.update(SWCOMPAT_SYNTHETIC_PID_MAP="1", SWCOMPAT_PRIVATE_ROOT_LAUNCH="1")
+    launch_env.update(SWCOMPAT_SYNTHETIC_PID_MAP="1", SWCOMPAT_PRIVATE_ROOT_LAUNCH="1",
+                      SWCOMPAT_ROOT_MSAA_CENSUS="1")
+    launch_env["WINEDLLOVERRIDES"] += ";oleacc=b"
     with phase("MEDIA_VERIFY"):
         verify_media(Path("build/SolidworksSetup.exe"), env["SWCOMPAT_INSTALLER_SHA256"])
     with phase("PRE_LAUNCH_CLEANUP"):
@@ -150,7 +161,7 @@ def run(env):
                 stderr=subprocess.DEVNULL, start_new_session=True, bufsize=0)
         with phase("RELAY"):
             report = observe_and_finish(p, observer.resolve(), wine, prefix, launch_env, timeout=100,
-                                        cleanup_fn=_terminate_private_setup_wineserver)
+                                        cleanup_fn=_terminate_private_setup_wineserver, require_census=True)
     finally:
         if report is None or report.get("cleanup") != "PREFIX_REAPED":
             # Retry only the canonical marked session, never a global kill.
@@ -163,7 +174,8 @@ def run(env):
             staged.parent.rmdir()
         except OSError:
             pass
-    report.update(schema=1, media_verification="SHA256_VERIFIED",
+    report.update(schema=2, media_verification="SHA256_VERIFIED",
+        msaa_census_status="OBSERVED" if report.get("census") is not None else "NOT_VERIFIED",
         launch_profile_requested="matched-native-dxmt",
         macos_onscreen_pixels="NOT_VERIFIED", installation_manager_ui="NOT_VERIFIED",
         full_installation="NOT_VERIFIED", activation="NOT_ATTEMPTED",
@@ -189,7 +201,8 @@ def main(argv=None):
         print(json.dumps(report, sort_keys=True))
         return 0 if (report["identity"] == "PASS" and report["cleanup"] == "PREFIX_REAPED"
                      and report["root_exit"] in {"ZERO", "TIMEOUT"}
-                     and report["observation"] == "INTERIOR_VARIATION") else 1
+                     and report["observation"] == "INTERIOR_VARIATION"
+                     and report["msaa_census_status"] == "OBSERVED") else 1
     except TrialFailure as exc:
         print("SWCOMPAT_ORIGINAL_FAILURE=" + exc.stage)
         return 1
