@@ -47,6 +47,10 @@ def main():
     env = launch_environment(os.environ, prefix, "matched-native-dxmt")
     env.update(SWCOMPAT_SYNTHETIC_PID_MAP="1", SWCOMPAT_PRIVATE_ROOT_LAUNCH="1")
     env.pop("SWCOMPAT_ROOT_MSAA_CENSUS", None)
+    env.pop("SWCOMPAT_ROOT_MANAGER", None)
+    manager_requested = scope[1] == "refs/heads/experiment/stage10-authentic-integrated"
+    if manager_requested:
+        env["SWCOMPAT_ROOT_MANAGER"] = "1"
     if census_requested:
         env["SWCOMPAT_ROOT_MSAA_CENSUS"] = "1"
         env["WINEDLLOVERRIDES"] = env.get("WINEDLLOVERRIDES", "").strip(";") + ";oleacc=b"
@@ -67,6 +71,10 @@ def main():
             stream.write(data + bytes(max(0, MIN_SIZE - len(data))))
         staged = stage_private_root(prefix, media, hashlib.sha256(media.read_bytes()).hexdigest(),
             agree_disposable_prefix=True, agree_native_observation=True)
+        if manager_requested:
+            manager = staged.with_name("setup.exe")
+            staged.rename(manager)
+            staged = manager
         for mode, name in (("--owner-private-staged-direct", "DIRECT"),
                            ("--owner-private-staged-nested", "NESTED")):
             if locate() is not None:
