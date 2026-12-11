@@ -927,6 +927,8 @@ static int private_root_launch(int control) {
     if (control == 2) command += L" --owner-child-fixture";
     if (control == 3) command += L" --owner-ambiguous-fixture";
     if (control == 4) command += L" --owner-headless-fixture";
+    if (control == 5) command += L" --owner-exit-zero-fixture";
+    if (control == 6) command += L" --owner-exit-loader-fixture";
     PROCESS_INFORMATION root = {};
     BOOL launched = CreateProcessW(executable, &command[0], nullptr, nullptr, TRUE,
         EXTENDED_STARTUPINFO_PRESENT, nullptr, directory, &startup.StartupInfo, &root);
@@ -983,7 +985,7 @@ static int private_root_launch(int control) {
         break;
     }
     // Failure-only diagnostic packet; existing success protocol is unchanged.
-    if (!ok && manager_requested && !control && !owner_sent) {
+    if (!ok && manager_requested && (!control || control == 5 || control == 6) && !owner_sent) {
         DWORD early_code = 0;
         const char *status = "RUNNING";
         if (WaitForSingleObject(root.hProcess, 0) == WAIT_OBJECT_0) {
@@ -1020,6 +1022,15 @@ static int private_root_launch(int control) {
 }
 
 int wmain(int argc, wchar_t **argv) {
+    if (argc == 2 && std::wcscmp(argv[1], L"--owner-exit-zero-fixture") == 0) return 0;
+    if (argc == 2 && std::wcscmp(argv[1], L"--owner-exit-loader-fixture") == 0) {
+        ExitProcess(0xc0000135u); // synthetic exit-code transport control only
+        return 1;
+    }
+    if (argc == 2 && std::wcscmp(argv[1], L"--owner-private-staged-exit-zero") == 0)
+        return private_root_launch(5);
+    if (argc == 2 && std::wcscmp(argv[1], L"--owner-private-staged-exit-loader") == 0)
+        return private_root_launch(6);
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-ambiguous-fixture") == 0)
         return owner_capture_fixture(true);
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-headless-fixture") == 0) {
