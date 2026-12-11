@@ -52,7 +52,7 @@ Only share the resulting **sanitized JSON report**, not the installer, serial nu
 - The selected entrypoint's PE architecture, if recognizable, and broad categories of standard imported Windows DLLs.
 - Whether scan limits were reached or symlinks/junctions were skipped.
 - Total entries examined, including directories, with a hard 100,000-entry traversal budget and a separate regular-file limit.
-- Selected entrypoint category: root setup first, nested setup second, bootstrapper last. A bounded incomplete scan cannot establish which entrypoint is globally preferred.
+- Selected entrypoint category: root setup first, nested setup second, bootstrapper last. The scanner counts each observed category. Equal-priority candidates are reported as ambiguous without choosing one for PE analysis. A bounded incomplete scan explicitly reports INCOMPLETE_SCAN; even one observed candidate is not proof of globally unique selection. A unique observed candidate is not authorization to execute it.
 
 The scanner refuses a symlink or junction as its immediate media root and does not descend through encountered symlinks or junctions. Local paths are omitted from its routine success and inventory-error messages. This is a local read-only scanner for a stable media directory, not a security boundary against concurrent hostile filesystem changes.
 
