@@ -578,6 +578,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Verify extracted manager path safety on native Windows before private fetch
+        if: ${{ inputs.try_matched_root_identity && inputs.try_solidworks_after_ipd && inputs.observe_installer_native_pixels && github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/stage10-authentic-integrated' }}
+        shell: pwsh
+        run: |
+          python -m unittest discover -s tests -p 'test_solidworks_manager_extraction.py' -v
+          if ($LASTEXITCODE -ne 0) { throw "Manager extraction regression failed" }
       - name: Fetch private installer and classify missing R2 object or expired signed URL
         if: (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/stage10-authentic-integrated' && inputs.start_without_msync && inputs.try_matched_graphics_after_ipd && inputs.try_webview2_after_ipd && inputs.observe_installer_native_pixels)) && inputs.try_solidworks_after_ipd && inputs.try_481_ipd_apply_candidate && (!inputs.try_matched_graphics_after_ipd || (github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/stage10-authentic-integrated'))
         shell: pwsh
