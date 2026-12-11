@@ -91,3 +91,31 @@ class PrivateRelayTests(unittest.TestCase):
                                     require_census=True)["census"])
         self.assertEqual(self.trial(census=b"SWCOMPAT_PRIVATE_CENSUS=1,0,0,0",
                                     require_census=True)["census"]["pushbuttons"], 0)
+
+    def test_manager_failure_diagnostics_are_bounded_and_not_success(self):
+        prefix = b"SWCOMPAT_PRIVATE_ROOT=STARTED\n"
+        suffix = b"SWCOMPAT_PRIVATE_IDENTITY=FAIL\nSWCOMPAT_PRIVATE_ROOT_EXIT=NONZERO\n"
+        good = b"SWCOMPAT_PRIVATE_DISCOVERY=ROOT_EXITED,DLL_NOT_FOUND\n"
+        for packet, tail, code, clean, enabled, accepted in (
+            (good,suffix,1,True,True,True),
+            (good,suffix,0,True,True,False),
+            (good,suffix,1,False,True,False),
+            (good,suffix,1,True,False,False),
+            (good,suffix+b"EXTRA\n",1,True,True,False),
+            (good,suffix.replace(b"NONZERO",b"ZERO"),1,True,True,False),
+            (b"SWCOMPAT_PRIVATE_DISCOVERY=NO_WINDOW,DLL_NOT_FOUND\n",suffix,1,True,True,False),
+            (b"SWCOMPAT_PRIVATE_DISCOVERY=PRIVATE,UNKNOWN\n",suffix,1,True,True,False),
+        ):
+            source = "import sys;sys.stdout.buffer.write("+repr(prefix+packet+tail)+");sys.stdout.flush();sys.exit("+str(code)+")"
+            with self.subTest(packet=packet, code=code, clean=clean, enabled=enabled), \
+                 subprocess.Popen([sys.executable,"-c",source],stdin=subprocess.PIPE,stdout=subprocess.PIPE) as p, \
+                 patch("scripts.private_root_native_relay.finish_disposable_trial",return_value=clean), \
+                 patch("scripts.private_root_native_relay.subprocess.run") as observer:
+                result = observe_and_finish(p,Path("observer"),Path("wine"),Path("prefix"),{},
+                    timeout=3, manager_diagnostics=enabled)
+                observer.assert_not_called()
+                self.assertEqual(result["identity"],"NOT_VERIFIED")
+                self.assertEqual("discovery_reason" in result,accepted)
+                if accepted:
+                    self.assertEqual(result["early_exit"],"DLL_NOT_FOUND")
+                    self.assertEqual(result["root_exit"],"NONZERO")
