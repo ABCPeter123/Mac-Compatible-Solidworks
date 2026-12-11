@@ -881,7 +881,12 @@ static int private_root_launch(int control) {
     if (GetEnvironmentVariableW(L"SWCOMPAT_PRIVATE_ROOT_LAUNCH", enabled, 4) != 1 ||
         enabled[0] != L'1') return 2;
     const wchar_t *directory = L"C:\\swcompat-private-launch";
-    const wchar_t *executable = L"C:\\swcompat-private-launch\\SolidworksSetup.exe";
+    wchar_t manager_flag[4] = {};
+    const bool manager_requested = GetEnvironmentVariableW(L"SWCOMPAT_ROOT_MANAGER",
+        manager_flag, 4) == 1 && manager_flag[0] == L'1';
+    const wchar_t *executable = manager_requested
+        ? L"C:\\swcompat-private-launch\\setup.exe"
+        : L"C:\\swcompat-private-launch\\SolidworksSetup.exe";
     DWORD attrs = GetFileAttributesW(executable);
     if (attrs == INVALID_FILE_ATTRIBUTES ||
         (attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) return 2;
