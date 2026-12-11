@@ -169,6 +169,7 @@ def inventory(media: Path, *, max_files: int = MAX_FILES, max_entries: int = MAX
     root_setup = nested_setup = bootstrapper = incomplete = False
     setup_file: Path | None = None
     setup_rank = 0
+    entrypoint_counts = Counter({1: 0, 2: 0, 3: 0})
     entries_examined = 0
     entries_queued = 1
     one_file = media.is_file()
@@ -222,16 +223,27 @@ def inventory(media: Path, *, max_files: int = MAX_FILES, max_entries: int = MAX
             rank = 1
         else:
             rank = 0
+        if rank:
+            entrypoint_counts[rank] += 1
         if rank > setup_rank:
             setup_rank, setup_file = rank, current
+        elif rank and rank == setup_rank:
+            setup_file = None
     return {
         "schema": 1,
         "reference_product": "SOLIDWORKS Design 2026",
         "input_kind": "single_file" if one_file else "directory",
         "files_examined": count,
         "entries_examined": entries_examined,
-        "selected_entrypoint_kind": {0: "not_observed", 1: "bootstrapper",
-                                    2: "nested_setup", 3: "root_setup"}[setup_rank],
+        "selected_entrypoint_kind": ("ambiguous" if setup_rank and entrypoint_counts[setup_rank] > 1 else
+                                    {0: "not_observed", 1: "bootstrapper",
+                                     2: "nested_setup", 3: "root_setup"}[setup_rank]),
+        "entrypoint_selection_status": ("INCOMPLETE_SCAN" if incomplete else
+            "AMBIGUOUS" if setup_rank and entrypoint_counts[setup_rank] > 1 else
+            "UNIQUE_OBSERVED" if setup_rank else "NOT_OBSERVED"),
+        "entrypoint_counts": {"bootstrapper": entrypoint_counts[1],
+                              "nested_setup": entrypoint_counts[2],
+                              "root_setup": entrypoint_counts[3]},
         "extension_counts": dict(sorted(kinds.items())),
         "scan_incomplete": incomplete,
         "symlinks_skipped": skipped_symlinks,
@@ -247,7 +259,8 @@ def inventory(media: Path, *, max_files: int = MAX_FILES, max_entries: int = MAX
                         "expected_public_filenames": list(filenames)}
             for component, filenames in PACKAGE_GROUPS.items()
         },
-        "entrypoint_pe": analyze_pe(setup_file) if setup_file else {"format": "not_observed"},
+        "entrypoint_pe": ({"format": "ambiguous"} if setup_rank and entrypoint_counts[setup_rank] > 1 else
+                          analyze_pe(setup_file) if setup_file else {"format": "not_observed"}),
         "interpretation": [
             "Read-only local media inventory; no SOLIDWORKS installation or compatibility test.",
             "Unobserved files might be downloaded later or omitted from partial media.",
