@@ -17,7 +17,7 @@ import subprocess
 import sys
 
 from scripts.solidworks_bootstrap_trial import launch_environment, validate_prefix, verify_media
-from scripts.solidworks_private_root_stage import stage_private_root
+from scripts.solidworks_manager_extraction import extract, verified_root_setup
 from scripts.private_root_native_relay import observe_and_finish
 from scripts.pinned_prefix_cleanup import quiesce_pinned_prefix as _terminate_private_setup_wineserver
 
@@ -33,6 +33,7 @@ def require_scope(env, platform):
             or env.get("SWCOMPAT_MATCHED_GRAPHICS") != "true"
             or env.get("SWCOMPAT_ROOT_IDENTITY") != "true"
             or env.get("SWCOMPAT_ROOT_MSAA_CENSUS") != "1"
+            or env.get("SWCOMPAT_ROOT_MANAGER") != "1"
             or env.get("WINEMSYNC") != "0"):
         raise ValueError("Authorized native observation scope required")
     for gate in ("GRAPHICS", "MANAGED", "ACCELERATED", "CPU", "ROOT", "FINAL"):
@@ -131,6 +132,8 @@ def preflight(env):
     with phase("MEDIA_DIGEST_CONFIG"):
         if not re.fullmatch(r"[a-fA-F0-9]{64}", env.get("SWCOMPAT_INSTALLER_SHA256", "")):
             raise ValueError("Invalid expected digest")
+        if not re.fullmatch(r"[a-fA-F0-9]{64}", env.get("SWCOMPAT_MANAGER_SHA256", "")):
+            raise ValueError("Invalid authenticated manager digest")
     return prefix, wine, launcher, observer
 
 
@@ -142,17 +145,20 @@ def run(env):
                 or key.endswith("_OUTCOME")):
             launch_env.pop(key)
     launch_env.update(SWCOMPAT_SYNTHETIC_PID_MAP="1", SWCOMPAT_PRIVATE_ROOT_LAUNCH="1",
-                      SWCOMPAT_ROOT_MSAA_CENSUS="1")
+                      SWCOMPAT_ROOT_MSAA_CENSUS="1", SWCOMPAT_ROOT_MANAGER="1")
     launch_env["WINEDLLOVERRIDES"] += ";oleacc=b"
     with phase("MEDIA_VERIFY"):
         verify_media(Path("build/SolidworksSetup.exe"), env["SWCOMPAT_INSTALLER_SHA256"])
     with phase("PRE_LAUNCH_CLEANUP"):
         if not _terminate_private_setup_wineserver(wine, prefix):
             raise ValueError("Pre-launch session cleanup failed")
-    with phase("MEDIA_STAGE"):
-        staged = stage_private_root(prefix, Path("build/SolidworksSetup.exe"),
-            env["SWCOMPAT_INSTALLER_SHA256"], agree_disposable_prefix=True,
-            agree_native_observation=True)
+    with phase("MANAGER_EXTRACTION"):
+        directory = prefix / "drive_c/swcompat-private-launch"
+        extraction = extract(Path("build/SolidworksSetup.exe"),
+                             env["SWCOMPAT_INSTALLER_SHA256"], directory)
+    with phase("MANAGER_DIGEST"):
+        staged, _ = verified_root_setup(directory, extraction,
+                                        env["SWCOMPAT_MANAGER_SHA256"])
     report = None
     try:
         with phase("LAUNCH_START"):
@@ -168,13 +174,16 @@ def run(env):
             _terminate_private_setup_wineserver(wine, prefix)
         with phase("STAGED_MEDIA_REMOVAL"):
             staged.unlink(missing_ok=True)
-        # The original bootstrapper may extract files beside itself. Never
+        # The manager may modify or extract files beside itself. Never
         # recursively delete an untrusted tree or upload the disposable prefix.
         try:
             staged.parent.rmdir()
         except OSError:
             pass
-    report.update(schema=2, media_verification="SHA256_VERIFIED",
+    report.update(schema=3, media_verification="SHA256_VERIFIED",
+        launch_target="AUTHENTICATED_EXTRACTED_ROOT_SETUP",
+        manager_media_verification="WINDOWS_PUBLISHER_AND_CROSS_HOST_SHA256_VERIFIED",
+        extraction=extraction,
         msaa_census_status="OBSERVED" if report.get("census") is not None else "NOT_VERIFIED",
         launch_profile_requested="matched-native-dxmt",
         macos_onscreen_pixels="NOT_VERIFIED", installation_manager_ui="NOT_VERIFIED",
