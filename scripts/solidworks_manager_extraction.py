@@ -186,11 +186,35 @@ def verified_root_setup(destination: Path, report: dict, expected: str | None = 
     return setup, digest
 
 
+def verified_manager_engine(destination: Path, report: dict, expected: str | None = None):
+    """Resolve only the documented sldim/sldim.exe, never arbitrary nested setup."""
+    verified_root_setup(destination, report)
+    def unique(directory, name, is_directory=False):
+        matches = [p for p in directory.iterdir() if p.name.casefold() == name]
+        if len(matches) != 1 or matches[0].is_symlink():
+            raise ExtractionError("MANAGER_ENGINE_REQUIRED")
+        p = matches[0]
+        if not (p.is_dir() if is_directory else p.is_file()):
+            raise ExtractionError("MANAGER_ENGINE_REQUIRED")
+        return p
+    engine = unique(unique(destination, "sldim", True), "sldim.exe")
+    metadata = analyze_pe(engine)
+    if metadata.get("format") != "pe" or metadata.get("architecture") not in {"x86", "x64"}:
+        raise ExtractionError("MANAGER_ENGINE_PE_INVALID")
+    with engine.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    if expected is not None and (not re.fullmatch(r"[a-fA-F0-9]{64}", expected)
+                                 or digest != expected.lower()):
+        raise ExtractionError("MANAGER_ENGINE_DIGEST_MISMATCH")
+    return engine, digest
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--media", required=True, type=Path)
     p.add_argument("--destination", required=True, type=Path)
     p.add_argument("--require-root", action="store_true")
+    p.add_argument("--require-manager-engine", action="store_true")
     a = p.parse_args()
     try:
         if a.destination.exists() or a.destination.is_symlink() or a.destination.parent.is_symlink():
@@ -198,6 +222,10 @@ def main():
         result = extract(a.media, os.environ.get("SWCOMPAT_INSTALLER_SHA256", ""), a.destination)
         if a.require_root:
             verified_root_setup(a.destination, result)
+        if a.require_manager_engine:
+            engine, _ = verified_manager_engine(a.destination, result)
+            result["manager_engine"] = "DOCUMENTED_SLDIM"
+            result["manager_engine_architecture"] = analyze_pe(engine)["architecture"]
         print(json.dumps(result, sort_keys=True))
         return 0
     except ExtractionError as exc:
