@@ -131,5 +131,22 @@ class ExtractionTests(unittest.TestCase):
             with self.assertRaisesRegex(extraction.ExtractionError, "^ZIP_UNSUPPORTED$"):
                 extraction.extract(media, expected, root/"out")
 
+    def test_root_setup_digest_and_nested_denial(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            media, expected = fixture(root)
+            dest = root/"out"
+            report = extraction.extract(media, expected, dest)
+            setup, digest = extraction.verified_root_setup(dest, report)
+            self.assertEqual(digest, hashlib.sha256(setup.read_bytes()).hexdigest())
+            self.assertEqual(extraction.verified_root_setup(dest, report, digest)[0], setup)
+            with self.assertRaisesRegex(extraction.ExtractionError, "^INNER_DIGEST_MISMATCH$"):
+                extraction.verified_root_setup(dest, report, "0"*64)
+            with self.assertRaisesRegex(extraction.ExtractionError, "^ROOT_SETUP_REQUIRED$"):
+                extraction.verified_root_setup(dest, dict(report, entrypoint="NESTED_SETUP"))
+            setup.write_bytes(b"changed")
+            with self.assertRaisesRegex(extraction.ExtractionError, "^INNER_DIGEST_MISMATCH$"):
+                extraction.verified_root_setup(dest, report, digest)
+
 if __name__ == "__main__":
     unittest.main()
