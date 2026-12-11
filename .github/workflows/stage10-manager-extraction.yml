@@ -6,6 +6,8 @@ on:
       - '.github/workflows/stage10-manager-extraction.yml'
       - 'scripts/solidworks_manager_extraction.py'
       - 'tests/test_solidworks_manager_extraction.py'
+      - 'tests/test_solidworks_matched_root_trial.py'
+      - '.github/workflows/netfx40-legacy-ci.yml'
 permissions:
   contents: read
 jobs:
@@ -22,3 +24,5 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m unittest discover -s tests -p 'test_solidworks_manager_extraction.py' -v
+      - if: matrix.os == 'ubuntu-24.04'
+        run: python -m unittest discover -s tests -p 'test_solidworks_matched_root_trial.py' -v
