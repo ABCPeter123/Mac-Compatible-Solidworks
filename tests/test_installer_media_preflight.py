@@ -220,5 +220,34 @@ class InstallerMediaPreflightTests(unittest.TestCase):
             self.assertEqual(output.read_bytes(), original)
 
 
+    def test_equal_rank_setup_candidates_are_not_silently_selected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for folder, machine in (("private_A", 0x8664), ("private_B", 0x14C)):
+                sub = root / folder
+                sub.mkdir()
+                synthetic_pe(sub / "setup.exe", machine=machine)
+            result = inventory(root)
+            self.assertEqual(result["entrypoint_selection_status"], "AMBIGUOUS")
+            self.assertEqual(result["selected_entrypoint_kind"], "ambiguous")
+            self.assertEqual(result["entrypoint_counts"]["nested_setup"], 2)
+            self.assertEqual(result["entrypoint_pe"], {"format":"ambiguous"})
+            self.assertNotIn("private_A", json.dumps(result))
+            synthetic_pe(root / "setup.exe")
+            result = inventory(root)
+            self.assertEqual(result["entrypoint_selection_status"], "UNIQUE_OBSERVED")
+            self.assertEqual(result["entrypoint_counts"]["root_setup"], 1)
+            self.assertEqual(result["entrypoint_pe"]["architecture"], "x64")
+
+    def test_incomplete_scan_never_certifies_unique_selection(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            synthetic_pe(root / "setup.exe")
+            (root / "z.cab").write_bytes(b"x")
+            result = inventory(root, max_files=1)
+            self.assertTrue(result["scan_incomplete"])
+            self.assertEqual(result["entrypoint_selection_status"], "INCOMPLETE_SCAN")
+            self.assertEqual(result["entrypoint_counts"]["root_setup"], 1)
+
 if __name__ == "__main__":
     unittest.main()
