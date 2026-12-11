@@ -1,0 +1,149 @@
+"""Bounded offline extraction of a verified ZIP self-extracting bootstrapper.
+
+Never executes media or downloads anything. Reject unsupported formats rather
+than guessing a command-line switch. Output directory must be new and private.
+Only fixed categories/counts are reported, never archive entry names.
+"""
+from __future__ import annotations
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import zipfile
+
+from scripts.solidworks_bootstrap_trial import verify_media
+from scripts.installer_media_preflight import analyze_pe
+
+MAX_ENTRIES = 10000
+MAX_TOTAL = 1024 * 1024 * 1024
+MAX_FILE = 256 * 1024 * 1024
+MAX_DEPTH = 16
+SAFE_COMPONENT = re.compile(r"[A-Za-z0-9_ .()+,@!#%&'-]{1,120}")
+RESERVED = re.compile(r"(?i)(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?")
+
+class ExtractionError(ValueError):
+    pass
+
+def plan(archive):
+    infos = archive.infolist()
+    if not 1 <= len(infos) <= MAX_ENTRIES:
+        raise ExtractionError("ENTRY_LIMIT")
+    paths = {}
+    explicit = set()
+    total = 0
+    entries = []
+    for info in infos:
+        name = info.orig_filename
+        directory = info.is_dir()
+        if name != info.filename or "\\" in name or name.startswith("/") or info.flag_bits & 1:
+            raise ExtractionError("UNSAFE_ENTRY")
+        parts = name.removesuffix("/").split("/")
+        if len(parts) > MAX_DEPTH or len(name) > 240 or any(
+            not SAFE_COMPONENT.fullmatch(p) or p in {".", ".."}
+            or p.endswith((".", " ")) or RESERVED.fullmatch(p) for p in parts
+        ):
+            raise ExtractionError("UNSAFE_ENTRY")
+        mode = info.external_attr >> 16
+        kind = stat.S_IFMT(mode)
+        if kind not in (0, stat.S_IFDIR if directory else stat.S_IFREG):
+            raise ExtractionError("UNSAFE_ENTRY")
+        # Reject Windows reparse-point entries as well as POSIX links.
+        if info.external_attr & 0x400:
+            raise ExtractionError("UNSAFE_ENTRY")
+        key = tuple(p.casefold() for p in parts)
+        if key in explicit:
+            raise ExtractionError("PATH_COLLISION")
+        explicit.add(key)
+        for i in range(1, len(parts)+1):
+            prefix = tuple(parts[:i])
+            folded = key[:i]
+            is_dir = directory or i != len(parts)
+            if folded in paths and paths[folded] != (prefix, is_dir):
+                raise ExtractionError("PATH_COLLISION")
+            paths[folded] = (prefix, is_dir)
+        if directory and info.file_size:
+            raise ExtractionError("UNSAFE_ENTRY")
+        if not 0 <= info.file_size <= MAX_FILE:
+            raise ExtractionError("SIZE_LIMIT")
+        total += info.file_size
+        if total > MAX_TOTAL:
+            raise ExtractionError("SIZE_LIMIT")
+        entries.append((info, parts, directory))
+    # Official installation uses setup.exe from the extracted directory.
+    candidates = [(info, parts) for info, parts, directory in entries
+                  if not directory and parts[-1].casefold() == "setup.exe"]
+    root = [(info, parts) for info, parts in candidates if len(parts) == 1]
+    preferred = root or candidates
+    if len(preferred) != 1:
+        raise ExtractionError("SETUP_AMBIGUOUS" if preferred else "SETUP_NOT_FOUND")
+    return entries, preferred[0][1], total
+
+def extract(media: Path, expected: str, destination: Path) -> dict:
+    try:
+        verify_media(media, expected)
+    except (OSError, ValueError):
+        raise ExtractionError("MEDIA_VERIFY") from None
+    try:
+        archive = zipfile.ZipFile(media, "r")
+    except (OSError, zipfile.BadZipFile):
+        raise ExtractionError("ZIP_UNSUPPORTED") from None
+    created = False
+    try:
+        with archive:
+            entries, setup_parts, total = plan(archive)
+            destination.mkdir(mode=0o700)
+            created = True
+            written = 0
+            for info, parts, directory in entries:
+                target = destination.joinpath(*parts)
+                if directory:
+                    target.mkdir(parents=True, exist_ok=True)
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                size = 0
+                with archive.open(info) as src, target.open("xb") as dst:
+                    while chunk := src.read(1024 * 1024):
+                        size += len(chunk)
+                        written += len(chunk)
+                        if size > info.file_size or written > total:
+                            raise ExtractionError("SIZE_LIMIT")
+                        dst.write(chunk)
+                if size != info.file_size:
+                    raise ExtractionError("SIZE_MISMATCH")
+            if written != total:
+                raise ExtractionError("SIZE_MISMATCH")
+            setup = destination.joinpath(*setup_parts)
+            meta = analyze_pe(setup)
+            if meta.get("format") != "pe" or meta.get("architecture") not in {"x86", "x64"}:
+                raise ExtractionError("SETUP_PE_INVALID")
+            return {"schema": 1, "media_verification":"SHA256_VERIFIED",
+                    "extraction":"ZIP_CRC_VERIFIED", "files":sum(not d for _,_,d in entries),
+                    "bytes":written, "entrypoint":"ROOT_SETUP" if len(setup_parts)==1 else "NESTED_SETUP",
+                    "architecture":meta["architecture"], "execution":"NOT_ATTEMPTED"}
+    except (OSError, ValueError, RuntimeError, NotImplementedError, zipfile.BadZipFile) as exc:
+        if created:
+            shutil.rmtree(destination)
+        if isinstance(exc, ExtractionError):
+            raise
+        raise ExtractionError("EXTRACTION_FAILED") from None
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--media", required=True, type=Path)
+    p.add_argument("--destination", required=True, type=Path)
+    a = p.parse_args()
+    try:
+        if a.destination.exists() or a.destination.is_symlink() or a.destination.parent.is_symlink():
+            raise ExtractionError("DESTINATION_UNAVAILABLE")
+        result = extract(a.media, os.environ.get("SWCOMPAT_INSTALLER_SHA256", ""), a.destination)
+        print(json.dumps(result, sort_keys=True))
+        return 0
+    except (OSError, ExtractionError):
+        print("SWCOMPAT_MANAGER_EXTRACTION=FAILED")
+        return 1
+
+if __name__ == "__main__":
+    raise SystemExit(main())
