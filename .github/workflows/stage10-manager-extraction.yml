@@ -1,7 +1,7 @@
 name: Offline Installation Manager extraction controls
 on:
   push:
-    branches: [experiment/stage10-manager-extraction]
+    branches: [experiment/stage10-manager-extraction, experiment/stage10-manager-windows-paths]
     paths:
       - '.github/workflows/stage10-manager-extraction.yml'
       - 'scripts/solidworks_manager_extraction.py'
