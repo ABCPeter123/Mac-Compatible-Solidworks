@@ -5,6 +5,7 @@ import runpy
 from pathlib import Path
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 from scripts.solidworks_matched_root_trial import REPO, REF, COMPONENTS, TrialFailure, preflight, require_scope, require_component, run
@@ -14,7 +15,7 @@ def allowed():
     env = {"GITHUB_ACTIONS":"true", "GITHUB_REPOSITORY":REPO, "GITHUB_REF":REF,
            "GITHUB_EVENT_NAME":"push", "SWCOMPAT_NATIVE_OBSERVATION":"true",
            "SWCOMPAT_MATCHED_GRAPHICS":"true", "SWCOMPAT_ROOT_IDENTITY":"true",
-           "WINEMSYNC":"0", "SWCOMPAT_ROOT_MSAA_CENSUS":"1"}
+           "WINEMSYNC":"0", "SWCOMPAT_ROOT_MSAA_CENSUS":"1", "SWCOMPAT_ROOT_MANAGER":"1"}
     env.update({"SWCOMPAT_"+key+"_OUTCOME":"success" for key in
                 ("GRAPHICS", "MANAGED", "ACCELERATED", "CPU", "ROOT", "FINAL")})
     return env
@@ -48,7 +49,7 @@ class MatchedRootTrialTests(unittest.TestCase):
 
     def test_gate_denial_precedes_any_file_or_process_operation(self):
         with patch("scripts.solidworks_matched_root_trial.subprocess.Popen") as popen, \
-             patch("scripts.solidworks_matched_root_trial.stage_private_root") as stage:
+             patch("scripts.solidworks_matched_root_trial.extract") as stage:
             with self.assertRaises(ValueError):
                 run({})
             popen.assert_not_called()
@@ -73,6 +74,10 @@ class MatchedRootTrialTests(unittest.TestCase):
                         launch.rindex("scripts.solidworks_matched_root_trial"))
         self.assertIn('test "$SWCOMPAT_NATIVE_OBSERVATION" = true', launch)
         self.assertIn("Get-AuthenticodeSignature", body)
+        auth = body.split("      - name: Authenticate extracted official Installation Manager root",1)[1].split("      - uses: actions/upload-artifact",1)[0]
+        self.assertLess(auth.index("Get-AuthenticodeSignature"), auth.index("manager_sha256=$digest"))
+        self.assertIn("--require-root", auth)
+        self.assertIn("needs.authentic-netfx40-windows.outputs.manager_sha256", launch)
 
 
     def fixture(self, root):
@@ -103,7 +108,7 @@ class MatchedRootTrialTests(unittest.TestCase):
         env = {**allowed(), "RUNNER_TEMP":str(runner), "SWCOMPAT_WINE":str(wine),
                "SWCOMPAT_ROOT_LAUNCHER_SHA256":hashlib.sha256(b"launcher").hexdigest(),
                "SWCOMPAT_ROOT_OBSERVER_SHA256":hashlib.sha256(b"observer").hexdigest(),
-               "SWCOMPAT_INSTALLER_SHA256":"0"*64}
+               "SWCOMPAT_INSTALLER_SHA256":"0"*64, "SWCOMPAT_MANAGER_SHA256":"1"*64}
         return env, prefix, engine, native
 
     def test_preflight_without_download(self):
@@ -126,7 +131,8 @@ class MatchedRootTrialTests(unittest.TestCase):
                 for key, category in (("GITHUB_REPOSITORY","SCOPE"),
                                       ("SWCOMPAT_ROOT_LAUNCHER_SHA256","LAUNCHER_DIGEST"),
                                       ("SWCOMPAT_ROOT_OBSERVER_SHA256","OBSERVER_DIGEST"),
-                                      ("SWCOMPAT_INSTALLER_SHA256","MEDIA_DIGEST_CONFIG")):
+                                      ("SWCOMPAT_INSTALLER_SHA256","MEDIA_DIGEST_CONFIG"),
+                                      ("SWCOMPAT_MANAGER_SHA256","MEDIA_DIGEST_CONFIG")):
                     with self.subTest(key=key), self.assertRaises(TrialFailure) as failure:
                         preflight({**env,key:"private-test-value"})
                     self.assertEqual(str(failure.exception),category)
@@ -157,7 +163,11 @@ class MatchedRootTrialTests(unittest.TestCase):
             target = root / "build/SolidworksSetup.exe"
             if media != target:
                 media.rename(target)
-            env["SWCOMPAT_INSTALLER_SHA256"] = expected
+            setup = target.read_bytes()
+            with zipfile.ZipFile(target, "a") as archive:
+                archive.writestr("setup.exe", setup)
+            env["SWCOMPAT_INSTALLER_SHA256"] = hashlib.sha256(target.read_bytes()).hexdigest()
+            env["SWCOMPAT_MANAGER_SHA256"] = hashlib.sha256(setup).hexdigest()
             env["SWCOMPAT_INSTALLER_URL"] = "secret-not-for-child"
             with chdir(root), patch("scripts.solidworks_matched_root_trial.sys.platform","darwin"), \
                  patch("scripts.solidworks_matched_root_trial._terminate_private_setup_wineserver",return_value=True), \
@@ -167,6 +177,9 @@ class MatchedRootTrialTests(unittest.TestCase):
                                      "root_exit":"TIMEOUT","cleanup":"PREFIX_REAPED",
                                      "census":{"examined":2,"mapped":2,"pushbuttons":1,"enabled":1}}) as relay:
                 report = run(env)
+                self.assertEqual(report["launch_target"],"AUTHENTICATED_EXTRACTED_ROOT_SETUP")
+                self.assertEqual(popen.call_args.kwargs["env"]["SWCOMPAT_ROOT_MANAGER"],"1")
+                self.assertNotIn("SWCOMPAT_MANAGER_SHA256",popen.call_args.kwargs["env"])
                 self.assertEqual(report["media_verification"],"SHA256_VERIFIED")
                 self.assertEqual(report["full_installation"],"NOT_VERIFIED")
                 self.assertEqual(report["msaa_census_status"],"OBSERVED")
