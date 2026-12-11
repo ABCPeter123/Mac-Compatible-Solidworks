@@ -14,7 +14,7 @@ def allowed():
     env = {"GITHUB_ACTIONS":"true", "GITHUB_REPOSITORY":REPO, "GITHUB_REF":REF,
            "GITHUB_EVENT_NAME":"push", "SWCOMPAT_NATIVE_OBSERVATION":"true",
            "SWCOMPAT_MATCHED_GRAPHICS":"true", "SWCOMPAT_ROOT_IDENTITY":"true",
-           "WINEMSYNC":"0"}
+           "WINEMSYNC":"0", "SWCOMPAT_ROOT_MSAA_CENSUS":"1"}
     env.update({"SWCOMPAT_"+key+"_OUTCOME":"success" for key in
                 ("GRAPHICS", "MANAGED", "ACCELERATED", "CPU", "ROOT", "FINAL")})
     return env
@@ -89,6 +89,9 @@ class MatchedRootTrialTests(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(label.encode())
         (prefix / "drive_c/windows/system32/dcomp.dll").write_bytes(b"DCOMP")
+        (prefix / "drive_c/windows/system32/oleacc.dll").write_bytes(b"OLEACC")
+        (prefix / "drive_c/windows/system32/oleacc.dll.swcompat-original").write_bytes(b"original")
+        (engine / "lib/wine/x86_64-windows/oleacc.dll.swcompat-original").write_bytes(b"original")
         wine = engine / "bin/wine"
         wine.touch()
         build = root / "build"
@@ -131,6 +134,16 @@ class MatchedRootTrialTests(unittest.TestCase):
                 with self.assertRaisesRegex(TrialFailure,"^MATCHED_NTDLL$"):
                     preflight(env)
                 (engine / "lib/wine/x86_64-unix/ntdll.so").write_bytes(b"NTDLL")
+                oleacc = prefix / "drive_c/windows/system32/oleacc.dll"
+                oleacc.write_bytes(b"changed")
+                with self.assertRaisesRegex(TrialFailure,"^PREFIX_OLEACC$"):
+                    preflight(env)
+                oleacc.write_bytes(b"OLEACC")
+                backup = oleacc.with_name("oleacc.dll.swcompat-original")
+                backup.unlink()
+                with self.assertRaisesRegex(TrialFailure,"^PREFIX_OLEACC$"):
+                    preflight(env)
+                backup.write_bytes(b"original")
                 (prefix / "drive_c/swcompat-private-launch").mkdir()
                 with self.assertRaisesRegex(TrialFailure,"^STAGE_AVAILABLE$"):
                     preflight(env)
@@ -151,11 +164,26 @@ class MatchedRootTrialTests(unittest.TestCase):
                  patch("scripts.solidworks_matched_root_trial.subprocess.Popen") as popen, \
                  patch("scripts.solidworks_matched_root_trial.observe_and_finish",
                        return_value={"root_started":True,"identity":"PASS","observation":"INTERIOR_VARIATION",
-                                     "root_exit":"TIMEOUT","cleanup":"PREFIX_REAPED"}):
+                                     "root_exit":"TIMEOUT","cleanup":"PREFIX_REAPED",
+                                     "census":{"examined":2,"mapped":2,"pushbuttons":1,"enabled":1}}) as relay:
                 report = run(env)
                 self.assertEqual(report["media_verification"],"SHA256_VERIFIED")
                 self.assertEqual(report["full_installation"],"NOT_VERIFIED")
+                self.assertEqual(report["msaa_census_status"],"OBSERVED")
+                self.assertTrue(relay.call_args.kwargs["require_census"])
+                self.assertEqual(popen.call_args.kwargs["env"]["SWCOMPAT_ROOT_MSAA_CENSUS"],"1")
+                self.assertIn("oleacc=b",popen.call_args.kwargs["env"]["WINEDLLOVERRIDES"])
                 self.assertNotIn("SWCOMPAT_INSTALLER_SHA256",popen.call_args.kwargs["env"])
                 self.assertNotIn("SWCOMPAT_INSTALLER_URL",popen.call_args.kwargs["env"])
                 self.assertFalse((prefix / "drive_c/swcompat-private-launch").exists())
                 self.assertTrue(target.is_file())
+
+    def test_unavailable_census_cannot_pass_cli(self):
+        from scripts import solidworks_matched_root_trial as trial
+        with tempfile.TemporaryDirectory() as tmp, chdir(tmp):
+            Path("build").mkdir()
+            with patch.object(trial, "run", return_value={
+                "identity":"PASS", "cleanup":"PREFIX_REAPED", "root_exit":"TIMEOUT",
+                "observation":"INTERIOR_VARIATION", "msaa_census_status":"NOT_VERIFIED",
+                "census":None}):
+                self.assertEqual(trial.main([]), 1)
