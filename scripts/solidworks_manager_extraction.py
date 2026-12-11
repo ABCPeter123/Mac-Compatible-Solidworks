@@ -25,8 +25,8 @@ MAX_TOTAL = 1024 * 1024 * 1024
 MAX_FILE = 256 * 1024 * 1024
 MAX_DEPTH = 16
 MAX_CENTRAL_DIRECTORY = 16 * 1024 * 1024
-SAFE_COMPONENT = re.compile(r"[A-Za-z0-9_ .()+,@!#%&'-]{1,120}")
-RESERVED = re.compile(r"(?i)(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?")
+SAFE_COMPONENT = re.compile(r"[A-Za-z0-9_ .()+,@!#%&'\[\]{}=$;^-]{1,120}")
+RESERVED = re.compile(r"(?i)(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]|CONIN\$|CONOUT\$|CLOCK\$)")
 
 class ExtractionError(ValueError):
     pass
@@ -60,23 +60,36 @@ def plan(archive):
     total = 0
     entries = []
     for info in infos:
-        name = info.orig_filename
-        directory = info.is_dir()
-        if name != info.filename or "\\" in name or name.startswith("/") or info.flag_bits & 1:
-            raise ExtractionError("UNSAFE_ENTRY")
+        raw = info.orig_filename
+        # WinZip/SFX archives may use Windows relative separators. Normalize
+        # separators only, never remove a traversal or absolute component.
+        name = raw.replace("\\", "/")
+        if "\x00" in raw or info.filename.replace("\\", "/") != name:
+            raise ExtractionError("ENTRY_NAME_MISMATCH")
+        if info.flag_bits & 1:
+            raise ExtractionError("ENTRY_ENCRYPTED")
+        if name.startswith("/"):
+            raise ExtractionError("ENTRY_ABSOLUTE")
+        directory = name.endswith("/")
         parts = name.removesuffix("/").split("/")
-        if len(parts) > MAX_DEPTH or len(name) > 240 or any(
-            not SAFE_COMPONENT.fullmatch(p) or p in {".", ".."}
-            or p.endswith((".", " ")) or RESERVED.fullmatch(p) for p in parts
-        ):
-            raise ExtractionError("UNSAFE_ENTRY")
+        if len(parts) > MAX_DEPTH or len(name) > 240:
+            raise ExtractionError("ENTRY_PATH_LIMIT")
+        for part in parts:
+            if not part or part in {".", ".."}:
+                raise ExtractionError("ENTRY_TRAVERSAL")
+            if part.endswith((".", " ")):
+                raise ExtractionError("ENTRY_TRAILING_ALIAS")
+            if RESERVED.fullmatch(part.split(".", 1)[0].rstrip(" ")):
+                raise ExtractionError("ENTRY_DEVICE_NAME")
+            if not SAFE_COMPONENT.fullmatch(part):
+                raise ExtractionError("ENTRY_CHARACTER")
         mode = info.external_attr >> 16
         kind = stat.S_IFMT(mode)
         if kind not in (0, stat.S_IFDIR if directory else stat.S_IFREG):
-            raise ExtractionError("UNSAFE_ENTRY")
+            raise ExtractionError("ENTRY_FILE_TYPE")
         # Reject Windows reparse-point entries as well as POSIX links.
         if info.external_attr & 0x400:
-            raise ExtractionError("UNSAFE_ENTRY")
+            raise ExtractionError("ENTRY_REPARSE")
         key = tuple(p.casefold() for p in parts)
         if key in explicit:
             raise ExtractionError("PATH_COLLISION")
@@ -89,7 +102,7 @@ def plan(archive):
                 raise ExtractionError("PATH_COLLISION")
             paths[folded] = (prefix, is_dir)
         if directory and info.file_size:
-            raise ExtractionError("UNSAFE_ENTRY")
+            raise ExtractionError("ENTRY_DIRECTORY_DATA")
         if not 0 <= info.file_size <= MAX_FILE:
             raise ExtractionError("SIZE_LIMIT")
         total += info.file_size
