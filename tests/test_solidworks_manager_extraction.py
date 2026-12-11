@@ -173,5 +173,26 @@ class ExtractionTests(unittest.TestCase):
             with self.assertRaisesRegex(extraction.ExtractionError, "^INNER_DIGEST_MISMATCH$"):
                 extraction.verified_root_setup(dest, report, digest)
 
+    def test_documented_engine_requires_exact_path_and_digest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sample = root/"sample.exe"
+            synthetic_pe(sample)
+            payload = sample.read_bytes()
+            media, expected = fixture(root, [
+                ("setup.exe", payload), ("sldim/sldim.exe", payload),
+                ("other/setup.exe", payload)])
+            dest = root/"out"
+            report = extraction.extract(media, expected, dest)
+            engine, digest = extraction.verified_manager_engine(dest, report)
+            self.assertEqual(engine, dest/"sldim/sldim.exe")
+            self.assertEqual(digest, hashlib.sha256(payload).hexdigest())
+            self.assertEqual(extraction.verified_manager_engine(dest, report, digest)[0], engine)
+            with self.assertRaisesRegex(extraction.ExtractionError, "^MANAGER_ENGINE_DIGEST_MISMATCH$"):
+                extraction.verified_manager_engine(dest, report, "0"*64)
+            engine.unlink()
+            with self.assertRaisesRegex(extraction.ExtractionError, "^MANAGER_ENGINE_REQUIRED$"):
+                extraction.verified_manager_engine(dest, report)
+
 if __name__ == "__main__":
     unittest.main()
