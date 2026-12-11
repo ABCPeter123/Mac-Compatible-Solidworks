@@ -22,7 +22,16 @@ def fixture(root, entries=None):
     with zipfile.ZipFile(media, "a", compression=zipfile.ZIP_DEFLATED) as archive:
         for name, data in entries if entries is not None else [
             ("setup.exe", setup.read_bytes()), ("sldim/helper.dll", b"synthetic")]:
-            archive.writestr(name, data)
+            # On Windows ZipInfo normalizes backslashes in constructor.
+            # Preserve the actual deliberately malformed archive bytes.
+            if isinstance(name, str):
+                info = zipfile.ZipInfo("placeholder")
+                info.filename = name
+                info.orig_filename = name
+                info.compress_type = zipfile.ZIP_DEFLATED
+            else:
+                info = name
+            archive.writestr(info, data)
     return media, hashlib.sha256(media.read_bytes()).hexdigest()
 
 class ExtractionTests(unittest.TestCase):
