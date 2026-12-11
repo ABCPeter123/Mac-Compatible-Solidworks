@@ -94,6 +94,22 @@ def main():
                           "cleanup": "PREFIX_REAPED"} or locate() is not None:
                 raise SystemExit("Matched root identity control failed")
             print("SWCOMPAT_MATCHED_ROOT_" + name + "=PASS", flush=True)
+        if manager_requested:
+            for mode, early, root_exit in (
+                ("--owner-private-staged-exit-zero", "ZERO", "ZERO"),
+                ("--owner-private-staged-exit-loader", "DLL_NOT_FOUND", "NONZERO"),
+            ):
+                p = subprocess.Popen([str(wine), str(fixture), mode], env=env, cwd=prefix,
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                    start_new_session=True, bufsize=0)
+                result = observe_and_finish(p, observer, wine, prefix, env, timeout=65,
+                    require_census=True, manager_diagnostics=True)
+                if result != {"root_started": True, "identity": "NOT_VERIFIED",
+                              "observation": "IDENTITY_DISCOVERY_FAILED", "root_exit": root_exit,
+                              "cleanup": "PREFIX_REAPED", "discovery_reason": "ROOT_EXITED",
+                              "early_exit": early}:
+                    raise SystemExit("Manager early exit transport control failed")
+                print("SWCOMPAT_MANAGER_EXIT_CONTROL_" + early + "=PASS", flush=True)
     finally:
         if staged is not None:
             staged.unlink()
