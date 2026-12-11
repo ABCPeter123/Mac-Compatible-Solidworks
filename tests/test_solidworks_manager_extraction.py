@@ -1,0 +1,126 @@
+import hashlib
+import json
+from pathlib import Path
+import runpy
+import stat
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+from scripts import solidworks_manager_extraction as extraction
+
+synthetic_pe = runpy.run_path("tests/test_installer_media_preflight.py")["synthetic_pe"]
+
+def fixture(root, entries=None):
+    media = root / "SolidworksSetup.exe"
+    setup = root / "synthetic-setup.exe"
+    synthetic_pe(media)
+    synthetic_pe(setup)
+    with media.open("ab") as f:
+        f.write(bytes(65536-media.stat().st_size))
+    with zipfile.ZipFile(media, "a", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, data in entries if entries is not None else [
+            ("setup.exe", setup.read_bytes()), ("sldim/helper.dll", b"synthetic")]:
+            archive.writestr(name, data)
+    return media, hashlib.sha256(media.read_bytes()).hexdigest()
+
+class ExtractionTests(unittest.TestCase):
+    def test_sfx_extraction_preserves_bytes_and_redacts_names(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            media, expected = fixture(root)
+            dest = root/"extracted"
+            result = extraction.extract(media, expected, dest)
+            self.assertEqual(result["extraction"], "ZIP_CRC_VERIFIED")
+            self.assertEqual(result["entrypoint"], "ROOT_SETUP")
+            self.assertEqual(result["execution"], "NOT_ATTEMPTED")
+            self.assertEqual((dest/"setup.exe").read_bytes(), (root/"synthetic-setup.exe").read_bytes())
+            self.assertEqual((dest/"sldim/helper.dll").read_bytes(), b"synthetic")
+            self.assertNotIn("helper.dll", json.dumps(result))
+            self.assertEqual(hashlib.sha256(media.read_bytes()).hexdigest(), expected)
+
+    def test_unsafe_paths_rejected_before_writing(self):
+        for name in ("../outside", "/absolute", "C:/path", "nested\\evil",
+                     "foo/../escape", "AUX.txt", "x/COM1", "foo:stream",
+                     "x./child", "space /child"):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                media, expected = fixture(root, [(name,b"x")])
+                with self.assertRaisesRegex(extraction.ExtractionError, "^UNSAFE_ENTRY$"):
+                    extraction.extract(media, expected, root/"out")
+                self.assertFalse((root/"out").exists())
+
+    def test_case_collisions_and_file_parent_conflict(self):
+        for entries in ([("foo/a",b"x"),("Foo/b",b"y")],
+                        [("foo",b"x"),("foo/bar",b"y")],
+                        [("foo",b"x"),("FOO",b"y")]):
+            with self.subTest(entries=entries), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                media, expected = fixture(root, entries)
+                with self.assertRaisesRegex(extraction.ExtractionError, "^PATH_COLLISION$"):
+                    extraction.extract(media, expected, root/"out")
+                self.assertFalse((root/"out").exists())
+
+    def test_link_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            entry = zipfile.ZipInfo("link")
+            entry.create_system = 3
+            entry.external_attr = (stat.S_IFLNK | 0o777) << 16
+            media, expected = fixture(root, [(entry,b"outside")])
+            with self.assertRaisesRegex(extraction.ExtractionError, "^UNSAFE_ENTRY$"):
+                extraction.extract(media, expected, root/"out")
+            self.assertFalse((root/"out").exists())
+
+    def test_ambiguous_missing_and_invalid_setup(self):
+        for entries, category in (
+            ([("a/setup.exe",b"x"),("b/setup.exe",b"x")],"SETUP_AMBIGUOUS"),
+            ([("other.exe",b"x")],"SETUP_NOT_FOUND"),
+            ([("setup.exe",b"x")],"SETUP_PE_INVALID")):
+            with self.subTest(category=category), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                media, expected = fixture(root, entries)
+                with self.assertRaisesRegex(extraction.ExtractionError, "^"+category+"$"):
+                    extraction.extract(media, expected, root/"out")
+                self.assertFalse((root/"out").exists())
+
+    def test_digest_and_existing_output_fail_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            media, expected = fixture(root)
+            dest = root/"out"
+            dest.mkdir()
+            (dest/"keep").write_bytes(b"original")
+            with self.assertRaisesRegex(extraction.ExtractionError, "^MEDIA_VERIFY$"):
+                extraction.extract(media, "0"*64, dest)
+            with self.assertRaisesRegex(extraction.ExtractionError, "^DESTINATION_UNAVAILABLE$"):
+                extraction.extract(media, expected, dest)
+            self.assertEqual((dest/"keep").read_bytes(), b"original")
+
+    def test_archive_limits_before_extraction(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            media, expected = fixture(root)
+            for field, limit, error in (("MAX_ENTRIES",1,"ENTRY_LIMIT"),
+                                        ("MAX_CENTRAL_DIRECTORY",1,"ENTRY_LIMIT"),
+                                        ("MAX_TOTAL",1,"SIZE_LIMIT"),
+                                        ("MAX_FILE",1,"SIZE_LIMIT")):
+                with self.subTest(field=field), patch.object(extraction,field,limit):
+                    with self.assertRaisesRegex(extraction.ExtractionError,"^"+error+"$"):
+                        extraction.extract(media, expected, root/"out")
+                    self.assertFalse((root/"out").exists())
+
+    def test_non_zip_signed_container_not_guessed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            media = root/"SolidworksSetup.exe"
+            synthetic_pe(media)
+            with media.open("ab") as f:
+                f.write(bytes(65536-media.stat().st_size))
+            expected = hashlib.sha256(media.read_bytes()).hexdigest()
+            with self.assertRaisesRegex(extraction.ExtractionError, "^ZIP_UNSUPPORTED$"):
+                extraction.extract(media, expected, root/"out")
+
+if __name__ == "__main__":
+    unittest.main()
