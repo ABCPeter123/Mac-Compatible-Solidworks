@@ -13,7 +13,19 @@ from scripts.solidworks_bootstrap_trial import MIN_SIZE, SENTINEL, launch_enviro
 from scripts.solidworks_private_root_stage import stage_private_root
 from scripts.private_root_native_relay import observe_and_finish
 from scripts.netfx481_trial import validate_prefix
-from scripts.netfx40_legacy import _terminate_private_setup_wineserver
+from scripts.pinned_prefix_cleanup import quiesce_pinned_clr_prefix, quiesce_pinned_prefix
+
+
+def prepare_control_prefix(wine, prefix):
+    # Before the installer marker exists, prove the canonical CLR prefix
+    # quiescent using the pinned server lock and socket, not -k alone.
+    validate_prefix(prefix)
+    marker = prefix / SENTINEL
+    if marker.is_symlink():
+        raise SystemExit("Invalid disposable marker")
+    if not quiesce_pinned_clr_prefix(wine, prefix):
+        raise SystemExit("Pre-control prefix quiescence unverified")
+    marker.touch(exist_ok=True)
 
 
 def main():
@@ -33,13 +45,7 @@ def main():
     root = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
     prefix = root / "netfx40-msxml3-prefix"
     wine = Path(os.environ["SWCOMPAT_WINE"])
-    validate_prefix(prefix)
-    if not _terminate_private_setup_wineserver(wine, prefix):
-        raise SystemExit("Pre-control prefix quiescence failed")
-    marker = prefix / SENTINEL
-    if marker.is_symlink():
-        raise SystemExit("Invalid disposable marker")
-    marker.touch(exist_ok=True)
+    prepare_control_prefix(wine, prefix)
     observer = Path("build/installer_owner_capture").resolve(strict=True)
     locator = Path("build/synthetic_child_owner").resolve(strict=True)
     fixture = Path("build/solidworks_installer_ui_probe.exe").resolve(strict=True)
@@ -84,7 +90,8 @@ def main():
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 start_new_session=True, bufsize=0)
             result = observe_and_finish(p, observer, wine, prefix, env, timeout=65,
-                                        synthetic_oracle=locate, require_census=census_requested)
+                                        synthetic_oracle=locate, require_census=census_requested,
+                                        cleanup_fn=quiesce_pinned_prefix)
             print(result, flush=True)
             if census_requested:
                 if result.pop("census", None) != {"examined": 2, "mapped": 2, "pushbuttons": 1, "enabled": 1}:
@@ -104,7 +111,8 @@ def main():
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                     start_new_session=True, bufsize=0)
                 result = observe_and_finish(p, observer, wine, prefix, env, timeout=65,
-                    require_census=True, manager_diagnostics=True)
+                    require_census=True, manager_diagnostics=True,
+                    cleanup_fn=quiesce_pinned_prefix)
                 if result != {"root_started": True, "identity": "NOT_VERIFIED",
                               "observation": "IDENTITY_DISCOVERY_FAILED", "root_exit": root_exit,
                               "cleanup": "PREFIX_REAPED", "discovery_reason": "ROOT_EXITED",
