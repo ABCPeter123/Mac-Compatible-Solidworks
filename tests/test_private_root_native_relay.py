@@ -14,12 +14,12 @@ class PrivateRelayTests(unittest.TestCase):
               root_exit=b"SWCOMPAT_PRIVATE_ROOT_EXIT=TIMEOUT",
               trailing=b"", code=0, clean=True, oracle=None,
               capture=b"SWCOMPAT_OWNER_CAPTURE=INTERIOR_VARIATION\n",
-              calls=1, census=None, require_census=False):
+              calls=1, census=None, require_census=False, late_capture=False, modules=None, require_modules=False):
         source = (
             "import sys\nout=sys.stdout.buffer\n"
             "out.write(b'SWCOMPAT_PRIVATE_ROOT=STARTED\\n'+" + repr(packet) + "+b'\\n');out.flush()\n"
             "if sys.stdin.buffer.read(1)!=b'A':sys.exit(3)\n"
-            "out.write(" + repr((census+b"\n" if census is not None else b"")+identity+b"\n"+root_exit+b"\n"+trailing) + ");out.flush()\n"
+            "out.write(" + repr((census+b"\n" if census is not None else b"")+(modules+b"\n" if modules is not None else b"")+identity+b"\n"+root_exit+b"\n"+trailing) + ");out.flush()\n"
             "sys.exit("+str(code)+")\n"
         )
         with subprocess.Popen([sys.executable, "-c", source], stdin=subprocess.PIPE,
@@ -28,7 +28,8 @@ class PrivateRelayTests(unittest.TestCase):
                        return_value=subprocess.CompletedProcess([], 0, stdout=capture)) as run, \
                  patch("scripts.private_root_native_relay.finish_disposable_trial", return_value=clean) as finish:
                 result = observe_and_finish(p, Path("observer"), Path("wine"), Path("prefix"), {},
-                                            timeout=3, synthetic_oracle=oracle, require_census=require_census)
+                                            timeout=3, synthetic_oracle=oracle, require_census=require_census,
+                                            late_capture=late_capture, require_modules=require_modules)
                 finish.assert_called_once()
                 self.assertEqual(run.call_count, calls)
                 if calls:
@@ -119,3 +120,32 @@ class PrivateRelayTests(unittest.TestCase):
                 if accepted:
                     self.assertEqual(result["early_exit"],"DLL_NOT_FOUND")
                     self.assertEqual(result["root_exit"],"NONZERO")
+
+    def test_late_capture_requires_complete_packet_and_bound_identity(self):
+        options = {"late_capture": True, "require_census": True,
+                   "census": b"SWCOMPAT_PRIVATE_CENSUS=2,2,1,1",
+                   "require_modules": True, "modules": b"SWCOMPAT_PRIVATE_MODULES=17"}
+        good = b"SWCOMPAT_OWNER_LATE_CAPTURE=NO_INTERIOR_VARIATION,INTERIOR_VARIATION\n"
+        result = self.trial(capture=good, **options)
+        self.assertEqual(result["initial_observation"], "NO_INTERIOR_VARIATION")
+        self.assertEqual(result["observation"], "INTERIOR_VARIATION")
+        self.assertTrue(result["owner_module_families"]["webview2_loader"])
+        self.assertTrue(result["owner_module_families"]["direct3d"])
+        self.assertFalse(result["owner_module_families"]["cef"])
+        for overrides in ({"clean":False}, {"identity":b"SWCOMPAT_PRIVATE_IDENTITY=FAIL"},
+                          {"modules":b"SWCOMPAT_PRIVATE_MODULES=32"},
+                          {"modules":b"SWCOMPAT_PRIVATE_MODULES=01"},
+                          {"modules":None}):
+            result=self.trial(capture=good, **{**options,**overrides})
+            self.assertEqual(result["identity"],"NOT_VERIFIED")
+            self.assertNotIn("owner_module_families",result)
+            self.assertNotIn("late_observation",result)
+        for bad in (b"SWCOMPAT_OWNER_CAPTURE=INTERIOR_VARIATION\n",
+                    b"SWCOMPAT_OWNER_CAPTURE=OWNER_CHANGED\n",
+                    b"SWCOMPAT_OWNER_LATE_CAPTURE=INTERIOR_VARIATION,OWNER_CHANGED\n",
+                    good+b"extra"):
+            result=self.trial(capture=bad, **options)
+            self.assertEqual(result["identity"],"NOT_VERIFIED")
+            self.assertNotIn("late_observation",result)
+        result=self.trial(capture=b"SWCOMPAT_OWNER_LATE_CAPTURE=INTERIOR_VARIATION,NO_INTERIOR_VARIATION\n",**options)
+        self.assertEqual(result["observation"],"NO_INTERIOR_VARIATION")
