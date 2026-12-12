@@ -1,0 +1,39 @@
+name: SLDIM late observation controls
+on:
+  push:
+    branches: [experiment/stage10-sldim-late-observation]
+permissions:
+  contents: read
+jobs:
+  relay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s tests -p 'test_private_root_native_relay.py' -v
+      - run: python -m unittest discover -s tests -p 'test_solidworks_matched_root_trial.py' -v
+  mac-compile:
+    runs-on: macos-26
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir -p build
+          xcrun swiftc -parse-as-library probes/installer_owner_capture.swift -o build/installer_owner_capture
+  windows-compile:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          cmake -S probes/installer-ui -B build/installer-ui -G "Visual Studio 18 2026" -A x64
+          if ($LASTEXITCODE -ne 0) { throw "Configure failed" }
+          cmake --build build/installer-ui --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw "Build failed" }
+          & .\build\installer-ui\Release\solidworks_installer_ui_probe.exe --self-test
+          if ($LASTEXITCODE -ne 0) { throw "GDI self test failed" }
