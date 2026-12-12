@@ -1,7 +1,7 @@
 name: SLDIM late observation controls
 on:
   push:
-    branches: [experiment/stage10-sldim-late-observation]
+    branches: [experiment/stage10-sldim-late-observation, experiment/stage10-postcapture-recheck]
 permissions:
   contents: read
 jobs:
