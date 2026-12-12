@@ -54,6 +54,7 @@ def main():
     env.update(SWCOMPAT_SYNTHETIC_PID_MAP="1", SWCOMPAT_PRIVATE_ROOT_LAUNCH="1")
     env.pop("SWCOMPAT_ROOT_MSAA_CENSUS", None)
     env.pop("SWCOMPAT_ROOT_MANAGER", None)
+    env.pop("SWCOMPAT_ROOT_MODULE_CENSUS", None)
     manager_requested = scope[1] == "refs/heads/experiment/stage10-authentic-integrated"
     if manager_requested:
         env["SWCOMPAT_ROOT_MANAGER"] = "1"
@@ -102,6 +103,23 @@ def main():
                           "cleanup": "PREFIX_REAPED"} or locate() is not None:
                 raise SystemExit("Matched root identity control failed")
             print("SWCOMPAT_MATCHED_ROOT_" + name + "=PASS", flush=True)
+        if manager_requested:
+            delayed_env = {**env, "SWCOMPAT_ROOT_MODULE_CENSUS": "1"}
+            p = subprocess.Popen([str(wine), str(fixture), "--owner-private-staged-late"],
+                env=delayed_env, cwd=prefix, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, start_new_session=True, bufsize=0)
+            result = observe_and_finish(p, observer, wine, prefix, delayed_env, timeout=85,
+                synthetic_oracle=locate, require_census=True, cleanup_fn=quiesce_pinned_prefix,
+                late_capture=True, require_modules=True)
+            if (result.get("identity") != "PASS" or result.get("cleanup") != "PREFIX_REAPED"
+                    or result.get("root_exit") != "ZERO"
+                    or result.get("initial_observation") != "INTERIOR_VARIATION"
+                    or result.get("late_observation") != "INTERIOR_VARIATION"
+                    or result.get("census") != {"examined":2,"mapped":2,"pushbuttons":1,"enabled":1}
+                    or result.get("owner_module_families",{}).get("status") not in {"OBSERVED","UNAVAILABLE"}
+                    or locate() is not None):
+                raise SystemExit("Matched late native observation control failed")
+            print("SWCOMPAT_MATCHED_LATE_CAPTURE=PASS", flush=True)
         if manager_requested:
             for mode, early, root_exit in (
                 ("--owner-private-staged-exit-zero", "ZERO", "ZERO"),
