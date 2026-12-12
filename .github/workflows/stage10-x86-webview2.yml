@@ -1,0 +1,39 @@
+name: X86 WebView2 host controls
+on:
+  push:
+    branches: [experiment/stage10-x86-webview2]
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s tests -p 'test_webview2_x86_control.py' -v
+  compile:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path build | Out-Null
+          curl.exe --fail --location --retry 3 --output build/sdk.zip "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.4314.35/microsoft.web.webview2.1.0.4314.35.nupkg"
+          if ($LASTEXITCODE -ne 0) { throw "SDK fetch failed" }
+          if ((Get-FileHash build/sdk.zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne "90778deb1b77e36292828b4b5833c9255c27533f40e0ddd55891ae718944edc4") { throw "SDK hash mismatch" }
+          Expand-Archive -LiteralPath build/sdk.zip -DestinationPath build/sdk -Force
+          $sdk = (Resolve-Path build/sdk/build/native/include).Path
+          cmake -S probes/webview2 -B build/x86 -G "Visual Studio 18 2026" -A Win32 "-DWEBVIEW2_SDK_INCLUDE=$sdk"
+          if ($LASTEXITCODE -ne 0) { throw "x86 configure failed" }
+          cmake --build build/x86 --config Release --target webview2_controller_probe webview2_render_probe --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw "x86 compile failed" }
+          python -c "from pathlib import Path; from scripts.webview2_x86_control import require_x86; [require_x86(Path(p)) for p in ('build/x86/Release/webview2_controller_probe.exe','build/x86/Release/webview2_render_probe.exe','build/sdk/runtimes/win-x86/native/WebView2Loader.dll')]; print('X86 PE controls: PASS')"
+          if ($LASTEXITCODE -ne 0) { throw "PE32 architecture check failed" }
