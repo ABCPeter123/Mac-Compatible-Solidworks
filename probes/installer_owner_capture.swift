@@ -28,16 +28,33 @@ import ScreenCaptureKit
             }
             let late = ProcessInfo.processInfo.environment["SWCOMPAT_OWNER_LATE_CAPTURE"] == "1"
             var samples = [String]()
+            var frames = [CGRect]()
             for attempt in 0..<(late ? 2 : 1) {
+                let phase = attempt == 0 ? "INITIAL_" : "LATE_"
+                func reject(_ reason: String) {
+                    emit(late ? phase + reason : "OWNER_CHANGED")
+                }
                 if attempt > 0 { try await Task.sleep(nanoseconds: 15_000_000_000) }
                 let current = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
                 let candidates = current.windows.filter { $0.owningApplication?.processID == pid }
-                guard candidates.count == 1, candidates[0].windowID == window.windowID,
-                      candidates[0].frame == window.frame else { emit("OWNER_CHANGED"); return }
+                guard candidates.count == 1 else {
+                    reject(candidates.isEmpty ? "OWNER_MISSING" : "OWNER_AMBIGUOUS"); return
+                }
+                guard candidates[0].windowID == window.windowID else {
+                    reject("WINDOW_CHANGED"); return
+                }
+                // The exact window may resize between samples, but each sample
+                // must retain a stable frame and the same PID/window ID.
+                let frame = candidates[0].frame
+                guard frame.width >= 200, frame.height >= 150,
+                      frame.width <= 2048, frame.height <= 2048 else {
+                    emit("INVALID_GEOMETRY"); return
+                }
+                if !late && frame != window.frame { emit("OWNER_CHANGED"); return }
             let filter = SCContentFilter(desktopIndependentWindow: candidates[0])
             let config = SCStreamConfiguration()
-            config.width = Int(window.frame.width)
-            config.height = Int(window.frame.height)
+            config.width = Int(frame.width)
+            config.height = Int(frame.height)
             config.showsCursor = false
             let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
             let w = image.width, h = image.height
@@ -69,13 +86,19 @@ import ScreenCaptureKit
             // still a heuristic, not proof of correct installer UI or input.
             let after = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
             let remaining = after.windows.filter { $0.owningApplication?.processID == pid }
-            guard remaining.count == 1, remaining[0].windowID == window.windowID, remaining[0].frame == window.frame else {
-                emit("OWNER_CHANGED"); return
+            guard remaining.count == 1 else {
+                reject(remaining.isEmpty ? "OWNER_MISSING" : "OWNER_AMBIGUOUS"); return
             }
+            guard remaining[0].windowID == window.windowID else {
+                reject("WINDOW_CHANGED"); return
+            }
+            guard remaining[0].frame == frame else { reject("FRAME_UNSTABLE"); return }
                 samples.append(state)
+                frames.append(frame)
             }
             if late {
-                print("SWCOMPAT_OWNER_LATE_CAPTURE=" + samples.joined(separator: ","))
+                let geometry = frames[0] == frames[1] ? "SAME_FRAME" : "FRAME_CHANGED"
+                print("SWCOMPAT_OWNER_LATE_CAPTURE=" + samples.joined(separator: ",") + "," + geometry)
             } else {
                 emit(samples[0])
             }
