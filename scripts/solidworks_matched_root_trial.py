@@ -147,7 +147,7 @@ def run(env):
                 or key.endswith("_OUTCOME")):
             launch_env.pop(key)
     launch_env.update(SWCOMPAT_SYNTHETIC_PID_MAP="1", SWCOMPAT_PRIVATE_ROOT_LAUNCH="1",
-                      SWCOMPAT_ROOT_MSAA_CENSUS="1", SWCOMPAT_ROOT_MANAGER="1")
+                      SWCOMPAT_ROOT_MSAA_CENSUS="1", SWCOMPAT_ROOT_MANAGER="1", SWCOMPAT_ROOT_MODULE_CENSUS="1")
     launch_env["WINEDLLOVERRIDES"] += ";oleacc=b"
     with phase("MEDIA_VERIFY"):
         verify_media(Path("build/SolidworksSetup.exe"), env["SWCOMPAT_INSTALLER_SHA256"])
@@ -168,9 +168,9 @@ def run(env):
                 cwd=prefix, env=launch_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL, start_new_session=True, bufsize=0)
         with phase("RELAY"):
-            report = observe_and_finish(p, observer.resolve(), wine, prefix, launch_env, timeout=100,
+            report = observe_and_finish(p, observer.resolve(), wine, prefix, launch_env, timeout=120,
                                         cleanup_fn=_terminate_private_setup_wineserver, require_census=True,
-                                        manager_diagnostics=True)
+                                        manager_diagnostics=True, late_capture=True, require_modules=True)
     finally:
         if report is None or report.get("cleanup") != "PREFIX_REAPED":
             # Retry only the canonical marked session, never a global kill.
