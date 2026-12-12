@@ -26,7 +26,15 @@ import ScreenCaptureKit
                   window.frame.width <= 2048, window.frame.height <= 2048 else {
                 emit("INVALID_GEOMETRY"); return
             }
-            let filter = SCContentFilter(desktopIndependentWindow: window)
+            let late = ProcessInfo.processInfo.environment["SWCOMPAT_OWNER_LATE_CAPTURE"] == "1"
+            var samples = [String]()
+            for attempt in 0..<(late ? 2 : 1) {
+                if attempt > 0 { try await Task.sleep(nanoseconds: 15_000_000_000) }
+                let current = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+                let candidates = current.windows.filter { $0.owningApplication?.processID == pid }
+                guard candidates.count == 1, candidates[0].windowID == window.windowID,
+                      candidates[0].frame == window.frame else { emit("OWNER_CHANGED"); return }
+            let filter = SCContentFilter(desktopIndependentWindow: candidates[0])
             let config = SCStreamConfiguration()
             config.width = Int(window.frame.width)
             config.height = Int(window.frame.height)
@@ -61,10 +69,16 @@ import ScreenCaptureKit
             // still a heuristic, not proof of correct installer UI or input.
             let after = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
             let remaining = after.windows.filter { $0.owningApplication?.processID == pid }
-            guard remaining.count == 1, remaining[0].windowID == window.windowID else {
+            guard remaining.count == 1, remaining[0].windowID == window.windowID, remaining[0].frame == window.frame else {
                 emit("OWNER_CHANGED"); return
             }
-            emit(state)
+                samples.append(state)
+            }
+            if late {
+                print("SWCOMPAT_OWNER_LATE_CAPTURE=" + samples.joined(separator: ","))
+            } else {
+                emit(samples[0])
+            }
         } catch {
             emit("CAPTURE_FAILED")
         }
