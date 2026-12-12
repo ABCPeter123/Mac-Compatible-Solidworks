@@ -87,6 +87,25 @@ class PrivateRelayTests(unittest.TestCase):
                 self.assertEqual(result["identity"], "NOT_VERIFIED")
                 self.assertNotIn("census", result)
 
+    def test_recheck_failure_before_optional_evidence_is_not_census_error(self):
+        for require_census, require_modules in ((False, False), (True, False), (True, True)):
+            with self.subTest(census=require_census, modules=require_modules):
+                result = self.trial(identity=b"SWCOMPAT_PRIVATE_IDENTITY=FAIL", code=1,
+                    require_census=require_census, require_modules=require_modules,
+                    late_capture=True,
+                    capture=b"SWCOMPAT_OWNER_LATE_CAPTURE=INTERIOR_VARIATION,INTERIOR_VARIATION,SAME_FRAME\n")
+                self.assertEqual(result["observation"], "IDENTITY_RECHECK_FAILED")
+                self.assertEqual(result["identity"], "NOT_VERIFIED")
+                self.assertEqual(result["root_exit"], "UNKNOWN")
+                for key in ("census", "owner_module_families", "initial_observation",
+                            "late_observation", "sample_geometry"):
+                    self.assertNotIn(key, result)
+                malformed = self.trial(identity=b"SWCOMPAT_PRIVATE_IDENTITY=PASS",
+                    require_census=require_census, require_modules=require_modules)
+                if require_census:
+                    self.assertEqual(malformed["identity"], "NOT_VERIFIED")
+                    self.assertEqual(malformed["observation"], "UNEXPECTED_OUTPUT")
+
     def test_census_unavailable_distinct_from_no_buttons(self):
         self.assertIsNone(self.trial(census=b"SWCOMPAT_PRIVATE_CENSUS=UNAVAILABLE",
                                     require_census=True)["census"])
