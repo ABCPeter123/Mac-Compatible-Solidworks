@@ -125,9 +125,10 @@ class PrivateRelayTests(unittest.TestCase):
         options = {"late_capture": True, "require_census": True,
                    "census": b"SWCOMPAT_PRIVATE_CENSUS=2,2,1,1",
                    "require_modules": True, "modules": b"SWCOMPAT_PRIVATE_MODULES=17"}
-        good = b"SWCOMPAT_OWNER_LATE_CAPTURE=NO_INTERIOR_VARIATION,INTERIOR_VARIATION\n"
+        good = b"SWCOMPAT_OWNER_LATE_CAPTURE=NO_INTERIOR_VARIATION,INTERIOR_VARIATION,FRAME_CHANGED\n"
         result = self.trial(capture=good, **options)
         self.assertEqual(result["initial_observation"], "NO_INTERIOR_VARIATION")
+        self.assertEqual(result["sample_geometry"], "FRAME_CHANGED")
         self.assertEqual(result["observation"], "INTERIOR_VARIATION")
         self.assertTrue(result["owner_module_families"]["webview2_loader"])
         self.assertTrue(result["owner_module_families"]["direct3d"])
@@ -140,12 +141,24 @@ class PrivateRelayTests(unittest.TestCase):
             self.assertEqual(result["identity"],"NOT_VERIFIED")
             self.assertNotIn("owner_module_families",result)
             self.assertNotIn("late_observation",result)
+            self.assertNotIn("sample_geometry",result)
         for bad in (b"SWCOMPAT_OWNER_CAPTURE=INTERIOR_VARIATION\n",
                     b"SWCOMPAT_OWNER_CAPTURE=OWNER_CHANGED\n",
-                    b"SWCOMPAT_OWNER_LATE_CAPTURE=INTERIOR_VARIATION,OWNER_CHANGED\n",
+                    b"SWCOMPAT_OWNER_LATE_CAPTURE=INTERIOR_VARIATION,OWNER_CHANGED,SAME_FRAME\n",
+                    b"SWCOMPAT_OWNER_LATE_CAPTURE=INTERIOR_VARIATION,INTERIOR_VARIATION\n",
+                    b"SWCOMPAT_OWNER_LATE_CAPTURE=INTERIOR_VARIATION,INTERIOR_VARIATION,UNKNOWN\n",
                     good+b"extra"):
             result=self.trial(capture=bad, **options)
             self.assertEqual(result["identity"],"NOT_VERIFIED")
             self.assertNotIn("late_observation",result)
-        result=self.trial(capture=b"SWCOMPAT_OWNER_LATE_CAPTURE=INTERIOR_VARIATION,NO_INTERIOR_VARIATION\n",**options)
+        result=self.trial(capture=b"SWCOMPAT_OWNER_LATE_CAPTURE=INTERIOR_VARIATION,NO_INTERIOR_VARIATION,SAME_FRAME\n",**options)
         self.assertEqual(result["observation"],"NO_INTERIOR_VARIATION")
+        self.assertEqual(result["sample_geometry"],"SAME_FRAME")
+        for phase in ("INITIAL", "LATE"):
+            for reason in ("OWNER_MISSING", "OWNER_AMBIGUOUS", "WINDOW_CHANGED", "FRAME_UNSTABLE"):
+                state = phase + "_" + reason
+                result = self.trial(capture=("SWCOMPAT_OWNER_CAPTURE=" + state + "\n").encode(), **options)
+                self.assertEqual(result["observation"], state)
+                self.assertEqual(result["identity"], "NOT_VERIFIED")
+                self.assertNotIn("sample_geometry", result)
+                self.assertNotIn("owner_module_families", result)
