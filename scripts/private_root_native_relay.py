@@ -59,6 +59,19 @@ def parse_observation(data: bytes) -> str:
 
 
 
+def parse_late_observation(data: bytes):
+    if len(data) > 128:
+        raise ValueError("Invalid late observation packet")
+    match = re.fullmatch(rb"SWCOMPAT_OWNER_LATE_CAPTURE=([A-Z_]+),([A-Z_]+)\r?\n?", data)
+    if not match:
+        raise ValueError("Invalid late observation packet")
+    states = [x.decode("ascii") for x in match.groups()]
+    if any(x not in {"INTERIOR_VARIATION", "NO_INTERIOR_VARIATION", "INCONCLUSIVE_ALPHA",
+                     "CAPTURE_FAILED", "INVALID_GEOMETRY"} for x in states):
+        raise ValueError("Invalid late observation state")
+    return states
+
+
 def parse_census(packet: bytes):
     if packet == b"SWCOMPAT_PRIVATE_CENSUS=UNAVAILABLE":
         return None
@@ -90,7 +103,7 @@ def parse_discovery(packet):
 
 
 def observe(process: subprocess.Popen, observer: Path, env: dict,
-            *, timeout: float = 90, synthetic_oracle=None, require_census=False, manager_diagnostics=False) -> dict:
+            *, timeout: float = 90, synthetic_oracle=None, require_census=False, manager_diagnostics=False, late_capture=False) -> dict:
     """Consume a staged-root transaction. No PID or raw output is returned."""
     if not 0 < timeout <= 120:
         raise ValueError("Invalid observation deadline")
@@ -146,11 +159,23 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
         result = subprocess.run(
             [str(observer)], input=f"{pid}\n".encode("ascii"),
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            env=env, timeout=min(8, remaining), check=False,
+            env={**env, "SWCOMPAT_OWNER_LATE_CAPTURE": "1" if late_capture else "0"},
+            timeout=min(38 if late_capture else 8, remaining), check=False,
         )
         if result.returncode:
             return failure("CAPTURE_FAILED")
-        state = parse_observation(result.stdout)
+        samples = None
+        if late_capture:
+            if result.stdout.startswith(b"SWCOMPAT_OWNER_CAPTURE="):
+                # Identity or capture failure cannot become a late success.
+                failure_state = parse_observation(result.stdout)
+                if failure_state in {"INTERIOR_VARIATION", "NO_INTERIOR_VARIATION"}:
+                    return failure("UNEXPECTED_OUTPUT")
+                return failure(failure_state)
+            samples = parse_late_observation(result.stdout)
+            state = samples[-1]
+        else:
+            state = parse_observation(result.stdout)
         if synthetic_oracle is not None and synthetic_oracle() != pid:
             return failure("ORACLE_MISMATCH")
         if process.poll() is not None:
@@ -177,6 +202,8 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
         if remaining <= 0 or not select.select([fd], [], [], remaining)[0] or os.read(fd, 1):
             return failure("UNEXPECTED_OUTPUT")
         report.update(identity="PASS", observation=state, root_exit=root_exit)
+        if samples is not None:
+            report["initial_observation"], report["late_observation"] = samples
         if require_census:
             report["census"] = census
         return report
@@ -222,13 +249,13 @@ def finish_disposable_trial(process: subprocess.Popen, wine: Path, prefix: Path,
 
 def observe_and_finish(process: subprocess.Popen, observer: Path, wine: Path,
                        prefix: Path, env: dict, *, timeout: float = 90,
-                       synthetic_oracle=None, cleanup_fn=None, require_census=False, manager_diagnostics=False) -> dict:
+                       synthetic_oracle=None, cleanup_fn=None, require_census=False, manager_diagnostics=False, late_capture=False) -> dict:
     """Return only sanitized evidence and require prefix shutdown for success."""
     report = None
     try:
         report = observe(process, observer, env, timeout=timeout,
                          synthetic_oracle=synthetic_oracle, require_census=require_census,
-                         manager_diagnostics=manager_diagnostics)
+                         manager_diagnostics=manager_diagnostics, late_capture=late_capture)
     finally:
         quiesced = (finish_disposable_trial(process, wine, prefix) if cleanup_fn is None else
                     finish_disposable_trial(process, wine, prefix, cleanup_fn=cleanup_fn))
@@ -239,5 +266,7 @@ def observe_and_finish(process: subprocess.Popen, observer: Path, wine: Path,
         report.pop("census", None)
         report.pop("discovery_reason", None)
         report.pop("early_exit", None)
+        report.pop("initial_observation", None)
+        report.pop("late_observation", None)
         report["root_exit"] = "UNKNOWN"
     return report
