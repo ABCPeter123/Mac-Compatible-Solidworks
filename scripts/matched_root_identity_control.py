@@ -115,6 +115,7 @@ def main():
                     or result.get("root_exit") != "ZERO"
                     or result.get("initial_observation") != "INTERIOR_VARIATION"
                     or result.get("late_observation") != "INTERIOR_VARIATION"
+                    or result.get("sample_geometry") != "FRAME_CHANGED"
                     or result.get("census") != {"examined":2,"mapped":2,"pushbuttons":1,"enabled":1}
                     or result.get("owner_module_families",{}).get("status") not in {"OBSERVED","UNAVAILABLE"}
                     or locate() is not None):
