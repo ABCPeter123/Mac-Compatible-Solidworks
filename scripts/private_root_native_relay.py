@@ -202,9 +202,21 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
         process.stdin.write(b"A")
         process.stdin.flush()
         process.stdin.close()
-        census = parse_census(read_line(fd, deadline)) if require_census else None
-        modules = parse_modules(read_line(fd, deadline)) if require_modules else None
-        if read_line(fd, deadline) != b"SWCOMPAT_PRIVATE_IDENTITY=PASS":
+        packet = read_line(fd, deadline)
+        # The launcher emits no census or modules when its held HWND/chain
+        # recheck fails. Recognize that exact negative packet before parsing
+        # optional evidence, without accepting any unbound observations.
+        if packet == b"SWCOMPAT_PRIVATE_IDENTITY=FAIL":
+            return failure("IDENTITY_RECHECK_FAILED")
+        census = None
+        modules = None
+        if require_census:
+            census = parse_census(packet)
+            packet = read_line(fd, deadline)
+        if require_modules:
+            modules = parse_modules(packet)
+            packet = read_line(fd, deadline)
+        if packet != b"SWCOMPAT_PRIVATE_IDENTITY=PASS":
             return failure("IDENTITY_RECHECK_FAILED")
         packet = read_line(fd, deadline)
         match = re.fullmatch(rb"SWCOMPAT_PRIVATE_ROOT_EXIT=([A-Z]+)", packet)
