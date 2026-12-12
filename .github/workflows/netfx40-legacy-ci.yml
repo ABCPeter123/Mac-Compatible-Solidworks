@@ -1113,6 +1113,21 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Controller/render MSVC build failed" }
           Copy-Item build/webview2-msvc/Release/webview2_controller_probe.exe build/webview2_controller_probe.exe
           Copy-Item build/webview2-msvc/Release/webview2_render_probe.exe build/webview2_render_probe.exe
+      - name: Build architecture-matched x86 WebView2 controls from pinned SDK
+        if: inputs.try_matched_root_identity && github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/stage10-authentic-integrated'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $sdk = (Resolve-Path build/sdk/build/native/include).Path
+          cmake -S probes/webview2 -B build/webview2-msvc-x86 -G "Visual Studio 18 2026" -A Win32 "-DWEBVIEW2_SDK_INCLUDE=$sdk"
+          if ($LASTEXITCODE -ne 0) { throw "x86 controller CMake failed" }
+          cmake --build build/webview2-msvc-x86 --config Release --target webview2_controller_probe webview2_render_probe --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw "x86 controller/render MSVC build failed" }
+          New-Item -ItemType Directory -Force -Path build/webview-x86 | Out-Null
+          Copy-Item build/webview2-msvc-x86/Release/webview2_controller_probe.exe build/webview-x86/webview2_controller_probe.exe
+          Copy-Item build/webview2-msvc-x86/Release/webview2_render_probe.exe build/webview-x86/webview2_render_probe.exe
+          $digest = (Get-FileHash build/sdk/runtimes/win-x86/native/WebView2Loader.dll -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -LiteralPath build/webview-x86/loader.sha256 -Value $digest -Encoding ascii
       - name: Verify official Microsoft-signed Evergreen x64 standalone runtime
         if: inputs.try_481_ipd_apply_candidate && (inputs.try_webview2_after_ipd || (github.event_name == 'workflow_dispatch' && inputs.try_solidworks_after_ipd))
         shell: pwsh
@@ -1150,6 +1165,9 @@ jobs:
             build/evergreen-installer.sha256
             build/webview2_controller_probe.exe
             build/webview2_render_probe.exe
+            build/webview-x86/webview2_controller_probe.exe
+            build/webview-x86/webview2_render_probe.exe
+            build/webview-x86/loader.sha256
             build/webview2_win32_launch.exe
             build/solidworks_installer_ui_probe.exe
             build/netfx481_cad_prerequisites_x86.exe
@@ -1698,6 +1716,14 @@ jobs:
           printf '%s  %s\n' 90778deb1b77e36292828b4b5833c9255c27533f40e0ddd55891ae718944edc4 build/ipd-webview-sdk.zip | shasum -a 256 -c -
           unzip -p build/ipd-webview-sdk.zip runtimes/win-x64/native/WebView2Loader.dll > build/WebView2Loader.dll
           printf '%s  %s\n' d3fce90bdeecb08596e377dea6a316354dd8949e32ff09b89d51be00c14e21b6 build/WebView2Loader.dll | shasum -a 256 -c -
+      - name: Extract verified x86 loader from same authenticated SDK privately
+        if: inputs.try_matched_root_identity && github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/stage10-authentic-integrated'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/webview-x86
+          unzip -p build/ipd-webview-sdk.zip runtimes/win-x86/native/WebView2Loader.dll > build/webview-x86/WebView2Loader.dll
+          python3 -m scripts.webview2_x86_control --verify-only
       - name: Install official WebView2 in fresh prefix before native CLR servicing
         if: inputs.try_481_ipd_apply_candidate && (inputs.try_webview2_after_ipd || (github.event_name == 'workflow_dispatch' && inputs.try_solidworks_after_ipd))
         shell: bash
@@ -2746,6 +2772,13 @@ jobs:
           python3 -m scripts.netfx481_webview2_render --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" \
             --probe build/webview2_render_probe.exe --runtime build/solidworks-webview2-prerequisite.json \
             --restart build/ipd-matched-cpu-restart.json --output build/ipd-matched-cpu-render.json --synthetic-dxmt-profile dxmt_cpu_canvas --native-capture build/metal_window_capture
+      - name: Diagnose architecture-matched WebView2 controller and rendering
+        id: integrated_x86_browser
+        if: inputs.try_matched_root_identity && github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/stage10-authentic-integrated'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m scripts.webview2_x86_control
       - name: Verify staged synthetic root relay in matched prefix
         id: integrated_root
         if: inputs.try_matched_root_identity
@@ -2896,7 +2929,7 @@ jobs:
         if: always() && (inputs.try_webview2_after_ipd || inputs.try_solidworks_after_ipd)
         shell: bash
         run: |
-          rm -f -- build/SolidworksSetup.exe build/MicrosoftEdgeWebView2RuntimeInstallerX64.exe build/ipd-webview-sdk.zip build/WebView2Loader.dll
+          rm -f -- build/SolidworksSetup.exe build/MicrosoftEdgeWebView2RuntimeInstallerX64.exe build/ipd-webview-sdk.zip build/WebView2Loader.dll build/webview-x86/WebView2Loader.dll
       - name: Remove private IPD staged Microsoft content
         if: always() && inputs.try_481_ipd_apply_candidate
         shell: bash
