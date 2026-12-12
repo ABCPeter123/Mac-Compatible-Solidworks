@@ -84,6 +84,18 @@ def parse_census(packet: bytes):
     return {"examined": examined, "mapped": mapped,
             "pushbuttons": pushbuttons, "enabled": enabled}
 
+def parse_modules(packet: bytes):
+    if packet == b"SWCOMPAT_PRIVATE_MODULES=UNAVAILABLE":
+        return {"status": "UNAVAILABLE"}
+    match = re.fullmatch(rb"SWCOMPAT_PRIVATE_MODULES=(0|[1-9][0-9]?)", packet)
+    if not match or int(match[1]) > 31:
+        raise ValueError("Invalid module family packet")
+    mask = int(match[1])
+    return {"status": "OBSERVED", **{name: bool(mask & (1 << i))
+        for i, name in enumerate(("webview2_loader", "cef", "legacy_html",
+                                  "directcomposition", "direct3d"))}}
+
+
 ROOT_EXITS = frozenset({"ZERO", "NONZERO", "TIMEOUT", "UNKNOWN"})
 DISCOVERY_REASONS = frozenset({"ROOT_LINK", "SNAPSHOT", "CHAIN_DEPTH", "WINDOW_ENUM",
     "NO_WINDOW", "AMBIGUOUS_WINDOW", "UNRESPONSIVE_WINDOW", "CHAIN_RECHECK",
@@ -103,10 +115,12 @@ def parse_discovery(packet):
 
 
 def observe(process: subprocess.Popen, observer: Path, env: dict,
-            *, timeout: float = 90, synthetic_oracle=None, require_census=False, manager_diagnostics=False, late_capture=False) -> dict:
+            *, timeout: float = 90, synthetic_oracle=None, require_census=False, manager_diagnostics=False, late_capture=False, require_modules=False) -> dict:
     """Consume a staged-root transaction. No PID or raw output is returned."""
     if not 0 < timeout <= 120:
         raise ValueError("Invalid observation deadline")
+    if require_modules and not require_census:
+        raise ValueError("Module census requires held accessibility census")
     if process.stdin is None or process.stdout is None:
         raise ValueError("Private pipes required")
     deadline = time.monotonic() + timeout
@@ -186,6 +200,7 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
         process.stdin.flush()
         process.stdin.close()
         census = parse_census(read_line(fd, deadline)) if require_census else None
+        modules = parse_modules(read_line(fd, deadline)) if require_modules else None
         if read_line(fd, deadline) != b"SWCOMPAT_PRIVATE_IDENTITY=PASS":
             return failure("IDENTITY_RECHECK_FAILED")
         packet = read_line(fd, deadline)
@@ -206,6 +221,8 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
             report["initial_observation"], report["late_observation"] = samples
         if require_census:
             report["census"] = census
+        if require_modules:
+            report["owner_module_families"] = modules
         return report
     except (TimeoutError, subprocess.TimeoutExpired):
         return failure("OBSERVER_TIMEOUT")
@@ -249,13 +266,14 @@ def finish_disposable_trial(process: subprocess.Popen, wine: Path, prefix: Path,
 
 def observe_and_finish(process: subprocess.Popen, observer: Path, wine: Path,
                        prefix: Path, env: dict, *, timeout: float = 90,
-                       synthetic_oracle=None, cleanup_fn=None, require_census=False, manager_diagnostics=False, late_capture=False) -> dict:
+                       synthetic_oracle=None, cleanup_fn=None, require_census=False, manager_diagnostics=False, late_capture=False, require_modules=False) -> dict:
     """Return only sanitized evidence and require prefix shutdown for success."""
     report = None
     try:
         report = observe(process, observer, env, timeout=timeout,
                          synthetic_oracle=synthetic_oracle, require_census=require_census,
-                         manager_diagnostics=manager_diagnostics, late_capture=late_capture)
+                         manager_diagnostics=manager_diagnostics, late_capture=late_capture,
+                         require_modules=require_modules)
     finally:
         quiesced = (finish_disposable_trial(process, wine, prefix) if cleanup_fn is None else
                     finish_disposable_trial(process, wine, prefix, cleanup_fn=cleanup_fn))
@@ -268,5 +286,6 @@ def observe_and_finish(process: subprocess.Popen, observer: Path, wine: Path,
         report.pop("early_exit", None)
         report.pop("initial_observation", None)
         report.pop("late_observation", None)
+        report.pop("owner_module_families", None)
         report["root_exit"] = "UNKNOWN"
     return report
