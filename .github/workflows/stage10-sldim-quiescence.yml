@@ -1,0 +1,25 @@
+name: Matched prefix cleanup controls
+on:
+  push:
+    branches: [experiment/stage10-sldim-quiescence]
+    paths:
+      - '.github/workflows/stage10-sldim-quiescence.yml'
+      - 'scripts/matched_root_identity_control.py'
+      - 'tests/test_matched_root_cleanup.py'
+permissions:
+  contents: read
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s tests -p 'test_pinned_prefix_cleanup.py' -v
+      - run: python -m unittest discover -s tests -p 'test_matched_root_cleanup.py' -v
