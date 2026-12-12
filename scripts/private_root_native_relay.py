@@ -17,6 +17,9 @@ OBSERVATIONS = frozenset({
     "INTERIOR_VARIATION", "NO_INTERIOR_VARIATION", "NO_DIRECT_OWNER_WINDOW",
     "AMBIGUOUS", "INVALID_GEOMETRY", "PERMISSION_UNAVAILABLE", "CAPTURE_FAILED",
     "INCONCLUSIVE_ALPHA", "OWNER_CHANGED", "INVALID",
+    "INITIAL_OWNER_MISSING", "INITIAL_OWNER_AMBIGUOUS", "INITIAL_WINDOW_CHANGED",
+    "INITIAL_FRAME_UNSTABLE", "LATE_OWNER_MISSING", "LATE_OWNER_AMBIGUOUS",
+    "LATE_WINDOW_CHANGED", "LATE_FRAME_UNSTABLE",
 })
 
 
@@ -62,14 +65,14 @@ def parse_observation(data: bytes) -> str:
 def parse_late_observation(data: bytes):
     if len(data) > 128:
         raise ValueError("Invalid late observation packet")
-    match = re.fullmatch(rb"SWCOMPAT_OWNER_LATE_CAPTURE=([A-Z_]+),([A-Z_]+)\r?\n?", data)
+    match = re.fullmatch(rb"SWCOMPAT_OWNER_LATE_CAPTURE=([A-Z_]+),([A-Z_]+),(SAME_FRAME|FRAME_CHANGED)\r?\n?", data)
     if not match:
         raise ValueError("Invalid late observation packet")
-    states = [x.decode("ascii") for x in match.groups()]
+    states = [x.decode("ascii") for x in match.groups()[:2]]
     if any(x not in {"INTERIOR_VARIATION", "NO_INTERIOR_VARIATION", "INCONCLUSIVE_ALPHA",
                      "CAPTURE_FAILED", "INVALID_GEOMETRY"} for x in states):
         raise ValueError("Invalid late observation state")
-    return states
+    return states, match[3].decode("ascii")
 
 
 def parse_census(packet: bytes):
@@ -186,7 +189,7 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
                 if failure_state in {"INTERIOR_VARIATION", "NO_INTERIOR_VARIATION"}:
                     return failure("UNEXPECTED_OUTPUT")
                 return failure(failure_state)
-            samples = parse_late_observation(result.stdout)
+            samples, geometry = parse_late_observation(result.stdout)
             state = samples[-1]
         else:
             state = parse_observation(result.stdout)
@@ -219,6 +222,7 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
         report.update(identity="PASS", observation=state, root_exit=root_exit)
         if samples is not None:
             report["initial_observation"], report["late_observation"] = samples
+            report["sample_geometry"] = geometry
         if require_census:
             report["census"] = census
         if require_modules:
@@ -286,6 +290,7 @@ def observe_and_finish(process: subprocess.Popen, observer: Path, wine: Path,
         report.pop("early_exit", None)
         report.pop("initial_observation", None)
         report.pop("late_observation", None)
+        report.pop("sample_geometry", None)
         report.pop("owner_module_families", None)
         report["root_exit"] = "UNKNOWN"
     return report
