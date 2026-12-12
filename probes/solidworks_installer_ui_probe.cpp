@@ -286,7 +286,7 @@ static int self_test() {
 }
 
 // Self-authored native observer fixture only; never modifies vendor windows.
-static int owner_capture_fixture(bool ambiguous = false) {
+static int owner_capture_fixture(bool ambiguous = false, bool late = false) {
     WNDCLASSW wc = {};
     wc.lpfnWndProc = test_wndproc;
     wc.hInstance = GetModuleHandleW(nullptr);
@@ -318,7 +318,7 @@ static int owner_capture_fixture(bool ambiguous = false) {
     if (owner != GetCurrentProcessId()) { DestroyWindow(hwnd); return 1; }
     puts("SWCOMPAT_OWNER_FIXTURE=READY");
     std::fflush(stdout);
-    const ULONGLONG deadline = GetTickCount64() + 20000;
+    const ULONGLONG deadline = GetTickCount64() + (late ? 35000 : 20000);
     while (GetTickCount64() < deadline && IsWindow(hwnd)) {
         MSG msg;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
@@ -879,6 +879,30 @@ static int owner_discovery_fixture(bool nested) {
 // The host must stage a digest-verified original file in this fixed directory.
 // This candidate is not called by the active licensed workflow. Child handles
 // are restricted to NUL, so installer stdout cannot impersonate the launcher.
+// Read-only allowlist of modules in the already held window owner.
+// A complete snapshot is still not proof of browser initialization.
+static unsigned owner_module_families(DWORD owner, bool &complete) {
+    complete = false;
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, owner);
+    if (snapshot == INVALID_HANDLE_VALUE) return 0;
+    MODULEENTRY32W row = {};
+    row.dwSize = sizeof(row);
+    unsigned flags = 0, count = 0;
+    if (Module32FirstW(snapshot, &row)) {
+        do {
+            if (++count > 1024) break;
+            if (!_wcsicmp(row.szModule, L"WebView2Loader.dll")) flags |= 1;
+            if (!_wcsicmp(row.szModule, L"libcef.dll")) flags |= 2;
+            if (!_wcsicmp(row.szModule, L"mshtml.dll") || !_wcsicmp(row.szModule, L"ieframe.dll")) flags |= 4;
+            if (!_wcsicmp(row.szModule, L"dcomp.dll")) flags |= 8;
+            if (!_wcsicmp(row.szModule, L"d3d11.dll") || !_wcsicmp(row.szModule, L"dxgi.dll")) flags |= 16;
+        } while (Module32NextW(snapshot, &row));
+        complete = count <= 1024 && GetLastError() == ERROR_NO_MORE_FILES;
+    }
+    CloseHandle(snapshot);
+    return complete ? flags : 0;
+}
+
 static int private_root_launch(int control) {
     wchar_t enabled[4] = {};
     if (GetEnvironmentVariableW(L"SWCOMPAT_PRIVATE_ROOT_LAUNCH", enabled, 4) != 1 ||
@@ -932,6 +956,7 @@ static int private_root_launch(int control) {
     if (control == 4) command += L" --owner-headless-fixture";
     if (control == 5) command += L" --owner-exit-zero-fixture";
     if (control == 6) command += L" --owner-exit-loader-fixture";
+    if (control == 7) command += L" --owner-late-fixture";
     PROCESS_INFORMATION root = {};
     BOOL launched = CreateProcessW(executable, &command[0], nullptr, nullptr, TRUE,
         EXTENDED_STARTUPINFO_PRESENT, nullptr, directory, &startup.StartupInfo, &root);
@@ -948,6 +973,10 @@ static int private_root_launch(int control) {
     // Explicit opt-in; the legacy protocol remains byte-for-byte unchanged.
     const bool census_requested = GetEnvironmentVariableW(L"SWCOMPAT_ROOT_MSAA_CENSUS",
         census_flag, 4) == 1 && census_flag[0] == L'1';
+    wchar_t module_flag[4] = {};
+    const bool module_requested = manager_requested && census_requested &&
+        GetEnvironmentVariableW(L"SWCOMPAT_ROOT_MODULE_CENSUS", module_flag, 4) == 1 &&
+        module_flag[0] == L'1';
     bool ok = false;
     const char *discovery = "NO_WINDOW";
     bool owner_sent = false;
@@ -972,6 +1001,8 @@ static int private_root_launch(int control) {
         if (ok && census_requested) {
             const DWORD owner = after.identity.nodes[after.identity.count - 1].pid;
             const MsaaCensus census = msaa_readonly_census(after.window, owner);
+            bool module_complete = false;
+            unsigned modules = module_requested ? owner_module_families(owner, module_complete) : 0;
             HeldChain final_chain;
             ok = discover_root_window(root.hProcess, final_chain) &&
                  same_held_window(before, final_chain) &&
@@ -982,6 +1013,10 @@ static int private_root_launch(int control) {
                         census.examined, census.mapped, census.pushbuttons, census.enabled);
                 else
                     puts("SWCOMPAT_PRIVATE_CENSUS=UNAVAILABLE");
+                if (module_requested) {
+                    if (module_complete) std::printf("SWCOMPAT_PRIVATE_MODULES=%u\n", modules);
+                    else puts("SWCOMPAT_PRIVATE_MODULES=UNAVAILABLE");
+                }
                 std::fflush(stdout);
             }
         }
@@ -1025,6 +1060,10 @@ static int private_root_launch(int control) {
 }
 
 int wmain(int argc, wchar_t **argv) {
+    if (argc == 2 && std::wcscmp(argv[1], L"--owner-late-fixture") == 0)
+        return owner_capture_fixture(false, true);
+    if (argc == 2 && std::wcscmp(argv[1], L"--owner-private-staged-late") == 0)
+        return private_root_launch(7);
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-exit-zero-fixture") == 0) return 0;
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-exit-loader-fixture") == 0) {
         ExitProcess(0xc0000135u); // synthetic exit-code transport control only
