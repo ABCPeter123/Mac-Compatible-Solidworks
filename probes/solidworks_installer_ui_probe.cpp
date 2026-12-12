@@ -318,8 +318,18 @@ static int owner_capture_fixture(bool ambiguous = false, bool late = false) {
     if (owner != GetCurrentProcessId()) { DestroyWindow(hwnd); return 1; }
     puts("SWCOMPAT_OWNER_FIXTURE=READY");
     std::fflush(stdout);
-    const ULONGLONG deadline = GetTickCount64() + (late ? 35000 : 20000);
+    const ULONGLONG started = GetTickCount64();
+    const ULONGLONG deadline = started + (late ? 35000 : 20000);
+    bool resized = false;
     while (GetTickCount64() < deadline && IsWindow(hwnd)) {
+        // Only the self-authored late fixture exercises a same-HWND resize.
+        if (late && !resized && GetTickCount64() - started >= 8000) {
+            if (!SetWindowPos(hwnd, nullptr, 0, 0, 460, 340,
+                              SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)) {
+                DestroyWindow(hwnd); return 1;
+            }
+            resized = true;
+        }
         MSG msg;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
             TranslateMessage(&msg);
