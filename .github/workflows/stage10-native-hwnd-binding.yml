@@ -1,7 +1,7 @@
 name: Synthetic HWND to native window binding
 on:
   push:
-    branches: [experiment/stage10-native-hwnd-binding]
+    branches: [experiment/stage10-native-hwnd-peer-transport]
 permissions:
   contents: read
 jobs:
