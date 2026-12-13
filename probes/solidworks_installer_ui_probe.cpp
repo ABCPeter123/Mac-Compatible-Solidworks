@@ -286,7 +286,7 @@ static int self_test() {
 }
 
 // Self-authored native observer fixture only; never modifies vendor windows.
-static int owner_capture_fixture(bool ambiguous = false, bool late = false) {
+static int owner_capture_fixture(bool ambiguous = false, bool late = false, int late_secondary = 0) {
     WNDCLASSW wc = {};
     wc.lpfnWndProc = test_wndproc;
     wc.hInstance = GetModuleHandleW(nullptr);
@@ -319,8 +319,9 @@ static int owner_capture_fixture(bool ambiguous = false, bool late = false) {
     puts("SWCOMPAT_OWNER_FIXTURE=READY");
     std::fflush(stdout);
     const ULONGLONG started = GetTickCount64();
-    const ULONGLONG deadline = started + (late ? 35000 : 20000);
+    const ULONGLONG deadline = started + (late_secondary ? 45000 : late ? 35000 : 20000);
     bool resized = false;
+    bool secondary_created = false;
     while (GetTickCount64() < deadline && IsWindow(hwnd)) {
         // Only the self-authored late fixture exercises a same-HWND resize.
         if (late && !resized && GetTickCount64() - started >= 8000) {
@@ -329,6 +330,19 @@ static int owner_capture_fixture(bool ambiguous = false, bool late = false) {
                 DestroyWindow(hwnd); return 1;
             }
             resized = true;
+        }
+        if (late_secondary && !secondary_created && GetTickCount64() - started >= 8000) {
+            second = CreateWindowW(wc.lpszClassName, L"SWCOMPAT secondary late fixture",
+                WS_OVERLAPPEDWINDOW, 600, 100, 360, 280, nullptr, nullptr, wc.hInstance, nullptr);
+            if (!second) { DestroyWindow(hwnd); return 1; }
+            ShowWindow(second, SW_SHOWNOACTIVATE);
+            UpdateWindow(second);
+            secondary_created = true;
+        }
+        // Mode 1 clears the competing window; mode 2 keeps it visible.
+        if (late_secondary == 1 && second && GetTickCount64() - started >= 23000) {
+            DestroyWindow(second);
+            second = nullptr;
         }
         MSG msg;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
@@ -967,6 +981,8 @@ static int private_root_launch(int control) {
     if (control == 5) command += L" --owner-exit-zero-fixture";
     if (control == 6) command += L" --owner-exit-loader-fixture";
     if (control == 7) command += L" --owner-late-fixture";
+    if (control == 8) command += L" --owner-transient-secondary-fixture";
+    if (control == 9) command += L" --owner-persistent-secondary-fixture";
     PROCESS_INFORMATION root = {};
     BOOL launched = CreateProcessW(executable, &command[0], nullptr, nullptr, TRUE,
         EXTENDED_STARTUPINFO_PRESENT, nullptr, directory, &startup.StartupInfo, &root);
@@ -1074,6 +1090,14 @@ int wmain(int argc, wchar_t **argv) {
         return owner_capture_fixture(false, true);
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-private-staged-late") == 0)
         return private_root_launch(7);
+    if (argc == 2 && std::wcscmp(argv[1], L"--owner-transient-secondary-fixture") == 0)
+        return owner_capture_fixture(false, true, 1);
+    if (argc == 2 && std::wcscmp(argv[1], L"--owner-persistent-secondary-fixture") == 0)
+        return owner_capture_fixture(false, true, 2);
+    if (argc == 2 && std::wcscmp(argv[1], L"--owner-private-staged-transient-secondary") == 0)
+        return private_root_launch(8);
+    if (argc == 2 && std::wcscmp(argv[1], L"--owner-private-staged-persistent-secondary") == 0)
+        return private_root_launch(9);
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-exit-zero-fixture") == 0) return 0;
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-exit-loader-fixture") == 0) {
         ExitProcess(0xc0000135u); // synthetic exit-code transport control only
