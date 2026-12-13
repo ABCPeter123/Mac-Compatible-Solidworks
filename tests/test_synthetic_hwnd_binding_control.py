@@ -1,7 +1,7 @@
 import unittest
 import socket
 import threading
-from scripts.synthetic_hwnd_binding_control import matches, apply_events, receive_frame
+from scripts.synthetic_hwnd_binding_control import matches, apply_events, receive_frame, pair_failure_category
 
 class BindingTests(unittest.TestCase):
     def test_exact_pair_and_duplicate(self):
@@ -64,3 +64,20 @@ class AcknowledgedFrameTests(unittest.TestCase):
                 client.shutdown(socket.SHUT_WR)
                 with self.assertRaises(ValueError):
                     receive_frame(server)
+
+class PairFailureTests(unittest.TestCase):
+    def test_fixed_failure_categories(self):
+        good = b"SWCOMPAT_SYNTHETIC_HWND_PAIR=10,20\n"
+        default = dict(exited=False, output=good, errors=b"", native=(99,100,200), events=[])
+        for updates, expected in (
+            (dict(exited=True, errors=b"SWCOMPAT_SYNTHETIC_FIXTURE_FAIL=READ\n"),"FIXTURE_READ"),
+            (dict(exited=True, errors=b"arbitrary output"),"FIXTURE_EXITED"),
+            (dict(errors=b"SWCOMPAT_SYNTHETIC_BINDING_TRANSPORT_FAILED\n"),"DRIVER_TRANSPORT"),
+            (dict(output=b""),"PAIR_PACKET_MISSING"),
+            (dict(native=None),"NATIVE_PAIR_MISSING"),
+            ({},"NO_PEER_EVENTS"),
+            (dict(events=[(98,b"ADD",10,100)]),"PEER_PID_MISMATCH"),
+            (dict(events=[(99,b"ADD",10,100)]),"WINDOW_PAIR_MISMATCH"),
+        ):
+            with self.subTest(expected=expected):
+                self.assertEqual(pair_failure_category(**{**default,**updates}),expected)
