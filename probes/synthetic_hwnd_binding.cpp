@@ -34,8 +34,26 @@ int main() {
     std::printf("SWCOMPAT_SYNTHETIC_HWND_PAIR=%llu,%llu\n",
         (unsigned long long)(uintptr_t)a, (unsigned long long)(uintptr_t)b);
     std::fflush(stdout);
-    const ULONGLONG end = GetTickCount64() + 20000;
-    while (GetTickCount64() < end && IsWindow(a) && IsWindow(b)) {
+    const ULONGLONG start = GetTickCount64();
+    const ULONGLONG end = start + 35000;
+    HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+    bool removed = false;
+    bool complete = false;
+    while (GetTickCount64() < end && IsWindow(a)) {
+        DWORD available = 0;
+        if (!PeekNamedPipe(input, nullptr, 0, nullptr, &available, nullptr)) return 1;
+        if (available) {
+            char command = 0;
+            DWORD read = 0;
+            if (!ReadFile(input, &command, 1, &read, nullptr) || read != 1) return 1;
+            if (command == 'D' && !removed && IsWindow(b)) {
+                if (!DestroyWindow(b) || IsWindow(b)) return 1;
+                removed = true;
+            } else if (command == 'Q' && removed && IsWindow(a)) {
+                complete = true;
+                break;
+            } else return 1;
+        }
         MSG msg;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
             TranslateMessage(&msg);
@@ -43,8 +61,6 @@ int main() {
         }
         Sleep(10);
     }
-    if (!IsWindow(a) || !IsWindow(b)) return 1;
-    DestroyWindow(b);
-    DestroyWindow(a);
-    return 0;
+    if (!complete || !removed || !IsWindow(a) || IsWindow(b)) return 1;
+    return DestroyWindow(a) ? 0 : 1;
 }
