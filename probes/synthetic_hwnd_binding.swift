@@ -10,8 +10,9 @@ import ScreenCaptureKit
         guard CGPreflightScreenCaptureAccess() else { exit(3) }
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-            let a = content.windows.filter { $0.title == "SWCOMPAT mapping fixture A" }
-            let b = content.windows.filter { $0.title == "SWCOMPAT mapping fixture B" }
+            let held = ProcessInfo.processInfo.environment["SWCOMPAT_SYNTHETIC_HELD_ORACLE"] == "1"
+            let a = content.windows.filter { $0.title == (held ? "SWCOMPAT owner capture fixture" : "SWCOMPAT mapping fixture A") }
+            let b = content.windows.filter { $0.title == (held ? "SWCOMPAT secondary late fixture" : "SWCOMPAT mapping fixture B") }
             if a.isEmpty && b.isEmpty { exit(4) }
             guard a.count == 1, b.count <= 1,
                   let pid = a[0].owningApplication?.processID, pid > 1 else { exit(5) }
