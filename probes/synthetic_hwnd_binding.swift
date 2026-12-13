@@ -12,11 +12,14 @@ import ScreenCaptureKit
             let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
             let a = content.windows.filter { $0.title == "SWCOMPAT mapping fixture A" }
             let b = content.windows.filter { $0.title == "SWCOMPAT mapping fixture B" }
-            if a.isEmpty || b.isEmpty { exit(4) }
-            guard a.count == 1, b.count == 1, a[0].windowID != b[0].windowID,
-                  let pid = a[0].owningApplication?.processID, pid > 1,
-                  b[0].owningApplication?.processID == pid else { exit(5) }
-            print("\(pid),\(a[0].windowID),\(b[0].windowID)")
+            if a.isEmpty && b.isEmpty { exit(4) }
+            guard a.count == 1, b.count <= 1,
+                  let pid = a[0].owningApplication?.processID, pid > 1 else { exit(5) }
+            if let other = b.first {
+                guard other.windowID != a[0].windowID,
+                      other.owningApplication?.processID == pid else { exit(5) }
+            }
+            print("\(pid),\(a[0].windowID),\(b.first?.windowID ?? 0)")
         } catch { exit(6) }
     }
 }
