@@ -1,7 +1,7 @@
 name: Synthetic HWND to native window binding
 on:
   push:
-    branches: [experiment/stage10-native-hwnd-fixture-lifetime]
+    branches: [experiment/stage10-held-native-window-binding]
 permissions:
   contents: read
 jobs:
@@ -10,13 +10,38 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - run: python3 -m unittest discover -s tests -p 'test_synthetic_hwnd_binding_control.py' -v
+      - run: |
+          python3 -m unittest discover -s tests -p 'test_synthetic_hwnd_binding_control.py' -v
+          python3 -m unittest discover -s tests -p 'test_held_native_window_binding.py' -v
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          cmake -S probes/installer-ui -B build/installer-ui -G "Visual Studio 18 2026" -A x64
+          if ($LASTEXITCODE -ne 0) { throw "Configure failed" }
+          cmake --build build/installer-ui --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw "Build failed" }
+          & build/installer-ui/Release/solidworks_installer_ui_probe.exe --self-test
+          if ($LASTEXITCODE -ne 0) { throw "Fixture failed" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: held-window-probe
+          path: build/installer-ui/Release/solidworks_installer_ui_probe.exe
+          if-no-files-found: error
+          retention-days: 1
   native:
-    needs: source
+    needs: [source, windows]
     runs-on: macos-26
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: held-window-probe
+          path: build
       - name: Build synthetic fixtures and pinned driver
         shell: bash
         run: |
@@ -24,6 +49,7 @@ jobs:
           test "$(uname -m)" = arm64
           mkdir -p build
           xcrun swiftc -parse-as-library probes/synthetic_hwnd_binding.swift -o build/synthetic_hwnd_binding_oracle
+          xcrun swiftc -parse-as-library probes/installer_owner_capture.swift -o build/installer_owner_capture
           brew install bison flex mingw-w64
           x86_64-w64-mingw32-g++ -O2 -static probes/synthetic_hwnd_binding.cpp -o build/synthetic_hwnd_binding.exe -luser32 -lgdi32
           ARCHIVE="$RUNNER_TEMP/wiage-11.13-runtime.tar.gz"
@@ -40,6 +66,7 @@ jobs:
           git -C "$src" checkout --detach FETCH_HEAD
           test "$(git -C "$src" rev-parse HEAD)" = f72bc6d08d6239b9c831454a8b3dca0251c0c1f3
           python3 scripts/patch_wiage_synthetic_hwnd_binding.py "$src"
+          python3 scripts/patch_wiage_synthetic_child_identity.py "$src"
           git -C "$src" diff --check
           export PATH="$(brew --prefix bison)/bin:$(brew --prefix flex)/bin:$PATH"
           export MACOSX_DEPLOYMENT_TARGET=26.0
@@ -52,12 +79,17 @@ jobs:
             --without-ffmpeg --without-krb5 --without-netapi --without-pcap --without-usb \
             --without-inotify --without-capi --without-v4l2 ac_cv_func_pipe2=no \
             >configure.log 2>&1 || { tail -80 configure.log; exit 1; }
-          make -j"$(sysctl -n hw.ncpu)" dlls/winemac.drv/winemac.so >make.log 2>&1 || { tail -100 make.log; exit 1; }
+          make -j"$(sysctl -n hw.ncpu)" dlls/winemac.drv/winemac.so dlls/ntdll/ntdll.so >make.log 2>&1 || { tail -100 make.log; exit 1; }
           lipo dlls/winemac.drv/winemac.so -verify_arch x86_64
           target="$RUNNER_TEMP/owner-wine/wiage/lib/wine/x86_64-unix/winemac.so"
           test -f "$target" && test ! -L "$target"
           cp dlls/winemac.drv/winemac.so "$target"
           cmp dlls/winemac.drv/winemac.so "$target"
+          target="$RUNNER_TEMP/owner-wine/wiage/lib/wine/x86_64-unix/ntdll.so"
+          test -f "$target" && test ! -L "$target"
+          lipo dlls/ntdll/ntdll.so -verify_arch x86_64
+          cp dlls/ntdll/ntdll.so "$target"
+          cmp dlls/ntdll/ntdll.so "$target"
           echo "SWCOMPAT_SYNTHETIC_HWND_DRIVER_BUILD=PASS"
           echo "SWCOMPAT_WINE=$RUNNER_TEMP/owner-wine/wiage/bin/wine" >> "$GITHUB_ENV"
       - name: Compare independent native identities for two live HWNDs
@@ -71,4 +103,4 @@ jobs:
           test -x "$server"
           trap ' "$server" -k || true ' EXIT
           python3 -m swcompat --wine "$SWCOMPAT_WINE" --prefix "$WINEPREFIX" --logs-dir "$RUNNER_TEMP/synthetic-hwnd-logs" init --timeout 120 --skip-bootstrap-mono-gecko
-          python3 -m scripts.synthetic_hwnd_binding_control
+          python3 -m scripts.held_native_window_binding
