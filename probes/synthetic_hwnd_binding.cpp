@@ -35,11 +35,12 @@ int main() {
         (unsigned long long)(uintptr_t)a, (unsigned long long)(uintptr_t)b);
     std::fflush(stdout);
     const ULONGLONG start = GetTickCount64();
-    const ULONGLONG end = start + 35000;
+    const ULONGLONG end = start + 55000;
     HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
     bool removed = false;
     bool complete = false;
-    while (GetTickCount64() < end && IsWindow(a)) {
+    bool removed_a = false;
+    while (GetTickCount64() < end) {
         DWORD available = 0;
         if (!PeekNamedPipe(input, nullptr, 0, nullptr, &available, nullptr)) return 1;
         if (available) {
@@ -49,7 +50,10 @@ int main() {
             if (command == 'D' && !removed && IsWindow(b)) {
                 if (!DestroyWindow(b) || IsWindow(b)) return 1;
                 removed = true;
-            } else if (command == 'Q' && removed && IsWindow(a)) {
+            } else if (command == 'E' && removed && !removed_a && IsWindow(a)) {
+                if (!DestroyWindow(a) || IsWindow(a)) return 1;
+                removed_a = true;
+            } else if (command == 'Q' && removed && removed_a && !IsWindow(a)) {
                 complete = true;
                 break;
             } else return 1;
@@ -61,6 +65,5 @@ int main() {
         }
         Sleep(10);
     }
-    if (!complete || !removed || !IsWindow(a) || IsWindow(b)) return 1;
-    return DestroyWindow(a) ? 0 : 1;
+    return complete && removed && removed_a && !IsWindow(a) && !IsWindow(b) ? 0 : 1;
 }
