@@ -11,13 +11,22 @@ import ScreenCaptureKit
     }
     @MainActor static func main() async {
         guard CommandLine.arguments.count == 1,
-              let line = readLine(), line.utf8.count <= 10,
-              let pid = Int32(line), pid > 1 else { emit("INVALID"); return }
+              let line = readLine(), line.utf8.count <= 32 else { emit("INVALID"); return }
+        let parts = line.split(separator: ",", omittingEmptySubsequences: false)
+        let bound = ProcessInfo.processInfo.environment["SWCOMPAT_SYNTHETIC_BOUND_CAPTURE"] == "1"
+        guard parts.count == (bound ? 2 : 1),
+              let pid = Int32(parts[0]), pid > 1 else { emit("INVALID"); return }
+        let boundID: UInt32? = bound ? UInt32(parts[1]) : nil
+        if bound && (boundID == nil || boundID == 0) { emit("INVALID"); return }
+        func eligible(_ windows: [SCWindow]) -> [SCWindow] {
+            windows.filter { $0.owningApplication?.processID == pid &&
+                (boundID == nil || $0.windowID == boundID) }
+        }
         _ = NSApplication.shared
         guard CGPreflightScreenCaptureAccess() else { emit("PERMISSION_UNAVAILABLE"); return }
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-            let windows = content.windows.filter { $0.owningApplication?.processID == pid }
+            let windows = eligible(content.windows)
             guard windows.count == 1 else {
                 emit(windows.isEmpty ? "NO_DIRECT_OWNER_WINDOW" : "AMBIGUOUS"); return
             }
@@ -37,7 +46,11 @@ import ScreenCaptureKit
                 }
                 if attempt > 0 { try await Task.sleep(nanoseconds: 15_000_000_000) }
                 let current = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-                var candidates = current.windows.filter { $0.owningApplication?.processID == pid }
+                if bound && attempt > 0 &&
+                    current.windows.filter({ $0.owningApplication?.processID == pid }).count < 2 {
+                    emit("LATE_OWNER_MISSING"); return
+                }
+                var candidates = eligible(current.windows)
                 // Only retry a late ambiguity while the original ID remains
                 // present. Never capture any window during an ambiguous census.
                 if attempt > 0 && candidates.count > 1 {
@@ -52,7 +65,7 @@ import ScreenCaptureKit
                         }
                         try await Task.sleep(nanoseconds: 500_000_000)
                         let refreshed = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-                        candidates = refreshed.windows.filter { $0.owningApplication?.processID == pid }
+                        candidates = eligible(refreshed.windows)
                     }
                     recoveredUniqueness = true
                 }
@@ -104,7 +117,11 @@ import ScreenCaptureKit
             // Recheck uniqueness and native window ID after capture. This is
             // still a heuristic, not proof of correct installer UI or input.
             let after = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-            let remaining = after.windows.filter { $0.owningApplication?.processID == pid }
+            if bound && attempt > 0 &&
+                after.windows.filter({ $0.owningApplication?.processID == pid }).count < 2 {
+                emit("LATE_OWNER_MISSING"); return
+            }
+            let remaining = eligible(after.windows)
             guard remaining.count == 1 else {
                 reject(remaining.isEmpty ? "OWNER_MISSING" : "OWNER_AMBIGUOUS"); return
             }
@@ -117,7 +134,7 @@ import ScreenCaptureKit
             }
             if late {
                 let geometry = frames[0] == frames[1] ? "SAME_FRAME" : "FRAME_CHANGED"
-                let uniqueness = recoveredUniqueness ? "RECOVERED_UNIQUENESS" : "UNAMBIGUOUS"
+                let uniqueness = bound ? "BOUND_WINDOW" : (recoveredUniqueness ? "RECOVERED_UNIQUENESS" : "UNAMBIGUOUS")
                 print("SWCOMPAT_OWNER_LATE_CAPTURE=" + samples.joined(separator: ",") + "," + geometry + "," + uniqueness)
             } else {
                 emit(samples[0])
