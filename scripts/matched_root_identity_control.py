@@ -116,11 +116,43 @@ def main():
                     or result.get("initial_observation") != "INTERIOR_VARIATION"
                     or result.get("late_observation") != "INTERIOR_VARIATION"
                     or result.get("sample_geometry") != "FRAME_CHANGED"
+                    or result.get("late_uniqueness") != "UNAMBIGUOUS"
                     or result.get("census") != {"examined":2,"mapped":2,"pushbuttons":1,"enabled":1}
                     or result.get("owner_module_families",{}).get("status") not in {"OBSERVED","UNAVAILABLE"}
                     or locate() is not None):
                 raise SystemExit("Matched late native observation control failed")
             print("SWCOMPAT_MATCHED_LATE_CAPTURE=PASS", flush=True)
+            for mode, transient in (
+                ("--owner-private-staged-transient-secondary", True),
+                ("--owner-private-staged-persistent-secondary", False),
+            ):
+                if locate() is not None:
+                    raise SystemExit("Synthetic title already present")
+                p = subprocess.Popen([str(wine), str(fixture), mode],
+                    env=delayed_env, cwd=prefix, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL, start_new_session=True, bufsize=0)
+                result = observe_and_finish(p, observer, wine, prefix, delayed_env, timeout=85,
+                    synthetic_oracle=locate, require_census=True, cleanup_fn=quiesce_pinned_prefix,
+                    late_capture=True, require_modules=True)
+                if transient:
+                    if (result.get("identity") != "PASS" or result.get("cleanup") != "PREFIX_REAPED"
+                            or result.get("root_exit") != "ZERO"
+                            or result.get("initial_observation") != "INTERIOR_VARIATION"
+                            or result.get("late_observation") != "INTERIOR_VARIATION"
+                            or result.get("sample_geometry") != "FRAME_CHANGED"
+                            or result.get("late_uniqueness") != "RECOVERED_UNIQUENESS"
+                            or result.get("census") != {"examined":2,"mapped":2,"pushbuttons":1,"enabled":1}
+                            or result.get("owner_module_families",{}).get("status") not in {"OBSERVED","UNAVAILABLE"}):
+                        raise SystemExit("Transient secondary window control failed")
+                    print("SWCOMPAT_MATCHED_TRANSIENT_SECONDARY=PASS", flush=True)
+                else:
+                    if result != {"root_started":True,"identity":"NOT_VERIFIED",
+                                  "observation":"LATE_ORIGINAL_WINDOW_AMBIGUOUS",
+                                  "root_exit":"UNKNOWN","cleanup":"PREFIX_REAPED"}:
+                        raise SystemExit("Persistent secondary window control failed")
+                    print("SWCOMPAT_MATCHED_PERSISTENT_SECONDARY=REJECTED", flush=True)
+                if locate() is not None:
+                    raise SystemExit("Synthetic owner cleanup failed")
         if manager_requested:
             for mode, early, root_exit in (
                 ("--owner-private-staged-exit-zero", "ZERO", "ZERO"),
