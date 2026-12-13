@@ -927,6 +927,31 @@ static unsigned owner_module_families(DWORD owner, bool &complete) {
     return complete ? flags : 0;
 }
 
+// Synthetic retained-window recheck: a second top-level window is
+// expected. The original HWND must still belong to the same live chain.
+static bool recheck_retained_window(const HeldChain &held, LONG native, bool require_competitor) {
+    if (!held.window || !held.identity.count || !IsWindow(held.window) ||
+        !IsWindowVisible(held.window) || !responds_to_null(held.window)) return false;
+    for (unsigned i = 0; i < held.identity.count; ++i) {
+        ChainNode live = {};
+        const auto &node = held.identity.nodes[i];
+        if (!read_chain_node(held.handles[i], live) ||
+            live.pid != node.pid || live.created != node.created ||
+            !child_parent_link(node.pid, i ? held.identity.nodes[i-1].pid : GetCurrentProcessId()))
+            return false;
+    }
+    DWORD owner = 0;
+    const DWORD expected = held.identity.nodes[held.identity.count-1].pid;
+    if (!GetWindowThreadProcessId(held.window, &owner) || owner != expected ||
+        resolve_held_chain(held) != native) return false;
+    RootWindowDiscovery census;
+    census.pids.insert(expected);
+    if (!EnumWindows(find_root_window, reinterpret_cast<LPARAM>(&census))) return false;
+    return (!require_competitor || census.count >= 2) &&
+        IsWindow(held.window) && IsWindowVisible(held.window) &&
+        GetWindowThreadProcessId(held.window, &owner) && owner == expected;
+}
+
 static int private_root_launch(int control) {
     wchar_t enabled[4] = {};
     if (GetEnvironmentVariableW(L"SWCOMPAT_PRIVATE_ROOT_LAUNCH", enabled, 4) != 1 ||
@@ -982,7 +1007,7 @@ static int private_root_launch(int control) {
     if (control == 6) command += L" --owner-exit-loader-fixture";
     if (control == 7) command += L" --owner-late-fixture";
     if (control == 8) command += L" --owner-transient-secondary-fixture";
-    if (control == 9) command += L" --owner-persistent-secondary-fixture";
+    if (control == 9 || control == 10) command += L" --owner-persistent-secondary-fixture";
     PROCESS_INFORMATION root = {};
     BOOL launched = CreateProcessW(executable, &command[0], nullptr, nullptr, TRUE,
         EXTENDED_STARTUPINFO_PRESENT, nullptr, directory, &startup.StartupInfo, &root);
@@ -1015,12 +1040,22 @@ static int private_root_launch(int control) {
         LONG native = resolve_held_chain(before);
         if (!native) { discovery = "NATIVE_MAPPING"; break; }
         owner_sent = true;
-        std::printf("SWCOMPAT_CHAIN_NATIVE_PID=%ld\n", native);
+        if (control == 10)
+            std::printf("SWCOMPAT_SYNTHETIC_HELD_WINDOW=%ld,%llu\n", native,
+                        static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(before.window)));
+        else
+            std::printf("SWCOMPAT_CHAIN_NATIVE_PID=%ld\n", native);
         std::fflush(stdout);
         char ack = 0;
         DWORD bytes = 0;
         if (!ReadFile(GetStdHandle(STD_INPUT_HANDLE), &ack, 1, &bytes, nullptr) ||
             bytes != 1 || ack != 'A') break;
+        // Control 10 is self-authored only and does not accept a different
+        // window. All ordinary installer and other fixture paths stay strict.
+        if (control == 10) {
+            ok = recheck_retained_window(before, native, true);
+            break;
+        }
         HeldChain after;
         ok = discover_root_window(root.hProcess, after) &&
              same_held_window(before, after) && resolve_held_chain(after) == native;
@@ -1098,6 +1133,12 @@ int wmain(int argc, wchar_t **argv) {
         return private_root_launch(8);
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-private-staged-persistent-secondary") == 0)
         return private_root_launch(9);
+    if (argc == 2 && std::wcscmp(argv[1], L"--owner-private-staged-held-native-control") == 0) {
+        wchar_t flag[4] = {};
+        if (GetEnvironmentVariableW(L"SWCOMPAT_SYNTHETIC_HWND_BINDING", flag, 4) != 1 ||
+            flag[0] != L'1') return 2;
+        return private_root_launch(10);
+    }
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-exit-zero-fixture") == 0) return 0;
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-exit-loader-fixture") == 0) {
         ExitProcess(0xc0000135u); // synthetic exit-code transport control only
