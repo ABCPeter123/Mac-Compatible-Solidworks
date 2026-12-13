@@ -1,0 +1,139 @@
+"""Synthetic held-chain binding control. No vendor input or arbitrary target."""
+import os
+from pathlib import Path
+import re
+import shutil
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+
+from scripts.private_root_native_relay import read_line
+from scripts.synthetic_hwnd_binding_control import receive, apply_events, ORACLE, bounded_read
+
+HELD = re.compile(rb"SWCOMPAT_SYNTHETIC_HELD_WINDOW=([1-9][0-9]{0,9}),([1-9][0-9]{0,19})")
+CAPTURE = b"SWCOMPAT_OWNER_LATE_CAPTURE=INTERIOR_VARIATION,INTERIOR_VARIATION,FRAME_CHANGED,BOUND_WINDOW"
+
+def bound_id(events, pid, hwnd):
+    # Never accept reuse after destruction, even if the same number reappears.
+    if any(p == pid and h == hwnd and kind == b"REMOVE" for p,kind,h,_ in events):
+        raise ValueError("Held window was destroyed")
+    return apply_events(events,pid,(hwnd,)).get(hwnd)
+
+def oracle(env):
+    result = subprocess.run([str(Path("build/synthetic_hwnd_binding_oracle").resolve())],
+        env={**env,"SWCOMPAT_SYNTHETIC_HELD_ORACLE":"1"},
+        stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=5)
+    if result.returncode == 4:
+        return None
+    packet = ORACLE.fullmatch(result.stdout)
+    if result.returncode or not packet:
+        raise ValueError("Held synthetic oracle failed")
+    return tuple(map(int,packet.groups()))
+
+def main():
+    if (os.environ.get("GITHUB_REPOSITORY") != "ABCPeter123/Mac-Compatible-Solidworks" or
+        os.environ.get("GITHUB_REF") != "refs/heads/experiment/stage10-held-native-window-binding"):
+        raise ValueError("Synthetic scope rejected")
+    prefix = Path(os.environ["WINEPREFIX"]).resolve(strict=True)
+    if prefix != Path(os.environ["RUNNER_TEMP"]).resolve()/"synthetic-hwnd-prefix":
+        raise ValueError("Unexpected disposable prefix")
+    fixture = Path("build/solidworks_installer_ui_probe.exe").resolve(strict=True)
+    stage = prefix/"drive_c"/"swcompat-private-launch"
+    stage.mkdir()
+    shutil.copyfile(fixture,stage/"SolidworksSetup.exe")
+    with tempfile.TemporaryDirectory(prefix="swheld-",dir="/tmp") as tmp:
+        path = str(Path(tmp)/"sock")
+        err = Path(tmp)/"err"
+        with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as listener, err.open("wb") as stderr:
+            listener.bind(path)
+            listener.listen(16)
+            listener.settimeout(.1)
+            events, errors = [], []
+            stop = threading.Event()
+            def collect():
+                try:
+                    while not stop.is_set():
+                        event = receive(listener)
+                        if event is not None:
+                            events.append(event)
+                            if len(events) >= 128:
+                                raise ValueError("Event bound exceeded")
+                except Exception:
+                    errors.append(True)
+            worker = threading.Thread(target=collect,daemon=True)
+            env = {**os.environ,"SWCOMPAT_SYNTHETIC_HWND_BINDING":"1",
+                   "SWCOMPAT_SYNTHETIC_BINDING_SOCKET":path,"SWCOMPAT_SYNTHETIC_PID_MAP":"1",
+                   "SWCOMPAT_PRIVATE_ROOT_LAUNCH":"1"}
+            for key in ("SWCOMPAT_ROOT_MANAGER","SWCOMPAT_ROOT_MSAA_CENSUS","SWCOMPAT_ROOT_MODULE_CENSUS"):
+                env.pop(key,None)
+            if oracle(env) is not None:
+                raise ValueError("Synthetic window already visible")
+            worker.start()
+            p = None
+            try:
+                p = subprocess.Popen([os.environ["SWCOMPAT_WINE"],str(fixture),
+                    "--owner-private-staged-held-native-control"],env=env,
+                    stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=stderr,
+                    start_new_session=True,bufsize=0)
+                fd = p.stdout.fileno()
+                deadline = time.monotonic()+12
+                if read_line(fd,deadline) != b"SWCOMPAT_PRIVATE_ROOT=STARTED":
+                    raise ValueError("Held fixture launch failed")
+                match = HELD.fullmatch(read_line(fd,deadline))
+                if not match:
+                    raise ValueError("Held identity missing")
+                pid,hwnd = map(int,match.groups())
+                if not 1 < pid <= 2147483647 or not 0 < hwnd <= 2**64-1 or pid == p.pid:
+                    raise ValueError("Held identity invalid")
+                while time.monotonic()<deadline and p.poll() is None and not errors:
+                    native = bound_id(events[:],pid,hwnd)
+                    initial = oracle(env)
+                    if native and initial == (pid,native,0):
+                        break
+                    time.sleep(.1)
+                else:
+                    raise ValueError("Held initial binding failed")
+                print("SWCOMPAT_HELD_INITIAL_BINDING=PASS",flush=True)
+                result = subprocess.run([str(Path("build/installer_owner_capture").resolve())],
+                    input=f"{pid},{native}\n".encode(),stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,timeout=32,env={**env,
+                    "SWCOMPAT_OWNER_LATE_CAPTURE":"1","SWCOMPAT_SYNTHETIC_BOUND_CAPTURE":"1"})
+                if result.returncode or result.stdout.strip() != CAPTURE:
+                    raise ValueError("Bound native pixel control failed")
+                late = oracle(env)
+                if (errors or p.poll() is not None or bound_id(events[:],pid,hwnd)!=native
+                        or late is None or late[:2]!=(pid,native) or not late[2] or late[2]==native):
+                    raise ValueError("Held late binding failed")
+                # Require the competing ID to correspond to a separate live
+                # HWND reported by the very same kernel-authenticated peer.
+                all_handles = tuple({h for peer,kind,h,n in events[:] if peer==pid})
+                live = apply_events(events[:],pid,all_handles)
+                if len(live)!=2 or set(live.values())!={native,late[2]}:
+                    raise ValueError("Competing native window was not bound")
+                print("SWCOMPAT_HELD_PERSISTENT_COMPETITOR_CAPTURE=PASS",flush=True)
+                p.stdin.write(b"A")
+                p.stdin.flush()
+                p.stdin.close()
+                deadline = time.monotonic()+38
+                if read_line(fd,deadline)!=b"SWCOMPAT_PRIVATE_IDENTITY=PASS":
+                    raise ValueError("Held Win32 recheck failed")
+                if read_line(fd,deadline)!=b"SWCOMPAT_PRIVATE_ROOT_EXIT=ZERO" or p.wait(timeout=5):
+                    raise ValueError("Held fixture did not exit cleanly")
+                if errors or b"SWCOMPAT_SYNTHETIC_BINDING_TRANSPORT_FAILED" in bounded_read(err):
+                    raise ValueError("Held transport failed")
+                if oracle(env) is not None:
+                    raise ValueError("Held native fixture still visible")
+                print("SWCOMPAT_HELD_NATIVE_WINDOW_BINDING=PASS",flush=True)
+            finally:
+                if p is not None and p.poll() is None:
+                    p.kill()
+                    p.wait(timeout=5)
+                stop.set()
+                worker.join(timeout=3)
+    (stage/"SolidworksSetup.exe").unlink()
+    stage.rmdir()
+
+if __name__=="__main__":
+    main()
