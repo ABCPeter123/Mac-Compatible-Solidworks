@@ -61,7 +61,9 @@ static void swcompat_binding_event(WineWindow *window, const char *event)
         strlen(path) >= sizeof(packet.addr.sun_path) || !window.hwnd ||
         window.windowNumber <= 0 || (uint64_t)window.windowNumber > UINT32_MAX ||
         !([window.title isEqualToString:@"SWCOMPAT mapping fixture A"] ||
-          [window.title isEqualToString:@"SWCOMPAT mapping fixture B"]))
+          [window.title isEqualToString:@"SWCOMPAT mapping fixture B"] ||
+          [window.title isEqualToString:@"SWCOMPAT owner capture fixture"] ||
+          [window.title isEqualToString:@"SWCOMPAT secondary late fixture"]))
         return;
     if (submitted >= 128)
     {
