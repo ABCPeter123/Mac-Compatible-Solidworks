@@ -3,12 +3,53 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import socket
+import struct
 import tempfile
 import time
 
 PAIR = re.compile(rb"SWCOMPAT_SYNTHETIC_HWND_PAIR=([1-9][0-9]{0,19}),([1-9][0-9]{0,19})\r?\n")
 ROW = re.compile(rb"SWCOMPAT_SYNTHETIC_HWND_BINDING=([1-9][0-9]{0,9}),([1-9][0-9]{0,19}),([1-9][0-9]{0,9})")
-ORACLE = re.compile(rb"([1-9][0-9]{0,9}),([1-9][0-9]{0,9}),([1-9][0-9]{0,9})\n")
+ORACLE = re.compile(rb"([1-9][0-9]{0,9}),([1-9][0-9]{0,9}),(0|[1-9][0-9]{0,9})\n")
+EVENT = re.compile(rb"(ADD|REMOVE),([1-9][0-9]{0,19}),([1-9][0-9]{0,9})\n")
+
+# Darwin sys/un.h: SOL_LOCAL = 0, LOCAL_PEERPID = 2.
+def receive(listener):
+    conn, _ = listener.accept()
+    with conn:
+        conn.settimeout(.2)
+        pid = struct.unpack("i", conn.getsockopt(0, 2, 4))[0]
+        data = bytearray()
+        while len(data) <= 96:
+            chunk = conn.recv(97 - len(data))
+            if not chunk:
+                break
+            data.extend(chunk)
+        match = EVENT.fullmatch(data)
+        if not match or pid <= 1:
+            raise ValueError("Invalid synthetic peer event")
+        kind, hwnd, native = match.groups()
+        hwnd, native = int(hwnd), int(native)
+        if hwnd > 2**64-1 or native > 2**32-1:
+            raise ValueError("Synthetic event out of range")
+        return pid, kind, hwnd, native
+
+def apply_events(events, pid, pair):
+    live = {}
+    for peer, kind, hwnd, native in events:
+        if peer != pid or hwnd not in pair:
+            continue
+        if kind == b"ADD":
+            if hwnd in live and live[hwnd] != native:
+                raise ValueError("Conflicting live mapping")
+            live[hwnd] = native
+        elif kind == b"REMOVE":
+            if live.get(hwnd) != native:
+                raise ValueError("Unmatched removal")
+            del live[hwnd]
+        else:
+            raise ValueError("Unknown event")
+    return live
 
 def matches(pair, oracle, driver):
     a, b = pair
@@ -44,43 +85,85 @@ def oracle():
 
 def main():
     if (os.environ.get("GITHUB_REPOSITORY") != "ABCPeter123/Mac-Compatible-Solidworks"
-            or os.environ.get("GITHUB_REF") != "refs/heads/experiment/stage10-native-hwnd-binding"):
+            or os.environ.get("GITHUB_REF") != "refs/heads/experiment/stage10-native-hwnd-peer-transport"):
         raise ValueError("Synthetic-only scope required")
     if oracle() is not None:
         raise ValueError("Synthetic fixture already visible")
-    env = dict(os.environ, SWCOMPAT_SYNTHETIC_HWND_BINDING="1")
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(prefix="swcb-", dir="/tmp") as tmp:
+        path = str(Path(tmp)/"sock")
         out, err = Path(tmp)/"out", Path(tmp)/"err"
-        with out.open("wb") as stdout, err.open("wb") as stderr:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener, \
+             out.open("wb") as stdout, err.open("wb") as stderr:
+            listener.bind(path)
+            listener.listen(16)
+            listener.settimeout(.1)
+            env = dict(os.environ, SWCOMPAT_SYNTHETIC_HWND_BINDING="1",
+                       SWCOMPAT_SYNTHETIC_BINDING_SOCKET=path)
             p = subprocess.Popen([os.environ["SWCOMPAT_WINE"],
                 str(Path("build/synthetic_hwnd_binding.exe").resolve())],
-                env=env, stdout=stdout, stderr=stderr, start_new_session=True)
+                env=env, stdin=subprocess.PIPE, stdout=stdout, stderr=stderr,
+                start_new_session=True)
+            events = []
+            def drain():
+                while len(events) < 128:
+                    try:
+                        events.append(receive(listener))
+                    except socket.timeout:
+                        return
+                raise ValueError("Synthetic event limit exceeded")
             try:
                 deadline = time.monotonic() + 15
-                accepted = False
+                pair = native = None
                 while time.monotonic() < deadline and p.poll() is None:
+                    drain()
                     packet = PAIR.fullmatch(bounded_read(out))
                     native = oracle() if packet else None
-                    if packet and native:
+                    if packet and native and native[2]:
                         pair = tuple(map(int, packet.groups()))
-                        rows = [tuple(map(int, m.groups())) for line in bounded_read(err).splitlines()
-                                if (m := ROW.fullmatch(line))]
-                        if matches(pair, native, rows):
-                            if matches(pair, (native[0], native[2], native[1]), rows):
-                                raise ValueError("Swapped identity was accepted")
-                            if oracle() != native or p.poll() is not None:
-                                raise ValueError("Synthetic native identity changed")
-                            accepted = True
+                        if apply_events(events, native[0], pair) == dict(zip(pair, native[1:])):
                             break
-                    time.sleep(.25)
-                if not accepted or p.wait(timeout=25) or oracle() is not None:
-                    raise ValueError("Synthetic binding or lifecycle not verified")
-                print("SWCOMPAT_SYNTHETIC_HWND_NATIVE_BINDING=PASS")
-                print("SWCOMPAT_SYNTHETIC_HWND_SWAPPED_IDS=REJECTED")
+                    time.sleep(.1)
+                else:
+                    raise ValueError("Peer-bound pair not verified")
+                pid, first, second = native
+                # A different local process (the host) presents a forged
+                # removal for B; kernel peer PID must prevent it affecting state.
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as wrong:
+                    wrong.connect(path)
+                    wrong.sendall(f"REMOVE,{pair[1]},{second}\n".encode())
+                drain()
+                if ((os.getpid(), b"REMOVE", pair[1], second) not in events or
+                        apply_events(events, pid, pair) != {pair[0]:first,pair[1]:second}):
+                    raise ValueError("Wrong peer rejection not demonstrated")
+                if oracle() != native or p.poll() is not None:
+                    raise ValueError("Initial native identity changed")
+                p.stdin.write(b"D")
+                p.stdin.flush()
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline and p.poll() is None:
+                    drain()
+                    if oracle() == (pid, first, 0) and apply_events(events,pid,pair) == {pair[0]:first}:
+                        break
+                    time.sleep(.1)
+                else:
+                    raise ValueError("Destroyed HWND was not invalidated")
+                p.stdin.write(b"Q")
+                p.stdin.flush()
+                p.stdin.close()
+                if p.wait(timeout=8) or oracle() is not None:
+                    raise ValueError("Synthetic lifecycle failed")
+                drain()
+                if apply_events(events,pid,pair):
+                    raise ValueError("Live mapping survived exit")
+                print("SWCOMPAT_SYNTHETIC_HWND_PEER_BINDING=PASS")
+                print("SWCOMPAT_SYNTHETIC_HWND_WRONG_PEER=REJECTED")
+                print("SWCOMPAT_SYNTHETIC_HWND_DESTROYED=INVALIDATED")
             finally:
                 if p.poll() is None:
                     p.kill()
                     p.wait(timeout=5)
+                if p.stdin is not None and not p.stdin.closed:
+                    p.stdin.close()
 
 if __name__ == "__main__":
     main()
