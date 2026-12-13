@@ -9,6 +9,8 @@ import tempfile
 import time
 import threading
 
+FIXTURE_FAILURE = re.compile(rb"SWCOMPAT_SYNTHETIC_FIXTURE_FAIL=(CLASS|CREATE|READER_START|DESTROY_B|DESTROY_A|READ|COMMAND|DEADLINE|READER_JOIN|FINAL_STATE)")
+
 PAIR = re.compile(rb"SWCOMPAT_SYNTHETIC_HWND_PAIR=([1-9][0-9]{0,19}),([1-9][0-9]{0,19})\r?\n")
 ROW = re.compile(rb"SWCOMPAT_SYNTHETIC_HWND_BINDING=([1-9][0-9]{0,9}),([1-9][0-9]{0,19}),([1-9][0-9]{0,9})")
 ORACLE = re.compile(rb"([1-9][0-9]{0,9}),([1-9][0-9]{0,9}),(0|[1-9][0-9]{0,9})\n")
@@ -102,9 +104,29 @@ def oracle():
         raise ValueError("Independent synthetic oracle failed")
     return tuple(map(int, m.groups()))
 
+def pair_failure_category(*, exited, output, errors, native, events):
+    # Only fixed categories from self-authored fixtures; never print raw IDs.
+    failures = [m[1].decode("ascii") for line in errors.splitlines()
+                if (m := FIXTURE_FAILURE.fullmatch(line))]
+    if failures:
+        return "FIXTURE_" + failures[0]
+    if b"SWCOMPAT_SYNTHETIC_BINDING_TRANSPORT_FAILED" in errors:
+        return "DRIVER_TRANSPORT"
+    if exited:
+        return "FIXTURE_EXITED"
+    if not PAIR.fullmatch(output):
+        return "PAIR_PACKET_MISSING"
+    if native is None or not native[2]:
+        return "NATIVE_PAIR_MISSING"
+    if not events:
+        return "NO_PEER_EVENTS"
+    if not any(event[0] == native[0] for event in events):
+        return "PEER_PID_MISMATCH"
+    return "WINDOW_PAIR_MISMATCH"
+
 def main():
     if (os.environ.get("GITHUB_REPOSITORY") != "ABCPeter123/Mac-Compatible-Solidworks"
-            or os.environ.get("GITHUB_REF") != "refs/heads/experiment/stage10-native-hwnd-ack-transport"):
+            or os.environ.get("GITHUB_REF") != "refs/heads/experiment/stage10-native-hwnd-fixture-lifetime"):
         raise ValueError("Synthetic-only scope required")
     if oracle() is not None:
         raise ValueError("Synthetic fixture already visible")
@@ -144,8 +166,13 @@ def main():
                             break
                     time.sleep(.1)
                 else:
+                    category = pair_failure_category(exited=p.poll() is not None,
+                        output=bounded_read(out), errors=bounded_read(err),
+                        native=native, events=events)
+                    print("SWCOMPAT_SYNTHETIC_PAIR_REJECT=" + category, flush=True)
                     raise ValueError("Peer-bound pair not verified")
                 pid, first, second = native
+                print("SWCOMPAT_SYNTHETIC_INITIAL_PAIR=PASS", flush=True)
                 # A different local process (the host) presents a forged
                 # removal for B; kernel peer PID must prevent it affecting state.
                 forged_ack = []
@@ -170,6 +197,7 @@ def main():
                     raise ValueError("Wrong peer rejection not demonstrated")
                 if oracle() != native or p.poll() is not None:
                     raise ValueError("Initial native identity changed")
+                print("SWCOMPAT_SYNTHETIC_WRONG_PEER_CONTROL=PASS", flush=True)
                 p.stdin.write(b"D")
                 p.stdin.flush()
                 deadline = time.monotonic() + 10
@@ -180,6 +208,7 @@ def main():
                     time.sleep(.1)
                 else:
                     raise ValueError("Destroyed HWND was not invalidated")
+                print("SWCOMPAT_SYNTHETIC_FIRST_REMOVAL=PASS", flush=True)
                 p.stdin.write(b"E")
                 p.stdin.flush()
                 deadline = time.monotonic() + 10
@@ -190,6 +219,7 @@ def main():
                     time.sleep(.1)
                 else:
                     raise ValueError("Final HWND removal not verified while peer alive")
+                print("SWCOMPAT_SYNTHETIC_FINAL_REMOVAL=PASS", flush=True)
                 p.stdin.write(b"Q")
                 p.stdin.flush()
                 p.stdin.close()
