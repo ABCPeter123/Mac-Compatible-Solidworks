@@ -29,6 +29,7 @@ import ScreenCaptureKit
             let late = ProcessInfo.processInfo.environment["SWCOMPAT_OWNER_LATE_CAPTURE"] == "1"
             var samples = [String]()
             var frames = [CGRect]()
+            var recoveredUniqueness = false
             for attempt in 0..<(late ? 2 : 1) {
                 let phase = attempt == 0 ? "INITIAL_" : "LATE_"
                 func reject(_ reason: String) {
@@ -36,7 +37,25 @@ import ScreenCaptureKit
                 }
                 if attempt > 0 { try await Task.sleep(nanoseconds: 15_000_000_000) }
                 let current = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-                let candidates = current.windows.filter { $0.owningApplication?.processID == pid }
+                var candidates = current.windows.filter { $0.owningApplication?.processID == pid }
+                // Only retry a late ambiguity while the original ID remains
+                // present. Never capture any window during an ambiguous census.
+                if attempt > 0 && candidates.count > 1 {
+                    let clock = ContinuousClock()
+                    let deadline = clock.now.advanced(by: .seconds(10))
+                    while candidates.count > 1 {
+                        guard candidates.filter({ $0.windowID == window.windowID }).count == 1 else {
+                            emit("LATE_ORIGINAL_WINDOW_MISSING"); return
+                        }
+                        guard clock.now < deadline else {
+                            emit("LATE_ORIGINAL_WINDOW_AMBIGUOUS"); return
+                        }
+                        try await Task.sleep(nanoseconds: 500_000_000)
+                        let refreshed = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
+                        candidates = refreshed.windows.filter { $0.owningApplication?.processID == pid }
+                    }
+                    recoveredUniqueness = true
+                }
                 guard candidates.count == 1 else {
                     reject(candidates.isEmpty ? "OWNER_MISSING" : "OWNER_AMBIGUOUS"); return
                 }
@@ -98,7 +117,8 @@ import ScreenCaptureKit
             }
             if late {
                 let geometry = frames[0] == frames[1] ? "SAME_FRAME" : "FRAME_CHANGED"
-                print("SWCOMPAT_OWNER_LATE_CAPTURE=" + samples.joined(separator: ",") + "," + geometry)
+                let uniqueness = recoveredUniqueness ? "RECOVERED_UNIQUENESS" : "UNAMBIGUOUS"
+                print("SWCOMPAT_OWNER_LATE_CAPTURE=" + samples.joined(separator: ",") + "," + geometry + "," + uniqueness)
             } else {
                 emit(samples[0])
             }
