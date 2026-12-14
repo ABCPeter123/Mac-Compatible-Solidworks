@@ -4,16 +4,65 @@ from pathlib import Path
 import re
 import shutil
 import socket
+import struct
 import subprocess
 import tempfile
 import threading
 import time
 
 from scripts.private_root_native_relay import read_line
-from scripts.synthetic_hwnd_binding_control import receive, apply_events, ORACLE, bounded_read
+from scripts.synthetic_hwnd_binding_control import apply_events, ORACLE, bounded_read
 
 HELD = re.compile(rb"SWCOMPAT_SYNTHETIC_HELD_WINDOW=([1-9][0-9]{0,9}),([1-9][0-9]{0,19})")
 CAPTURE = b"SWCOMPAT_OWNER_LATE_CAPTURE=INTERIOR_VARIATION,INTERIOR_VARIATION,FRAME_CHANGED,BOUND_WINDOW"
+
+SEQUENCED = re.compile(rb"([1-9][0-9]{0,2}),(ADD|REMOVE),([1-9][0-9]{0,19}),([1-9][0-9]{0,9})\n")
+
+def parse_event(data):
+    match = SEQUENCED.fullmatch(data)
+    if not match:
+        raise ValueError("Malformed sequenced window event")
+    seq,kind,hwnd,native = match.groups()
+    seq,hwnd,native = int(seq),int(hwnd),int(native)
+    if seq > 128 or hwnd > 2**64-1 or native > 2**32-1:
+        raise ValueError("Sequenced event out of range")
+    return seq,kind,hwnd,native
+
+def receive_sequence(listener):
+    try:
+        conn,_ = listener.accept()
+    except socket.timeout:
+        return None
+    with conn:
+        conn.settimeout(2)
+        pid = struct.unpack("i",conn.getsockopt(0,2,4))[0]
+        if pid <= 1:
+            raise ValueError("Invalid peer")
+        data = bytearray()
+        while len(data) < 96:
+            char = conn.recv(1)
+            if not char:
+                raise ValueError("Truncated event")
+            data.extend(char)
+            if char == b"\n":
+                break
+        event = parse_event(data)
+        conn.sendall(b"A")
+        if conn.recv(1) != b"":
+            raise ValueError("Trailing event data")
+        return pid,*event
+
+def peer_events(events, pid):
+    selected = []
+    expected = 1
+    for peer,seq,kind,hwnd,native in events:
+        if peer != pid:
+            continue
+        if seq != expected:
+            raise ValueError("Missing, repeated or reordered peer event")
+        expected += 1
+        selected.append((peer,kind,hwnd,native))
+    return selected
 
 def bound_id(events, pid, hwnd):
     # Never accept reuse after destruction, even if the same number reappears.
@@ -34,7 +83,7 @@ def oracle(env):
 
 def main():
     if (os.environ.get("GITHUB_REPOSITORY") != "ABCPeter123/Mac-Compatible-Solidworks" or
-        os.environ.get("GITHUB_REF") != "refs/heads/experiment/stage10-held-native-window-binding"):
+        os.environ.get("GITHUB_REF") != "refs/heads/experiment/stage10-title-free-held-binding"):
         raise ValueError("Synthetic scope rejected")
     prefix = Path(os.environ["WINEPREFIX"]).resolve(strict=True)
     if prefix != Path(os.environ["RUNNER_TEMP"]).resolve()/"synthetic-hwnd-prefix":
@@ -55,17 +104,17 @@ def main():
             def collect():
                 try:
                     while not stop.is_set():
-                        event = receive(listener)
+                        event = receive_sequence(listener)
                         if event is not None:
                             events.append(event)
-                            if len(events) >= 128:
+                            if len(events) >= 256:
                                 raise ValueError("Event bound exceeded")
                 except Exception:
                     errors.append(True)
             worker = threading.Thread(target=collect,daemon=True)
             env = {**os.environ,"SWCOMPAT_SYNTHETIC_HWND_BINDING":"1",
                    "SWCOMPAT_SYNTHETIC_BINDING_SOCKET":path,"SWCOMPAT_SYNTHETIC_PID_MAP":"1",
-                   "SWCOMPAT_PRIVATE_ROOT_LAUNCH":"1"}
+                   "SWCOMPAT_PRIVATE_ROOT_LAUNCH":"1","SWCOMPAT_SYNTHETIC_TITLE_FREE":"1"}
             for key in ("SWCOMPAT_ROOT_MANAGER","SWCOMPAT_ROOT_MSAA_CENSUS","SWCOMPAT_ROOT_MODULE_CENSUS"):
                 env.pop(key,None)
             if oracle(env) is not None:
@@ -88,7 +137,7 @@ def main():
                 if not 1 < pid <= 2147483647 or not 0 < hwnd <= 2**64-1 or pid == p.pid:
                     raise ValueError("Held identity invalid")
                 while time.monotonic()<deadline and p.poll() is None and not errors:
-                    native = bound_id(events[:],pid,hwnd)
+                    native = bound_id(peer_events(events[:],pid),pid,hwnd)
                     initial = oracle(env)
                     if native and initial == (pid,native,0):
                         break
@@ -103,17 +152,27 @@ def main():
                 if result.returncode or result.stdout.strip() != CAPTURE:
                     raise ValueError("Bound native pixel control failed")
                 late = oracle(env)
-                if (errors or p.poll() is not None or bound_id(events[:],pid,hwnd)!=native
+                if (errors or p.poll() is not None or bound_id(peer_events(events[:],pid),pid,hwnd)!=native
                         or late is None or late[:2]!=(pid,native) or not late[2] or late[2]==native):
                     raise ValueError("Held late binding failed")
                 # Require the competing ID to correspond to a separate live
                 # HWND reported by the very same kernel-authenticated peer.
-                all_handles = tuple({h for peer,kind,h,n in events[:] if peer==pid})
-                live = apply_events(events[:],pid,all_handles)
+                selected = peer_events(events[:],pid)
+                all_handles = tuple({h for peer,kind,h,n in selected})
+                live = apply_events(selected,pid,all_handles)
                 if len(live)!=2 or set(live.values())!={native,late[2]}:
                     raise ValueError("Competing native window was not bound")
                 print("SWCOMPAT_HELD_PERSISTENT_COMPETITOR_CAPTURE=PASS",flush=True)
                 p.stdin.write(b"A")
+                p.stdin.flush()
+                deadline = time.monotonic()+5
+                if read_line(fd,deadline)!=b"SWCOMPAT_SYNTHETIC_HELD_RECHECK=PASS":
+                    raise ValueError("First held Win32 recheck failed")
+                if (errors or p.poll() is not None or oracle(env)!=late or
+                        bound_id(peer_events(events[:],pid),pid,hwnd)!=native):
+                    raise ValueError("Final native binding changed")
+                print("SWCOMPAT_TITLE_FREE_BIDIRECTIONAL_RECHECK=PASS",flush=True)
+                p.stdin.write(b"B")
                 p.stdin.flush()
                 p.stdin.close()
                 deadline = time.monotonic()+38
@@ -125,6 +184,10 @@ def main():
                     raise ValueError("Held transport failed")
                 if oracle(env) is not None:
                     raise ValueError("Held native fixture still visible")
+                # Sequence validation through every event received, including
+                # teardown. A final missing event is not ruled out by a gap check.
+                peer_events(events[:],pid)
+                print("SWCOMPAT_TITLE_FREE_SEQUENCED_BINDING=PASS",flush=True)
                 print("SWCOMPAT_HELD_NATIVE_WINDOW_BINDING=PASS",flush=True)
             finally:
                 if p is not None and p.poll() is None:
