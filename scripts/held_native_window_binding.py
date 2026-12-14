@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import socket
 import struct
@@ -16,7 +17,7 @@ from scripts.synthetic_hwnd_binding_control import apply_events, ORACLE, bounded
 HELD = re.compile(rb"SWCOMPAT_SYNTHETIC_HELD_WINDOW=([1-9][0-9]{0,9}),([1-9][0-9]{0,19})")
 CAPTURE = b"SWCOMPAT_OWNER_LATE_CAPTURE=INTERIOR_VARIATION,INTERIOR_VARIATION,FRAME_CHANGED,BOUND_WINDOW"
 
-SEQUENCED = re.compile(rb"([1-9][0-9]{0,2}),(ADD|REMOVE),([1-9][0-9]{0,19}),([1-9][0-9]{0,9})\n")
+SEQUENCED = re.compile(rb"([1-9][0-9]{0,2}),(ADD|REMOVE|TICK|FENCE),(0|[1-9][0-9]{0,19}),(0|[1-9][0-9]{0,9})\n")
 
 def parse_event(data):
     match = SEQUENCED.fullmatch(data)
@@ -26,9 +27,13 @@ def parse_event(data):
     seq,hwnd,native = int(seq),int(hwnd),int(native)
     if seq > 128 or hwnd > 2**64-1 or native > 2**32-1:
         raise ValueError("Sequenced event out of range")
+    if ((kind in (b"ADD",b"REMOVE") and (not hwnd or not native)) or
+        (kind == b"TICK" and (hwnd or native)) or
+        (kind == b"FENCE" and (not hwnd or native))):
+        raise ValueError("Invalid event fields")
     return seq,kind,hwnd,native
 
-def receive_sequence(listener):
+def receive_sequence(listener, challenge):
     try:
         conn,_ = listener.accept()
     except socket.timeout:
@@ -47,7 +52,8 @@ def receive_sequence(listener):
             if char == b"\n":
                 break
         event = parse_event(data)
-        conn.sendall(b"A")
+        nonce = challenge(pid,event[1])
+        conn.sendall(f"A{nonce:016x}".encode("ascii"))
         if conn.recv(1) != b"":
             raise ValueError("Trailing event data")
         return pid,*event
@@ -61,8 +67,20 @@ def peer_events(events, pid):
         if seq != expected:
             raise ValueError("Missing, repeated or reordered peer event")
         expected += 1
-        selected.append((peer,kind,hwnd,native))
+        if kind in (b"ADD",b"REMOVE"):
+            selected.append((peer,kind,hwnd,native))
     return selected
+
+def fence_events(events, pid, nonce, after):
+    """Return only the authenticated complete prefix through a fresh fence."""
+    peer_events(events,pid)
+    matches = [i for i,(p,seq,k,h,n) in enumerate(events)
+               if p==pid and k==b"FENCE" and h==nonce and n==0 and seq>after]
+    if not matches:
+        return None
+    if len(matches)!=1:
+        raise ValueError("Repeated fence")
+    return peer_events(events[:matches[0]+1],pid)
 
 def bound_id(events, pid, hwnd):
     # Never accept reuse after destruction, even if the same number reappears.
@@ -83,7 +101,7 @@ def oracle(env):
 
 def main():
     if (os.environ.get("GITHUB_REPOSITORY") != "ABCPeter123/Mac-Compatible-Solidworks" or
-        os.environ.get("GITHUB_REF") != "refs/heads/experiment/stage10-title-free-held-binding"):
+        os.environ.get("GITHUB_REF") != "refs/heads/experiment/stage10-native-binding-fence"):
         raise ValueError("Synthetic scope rejected")
     prefix = Path(os.environ["WINEPREFIX"]).resolve(strict=True)
     if prefix != Path(os.environ["RUNNER_TEMP"]).resolve()/"synthetic-hwnd-prefix":
@@ -101,13 +119,22 @@ def main():
             listener.settimeout(.1)
             events, errors = [], []
             stop = threading.Event()
+            challenge_lock = threading.Lock()
+            pending = {"pid":None,"nonce":0,"sent":False}
+            def challenge(pid,kind):
+                with challenge_lock:
+                    if (pid==pending["pid"] and kind==b"TICK" and
+                            pending["nonce"] and not pending["sent"]):
+                        pending["sent"]=True
+                        return pending["nonce"]
+                return 0
             def collect():
                 try:
                     while not stop.is_set():
-                        event = receive_sequence(listener)
+                        event = receive_sequence(listener,challenge)
                         if event is not None:
                             events.append(event)
-                            if len(events) >= 256:
+                            if len(events) >= 1024:
                                 raise ValueError("Event bound exceeded")
                 except Exception:
                     errors.append(True)
@@ -171,6 +198,36 @@ def main():
                 if (errors or p.poll() is not None or oracle(env)!=late or
                         bound_id(peer_events(events[:],pid),pid,hwnd)!=native):
                     raise ValueError("Final native binding changed")
+                # Issue an unpredictable challenge only after the first
+                # Win32 recheck and independent native observation. The next
+                # authenticated TICK carries it back to the driver.
+                after = max(seq for peer,seq,kind,h,n in events[:] if peer==pid)
+                nonce = secrets.randbits(64) or 1
+                with challenge_lock:
+                    pending.update(pid=pid,nonce=nonce,sent=False)
+                fence_deadline = time.monotonic()+8
+                while time.monotonic()<fence_deadline and not errors and p.poll() is None:
+                    snapshot=events[:]
+                    fenced=fence_events(snapshot,pid,nonce,after)
+                    if fenced is not None:
+                        if bound_id(fenced,pid,hwnd)!=native or oracle(env)!=late:
+                            raise ValueError("Fenced window identity changed")
+                        if bound_id(peer_events(events[:],pid),pid,hwnd)!=native:
+                            raise ValueError("Post-fence mapping changed")
+                        # Demonstrate that stale or absent fences cannot pass
+                        # even on the actual successful live event sequence.
+                        if fence_events(snapshot,pid,nonce^1,after) is not None:
+                            raise ValueError("Wrong challenge accepted")
+                        fence_index=next(i for i,e in enumerate(snapshot)
+                            if e[0]==pid and e[2]==b"FENCE" and e[3]==nonce)
+                        if fence_events(snapshot[:fence_index],pid,nonce,after) is not None:
+                            raise ValueError("Missing fence accepted")
+                        break
+                    time.sleep(.05)
+                else:
+                    raise ValueError("Fresh authenticated event fence not verified")
+                print("SWCOMPAT_HELD_LIVE_EVENT_FENCE=PASS",flush=True)
+                print("SWCOMPAT_HELD_WRONG_OR_MISSING_FENCE=REJECTED",flush=True)
                 print("SWCOMPAT_TITLE_FREE_BIDIRECTIONAL_RECHECK=PASS",flush=True)
                 p.stdin.write(b"B")
                 p.stdin.flush()
