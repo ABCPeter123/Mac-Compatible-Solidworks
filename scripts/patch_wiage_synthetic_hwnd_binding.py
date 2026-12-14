@@ -11,8 +11,9 @@ DESTROY = """        window.closing = TRUE;
 """
 DECL = "/***********************************************************************\n *              macdrv_destroy_cocoa_window\n"
 HELPER = r"""
-/* Copy fixed event data on the Cocoa main thread. A bounded serial worker
- * keeps the peer connection alive until the receiver acknowledges it. */
+/* Explicit synthetic disposable-launch opt-in only. Never read titles.
+ * Copy fixed sequenced events on the Cocoa main thread; a bounded serial
+ * worker keeps the peer connection alive until acknowledgement. */
 struct swcompat_binding_packet
 {
     struct sockaddr_un addr;
@@ -60,10 +61,8 @@ static void swcompat_binding_event(WineWindow *window, const char *event)
     if (!enabled || strcmp(enabled, "1") || !path ||
         strlen(path) >= sizeof(packet.addr.sun_path) || !window.hwnd ||
         window.windowNumber <= 0 || (uint64_t)window.windowNumber > UINT32_MAX ||
-        !([window.title isEqualToString:@"SWCOMPAT mapping fixture A"] ||
-          [window.title isEqualToString:@"SWCOMPAT mapping fixture B"] ||
-          [window.title isEqualToString:@"SWCOMPAT owner capture fixture"] ||
-          [window.title isEqualToString:@"SWCOMPAT secondary late fixture"]))
+        !getenv("SWCOMPAT_SYNTHETIC_TITLE_FREE") ||
+        strcmp(getenv("SWCOMPAT_SYNTHETIC_TITLE_FREE"), "1"))
         return;
     if (submitted >= 128)
     {
@@ -73,7 +72,7 @@ static void swcompat_binding_event(WineWindow *window, const char *event)
     packet.addr.sun_family = AF_UNIX;
     memcpy(packet.addr.sun_path, path, strlen(path) + 1);
     packet.addr.sun_len = sizeof(packet.addr);
-    packet.len = snprintf(packet.record, sizeof(packet.record), "%s,%llu,%lu\n", event,
+    packet.len = snprintf(packet.record, sizeof(packet.record), "%u,%s,%llu,%lu\n", submitted + 1, event,
         (unsigned long long)(uintptr_t)window.hwnd, (unsigned long)window.windowNumber);
     if (packet.len <= 0 || packet.len >= sizeof(packet.record)) return;
     ++submitted;
