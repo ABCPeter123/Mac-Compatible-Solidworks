@@ -1,7 +1,7 @@
 name: Synthetic HWND to native window binding
 on:
   push:
-    branches: [experiment/stage10-title-free-held-binding]
+    branches: [experiment/stage10-native-binding-fence]
 permissions:
   contents: read
 jobs:
