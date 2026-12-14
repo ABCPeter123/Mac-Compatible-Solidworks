@@ -21,11 +21,23 @@ struct swcompat_binding_packet
     int len;
 };
 
+static dispatch_queue_t swcompat_binding_queue;
+static dispatch_source_t swcompat_binding_timer;
+static unsigned int swcompat_binding_submitted;
+/* Worker-owned sticky failure: a subsequent fence must never attest to
+ * a queue with an unsuccessful exchange. */
+static int swcompat_binding_failed;
+static void swcompat_binding_enqueue(const char *event, uint64_t hwnd, uint32_t native);
+
 static void swcompat_binding_send(struct swcompat_binding_packet packet)
 {
-    int fd = socket(AF_UNIX, SOCK_STREAM, 0), one = 1, ok = 0;
+    int fd, one = 1, ok = 0;
     struct timeval timeout = {8, 0};
-    char ack = 0;
+    char ack[18] = {0};
+    uint64_t nonce = 0;
+    size_t offset = 0;
+    if (swcompat_binding_failed) return;
+    fd = socket(AF_UNIX, SOCK_STREAM, 0);
     if (fd < 0) goto done;
     if (fcntl(fd, F_SETFD, FD_CLOEXEC) == -1 ||
         fcntl(fd, F_SETFL, O_NONBLOCK) == -1 ||
@@ -42,42 +54,82 @@ static void swcompat_binding_send(struct swcompat_binding_packet packet)
     }
     if (fcntl(fd, F_SETFL, 0) == -1) goto done;
     if (send(fd, packet.record, packet.len, 0) != packet.len) goto done;
-    /* Do not disconnect until peer identity and the frame have been read. */
-    if (recv(fd, &ack, 1, 0) != 1 || ack != 'A') goto done;
+    /* A plus sixteen lowercase hex digits. Zero means no challenge. */
+    while (offset < 17)
+    {
+        ssize_t count = recv(fd, ack + offset, 17 - offset, 0);
+        if (count <= 0) goto done;
+        offset += count;
+    }
+    if (ack[0] != 'A') goto done;
+    for (unsigned int i = 1; i < 17; ++i)
+        if (!((ack[i] >= '0' && ack[i] <= '9') || (ack[i] >= 'a' && ack[i] <= 'f'))) goto done;
+    nonce = strtoull(ack + 1, NULL, 16);
     ok = 1;
 done:
     if (fd >= 0) close(fd);
-    if (!ok) fputs("SWCOMPAT_SYNTHETIC_BINDING_TRANSPORT_FAILED\n", stderr);
+    if (!ok)
+    {
+        swcompat_binding_failed = 1;
+        fputs("SWCOMPAT_SYNTHETIC_BINDING_TRANSPORT_FAILED\n", stderr);
+    }
+    else if (nonce)
+    {
+        /* Enqueue on the Cocoa main queue only AFTER receiving the challenge.
+         * All preceding main-queue events enter the same serial worker. */
+        dispatch_async(dispatch_get_main_queue(), ^{
+            swcompat_binding_enqueue("FENCE", nonce, 0);
+        });
+    }
 }
 
-static void swcompat_binding_event(WineWindow *window, const char *event)
+static void swcompat_binding_enqueue(const char *event, uint64_t hwnd, uint32_t native)
 {
-    const char *enabled = getenv("SWCOMPAT_SYNTHETIC_HWND_BINDING");
     const char *path = getenv("SWCOMPAT_SYNTHETIC_BINDING_SOCKET");
     struct swcompat_binding_packet packet = {0};
-    static dispatch_queue_t queue;
-    static dispatch_once_t once;
-    static unsigned int submitted;
-    if (!enabled || strcmp(enabled, "1") || !path ||
-        strlen(path) >= sizeof(packet.addr.sun_path) || !window.hwnd ||
-        window.windowNumber <= 0 || (uint64_t)window.windowNumber > UINT32_MAX ||
-        !getenv("SWCOMPAT_SYNTHETIC_TITLE_FREE") ||
-        strcmp(getenv("SWCOMPAT_SYNTHETIC_TITLE_FREE"), "1"))
-        return;
-    if (submitted >= 128)
+    if (!path || strlen(path) >= sizeof(packet.addr.sun_path) ||
+        swcompat_binding_submitted >= 128)
     {
-        fputs("SWCOMPAT_SYNTHETIC_BINDING_TRANSPORT_FAILED\n", stderr);
+        /* No further valid fence can be queued after the event bound. */
+        swcompat_binding_submitted = 128;
         return;
     }
     packet.addr.sun_family = AF_UNIX;
     memcpy(packet.addr.sun_path, path, strlen(path) + 1);
     packet.addr.sun_len = sizeof(packet.addr);
-    packet.len = snprintf(packet.record, sizeof(packet.record), "%u,%s,%llu,%lu\n", submitted + 1, event,
-        (unsigned long long)(uintptr_t)window.hwnd, (unsigned long)window.windowNumber);
-    if (packet.len <= 0 || packet.len >= sizeof(packet.record)) return;
-    ++submitted;
-    dispatch_once(&once, ^{ queue = dispatch_queue_create("swcompat.synthetic.binding", DISPATCH_QUEUE_SERIAL); });
-    dispatch_async(queue, ^{ swcompat_binding_send(packet); });
+    packet.len = snprintf(packet.record, sizeof(packet.record), "%u,%s,%llu,%lu\n",
+        ++swcompat_binding_submitted, event, (unsigned long long)hwnd, (unsigned long)native);
+    if (packet.len <= 0 || packet.len >= sizeof(packet.record))
+    {
+        swcompat_binding_submitted = 128;
+        return;
+    }
+    dispatch_async(swcompat_binding_queue, ^{ swcompat_binding_send(packet); });
+}
+
+static void swcompat_binding_event(WineWindow *window, const char *event)
+{
+    const char *enabled = getenv("SWCOMPAT_SYNTHETIC_HWND_BINDING");
+    const char *title_free = getenv("SWCOMPAT_SYNTHETIC_TITLE_FREE");
+    const char *path = getenv("SWCOMPAT_SYNTHETIC_BINDING_SOCKET");
+    static dispatch_once_t once;
+    if (!enabled || strcmp(enabled, "1") || !title_free || strcmp(title_free, "1") ||
+        !path || !window.hwnd || window.windowNumber <= 0 ||
+        (uint64_t)window.windowNumber > UINT32_MAX)
+        return;
+    dispatch_once(&once, ^{
+        swcompat_binding_queue = dispatch_queue_create("swcompat.synthetic.binding", DISPATCH_QUEUE_SERIAL);
+        swcompat_binding_timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+            dispatch_get_main_queue());
+        dispatch_source_set_timer(swcompat_binding_timer,
+            dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC),
+            2 * NSEC_PER_SEC, NSEC_PER_MSEC * 100);
+        dispatch_source_set_event_handler(swcompat_binding_timer, ^{
+            swcompat_binding_enqueue("TICK", 0, 0);
+        });
+        dispatch_resume(swcompat_binding_timer);
+    });
+    swcompat_binding_enqueue(event, (uint64_t)(uintptr_t)window.hwnd, (uint32_t)window.windowNumber);
 }
 
 """
