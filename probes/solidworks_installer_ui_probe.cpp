@@ -291,8 +291,11 @@ static int owner_capture_fixture(bool ambiguous = false, bool late = false, int 
     wc.lpfnWndProc = test_wndproc;
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.lpszClassName = L"SWCompatOwnerCaptureFixture";
+    wchar_t title_free_flag[4] = {};
+    const bool title_free = GetEnvironmentVariableW(L"SWCOMPAT_SYNTHETIC_TITLE_FREE",
+        title_free_flag, 4) == 1 && title_free_flag[0] == L'1';
     HWND hwnd = RegisterClassW(&wc) ? CreateWindowW(wc.lpszClassName,
-        L"SWCOMPAT owner capture fixture", WS_OVERLAPPEDWINDOW,
+        title_free ? L"SWCOMPAT alternate fixture R" : L"SWCOMPAT owner capture fixture", WS_OVERLAPPEDWINDOW,
         100, 100, 360, 280, nullptr, nullptr, wc.hInstance, nullptr) : nullptr;
     if (!hwnd) return 1;
     HWND second = nullptr;
@@ -332,7 +335,8 @@ static int owner_capture_fixture(bool ambiguous = false, bool late = false, int 
             resized = true;
         }
         if (late_secondary && !secondary_created && GetTickCount64() - started >= 8000) {
-            second = CreateWindowW(wc.lpszClassName, L"SWCOMPAT secondary late fixture",
+            second = CreateWindowW(wc.lpszClassName,
+                title_free ? L"SWCOMPAT alternate fixture S" : L"SWCOMPAT secondary late fixture",
                 WS_OVERLAPPEDWINDOW, 600, 100, 360, 280, nullptr, nullptr, wc.hInstance, nullptr);
             if (!second) { DestroyWindow(hwnd); return 1; }
             ShowWindow(second, SW_SHOWNOACTIVATE);
@@ -1053,6 +1057,15 @@ static int private_root_launch(int control) {
         // Control 10 is self-authored only and does not accept a different
         // window. All ordinary installer and other fixture paths stay strict.
         if (control == 10) {
+            if (!recheck_retained_window(before, native, true)) break;
+            puts("SWCOMPAT_SYNTHETIC_HELD_RECHECK=PASS");
+            std::fflush(stdout);
+            // Host revalidates native mapping while the held chain is alive,
+            // then the launcher independently rechecks it once more.
+            char final_ack = 0;
+            DWORD final_bytes = 0;
+            if (!ReadFile(GetStdHandle(STD_INPUT_HANDLE), &final_ack, 1, &final_bytes, nullptr) ||
+                final_bytes != 1 || final_ack != 'B') break;
             ok = recheck_retained_window(before, native, true);
             break;
         }
