@@ -1,5 +1,5 @@
 import unittest
-from scripts.held_native_window_binding import bound_id, peer_events, parse_event
+from scripts.held_native_window_binding import bound_id, peer_events, parse_event, fence_events
 
 class HeldBindingTests(unittest.TestCase):
     def test_exact_owner_and_handle(self):
@@ -29,3 +29,27 @@ class SequenceTests(unittest.TestCase):
                        b"1,REMOVE,10,100\nX",b"1,ADD,10,100"):
             with self.subTest(packet=packet),self.assertRaises(ValueError):
                 parse_event(packet)
+
+class FenceTests(unittest.TestCase):
+    def test_fresh_fence_and_prior_mapping(self):
+        rows=[(99,1,b"ADD",10,100),(99,2,b"TICK",0,0),
+              (98,1,b"FENCE",55,0),(99,3,b"FENCE",55,0)]
+        self.assertEqual(fence_events(rows,99,55,2),[(99,b"ADD",10,100)])
+        self.assertIsNone(fence_events(rows,99,56,2))
+        self.assertIsNone(fence_events(rows,99,55,3))
+        self.assertIsNone(fence_events(rows[:-1],99,55,2))
+    def test_gap_or_repeated_fence(self):
+        for rows in ([(99,1,b"ADD",10,100),(99,3,b"FENCE",55,0)],
+                     [(99,1,b"FENCE",55,0),(99,2,b"FENCE",55,0)]):
+            with self.assertRaises(ValueError):
+                fence_events(rows,99,55,0)
+    def test_destroyed_window_at_fence(self):
+        rows=[(99,1,b"ADD",10,100),(99,2,b"REMOVE",10,100),(99,3,b"FENCE",55,0)]
+        with self.assertRaises(ValueError):
+            bound_id(fence_events(rows,99,55,1),99,10)
+    def test_control_packet_fields(self):
+        self.assertEqual(parse_event(b"2,TICK,0,0\n"),(2,b"TICK",0,0))
+        self.assertEqual(parse_event(b"3,FENCE,55,0\n"),(3,b"FENCE",55,0))
+        for row in (b"1,TICK,1,0\n",b"1,FENCE,0,0\n",b"1,FENCE,1,1\n",b"1,ADD,0,1\n"):
+            with self.assertRaises(ValueError):
+                parse_event(row)
