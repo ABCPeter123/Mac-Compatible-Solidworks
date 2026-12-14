@@ -11,8 +11,8 @@ import ScreenCaptureKit
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
             let held = ProcessInfo.processInfo.environment["SWCOMPAT_SYNTHETIC_HELD_ORACLE"] == "1"
-            let a = content.windows.filter { $0.title == (held ? "SWCOMPAT owner capture fixture" : "SWCOMPAT mapping fixture A") }
-            let b = content.windows.filter { $0.title == (held ? "SWCOMPAT secondary late fixture" : "SWCOMPAT mapping fixture B") }
+            let a = content.windows.filter { $0.title == (held ? "SWCOMPAT alternate fixture R" : "SWCOMPAT mapping fixture A") }
+            let b = content.windows.filter { $0.title == (held ? "SWCOMPAT alternate fixture S" : "SWCOMPAT mapping fixture B") }
             if a.isEmpty && b.isEmpty { exit(4) }
             guard a.count == 1, b.count <= 1,
                   let pid = a[0].owningApplication?.processID, pid > 1 else { exit(5) }
