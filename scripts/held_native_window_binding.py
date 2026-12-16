@@ -6,6 +6,7 @@ import secrets
 import shutil
 import socket
 import struct
+import sys
 import subprocess
 import tempfile
 import threading
@@ -101,9 +102,10 @@ def oracle(env):
 
 class FixtureBinding:
     """Launch-local source of identity, never returns arbitrary window choices."""
-    def __init__(self, events, errors, pending, lock, env):
+    def __init__(self, events, errors, pending, lock, env, timeout_root=False):
         self.events, self.errors, self.pending, self.lock, self.env = events,errors,pending,lock,env
         self.identity = None
+        self.timeout_root = timeout_root
     def resolve(self,pid,hwnd,deadline):
         deadline=min(deadline,time.monotonic()+8)
         while time.monotonic()<deadline and not self.errors:
@@ -148,15 +150,47 @@ class FixtureBinding:
             time.sleep(.05)
         return False
     def finish(self,pid,hwnd,native):
-        # The fixture must exit normally; real timeout-root behavior is not
-        # yet covered by this synthetic adapter.
-        peer_events(self.events[:],pid)
-        return not self.errors and self.identity==(pid,hwnd,native) and oracle(self.env) is None
+        selected=peer_events(self.events[:],pid)
+        if self.errors or self.identity!=(pid,hwnd,native):
+            return False
+        if self.timeout_root:
+            current=oracle(self.env)
+            return (current is not None and current[:2]==(pid,native) and
+                    current[2]!=0 and bound_id(selected,pid,hwnd)==native)
+        return oracle(self.env) is None
+
+def evidence_mismatches(report, expected):
+    """Only return fixed field names, never arbitrary report values."""
+    return tuple(k for k,v in expected.items() if report.get(k)!=v)
+
+def report_fixture_evidence(report, expected):
+    # These are already sanitized categories and bounded counts from the
+    # shared relay. Do not dump arbitrary subprocess output or identifiers.
+    mismatches=evidence_mismatches(report,expected)
+    for field in mismatches:
+        print("SWCOMPAT_BOUND_RELAY_MISMATCH="+field.upper(),flush=True)
+    census=report.get("census")
+    if census is None:
+        print("SWCOMPAT_BOUND_RELAY_CENSUS=UNAVAILABLE",flush=True)
+    elif all(type(census.get(k)) is int and 0<=census[k]<=64
+             for k in ("examined","mapped","pushbuttons","enabled")):
+        print("SWCOMPAT_BOUND_RELAY_CENSUS="+",".join(str(census[k]) for k in
+              ("examined","mapped","pushbuttons","enabled")),flush=True)
+    for key in ("observation","initial_observation","sample_geometry","late_uniqueness","root_exit","cleanup"):
+        allowed={"INTERIOR_VARIATION","NO_INTERIOR_VARIATION","INCONCLUSIVE_ALPHA","CAPTURE_FAILED",
+                 "INVALID_GEOMETRY","SAME_FRAME","FRAME_CHANGED","BOUND_WINDOW","ZERO","TIMEOUT",
+                 "NONZERO","UNKNOWN","PREFIX_REAPED","UNVERIFIED"}
+        if report.get(key) in allowed:
+            print("SWCOMPAT_BOUND_RELAY_"+key.upper()+"="+report[key],flush=True)
+    return not mismatches
 
 def main():
     if (os.environ.get("GITHUB_REPOSITORY") != "ABCPeter123/Mac-Compatible-Solidworks" or
-        os.environ.get("GITHUB_REF") != "refs/heads/experiment/stage10-bound-relay-integration"):
+        os.environ.get("GITHUB_REF") != "refs/heads/experiment/stage10-bound-relay-evidence"):
         raise ValueError("Synthetic scope rejected")
+    if sys.argv[1:] not in ([],["--timeout-root"]):
+        raise ValueError("Unknown synthetic control")
+    timeout_root=bool(sys.argv[1:])
     prefix = Path(os.environ["WINEPREFIX"])
     expected=Path(os.environ["RUNNER_TEMP"]).resolve()/"synthetic-hwnd-prefix"
     if prefix.is_symlink() or prefix.resolve(strict=True)!=expected:
@@ -203,8 +237,10 @@ def main():
                      "SWCOMPAT_SYNTHETIC_BINDING_SOCKET":path,"SWCOMPAT_SYNTHETIC_PID_MAP":"1",
                      "SWCOMPAT_PRIVATE_ROOT_LAUNCH":"1","SWCOMPAT_SYNTHETIC_TITLE_FREE":"1",
                      "SWCOMPAT_ROOT_MSAA_CENSUS":"1"}
-                for key in ("SWCOMPAT_ROOT_MANAGER","SWCOMPAT_ROOT_MODULE_CENSUS"):
-                    env.pop(key,None)
+                env.pop("SWCOMPAT_ROOT_MANAGER",None)
+                env.pop("SWCOMPAT_ROOT_MODULE_CENSUS",None)
+                if timeout_root:
+                    env["SWCOMPAT_ROOT_MODULE_CENSUS"]="1"
                 if oracle(env) is not None:
                     raise ValueError("Synthetic window already visible")
                 def cleanup(exact_wine,exact_prefix):
@@ -217,27 +253,37 @@ def main():
                         if result.returncode:
                             return False
                     return oracle(env) is None
-                binding=FixtureBinding(events,errors,pending,lock,env)
+                binding=FixtureBinding(events,errors,pending,lock,env,timeout_root)
                 worker=threading.Thread(target=collect,daemon=True)
                 worker.start()
                 p=None
                 try:
-                    p=subprocess.Popen([str(wine),str(fixture),"--owner-private-staged-held-native-control"],
+                    p=subprocess.Popen([str(wine),str(fixture),
+                        "--owner-private-staged-held-native-timeout" if timeout_root else "--owner-private-staged-held-native-control"],
                         env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=stderr,
                         start_new_session=True,bufsize=0)
                     report=observe_and_finish(p,Path("build/installer_owner_capture").resolve(),wine,prefix,env,
-                        timeout=90,late_capture=True,require_census=True,binding=binding,cleanup_fn=cleanup)
+                        timeout=90,late_capture=True,require_census=True,require_modules=timeout_root,
+                        binding=binding,cleanup_fn=cleanup)
                     if report.get("identity")!="PASS" or report.get("native_window_binding")!="VERIFIED":
                         print("SWCOMPAT_BOUND_RELAY_REJECT="+report["observation"],flush=True)
                         raise ValueError("Bound relay identity failed")
                     expected_report={"observation":"INTERIOR_VARIATION","initial_observation":"INTERIOR_VARIATION",
-                        "sample_geometry":"FRAME_CHANGED","late_uniqueness":"BOUND_WINDOW","root_exit":"ZERO",
+                        "sample_geometry":"FRAME_CHANGED","late_uniqueness":"BOUND_WINDOW","root_exit":"TIMEOUT" if timeout_root else "ZERO",
                         "cleanup":"PREFIX_REAPED","census":{"examined":2,"mapped":2,"pushbuttons":1,"enabled":1}}
-                    if any(report.get(k)!=v for k,v in expected_report.items()):
+                    if not report_fixture_evidence(report,expected_report):
                         raise ValueError("Bound relay evidence incomplete")
+                    if timeout_root:
+                        modules=report.get("owner_module_families")
+                        if not modules or modules.get("status")!="OBSERVED":
+                            print("SWCOMPAT_BOUND_RELAY_MODULE_CENSUS=UNAVAILABLE",flush=True)
+                            raise ValueError("Bound module snapshot not observed")
+                        print("SWCOMPAT_BOUND_RELAY_MODULE_CENSUS=OBSERVED",flush=True)
                     if errors or b"SWCOMPAT_SYNTHETIC_BINDING_TRANSPORT_FAILED" in bounded_read(err):
                         raise ValueError("Bound relay transport failed")
                     print("SWCOMPAT_BOUND_RELAY_CAPTURE_CENSUS_CLEANUP=PASS",flush=True)
+                    if timeout_root:
+                        print("SWCOMPAT_BOUND_RELAY_TIMEOUT_ROOT_CLEANUP=PASS",flush=True)
                 finally:
                     if p is not None and p.poll() is None:
                         p.kill()
