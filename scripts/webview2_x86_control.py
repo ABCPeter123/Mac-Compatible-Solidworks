@@ -54,8 +54,9 @@ def require_x86(path):
 
 def require_scope(env, platform):
     if (platform != "darwin" or env.get("GITHUB_ACTIONS") != "true"
-            or env.get("GITHUB_REPOSITORY") != REPO or env.get("GITHUB_REF") != REF
-            or env.get("GITHUB_EVENT_NAME") not in {"push", "workflow_dispatch"}):
+            or env.get("GITHUB_REPOSITORY") != REPO
+            or (env.get("GITHUB_EVENT_NAME"),env.get("GITHUB_REF")) not in {
+                ("push",REF),("workflow_dispatch",REF),("push","refs/heads/experiment/stage10-bound-matched-integration")}):
         raise ValueError("Unexpected x86 control scope")
 
 
