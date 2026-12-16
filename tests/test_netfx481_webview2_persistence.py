@@ -108,6 +108,7 @@ class PersistenceRecoveryTests(unittest.TestCase):
                     "WINEMSYNC":"0"}
             for event, branch in (
                 ("push", "stage10-matched-msaa-integration"),
+                ("push", "stage10-bound-matched-integration"),
                 ("push", "stage10-matched-root-integration"),
                 ("push", "stage10-authentic-integrated"),
                 ("workflow_dispatch", "stage10-authentic-integrated"),
@@ -130,3 +131,39 @@ class PersistenceRecoveryTests(unittest.TestCase):
             (prefix/".swcompat-webview2-disposable").symlink_to(target)
             with self.assertRaisesRegex(ValueError, "scope"):
                 persistence.require_recovery_scope(valid, wine, prefix, root)
+
+    def test_bound_matched_public_recovery_is_push_only(self):
+        import tempfile
+        from scripts import webview2_x86_control
+        from scripts import solidworks_matched_root_trial
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            prefix = root / "netfx40-msxml3-prefix"
+            prefix.mkdir()
+            wine = root / "msxml3-wine-build/wiage/bin/wine"
+            valid = {"GITHUB_ACTIONS":"true",
+                     "GITHUB_REPOSITORY":"ABCPeter123/Mac-Compatible-Solidworks",
+                     "WINEMSYNC":"0",
+                     "GITHUB_EVENT_NAME":"push",
+                     "GITHUB_REF":"refs/heads/experiment/stage10-bound-matched-integration"}
+            persistence.require_recovery_scope(valid,wine,prefix,root)
+            webview2_x86_control.require_scope(valid,"darwin")
+            for change in ({"GITHUB_EVENT_NAME":"workflow_dispatch"},
+                           {"GITHUB_EVENT_NAME":"pull_request"},
+                           {"GITHUB_REF":valid["GITHUB_REF"]+"-copy"},
+                           {"GITHUB_REPOSITORY":"other/repo"}):
+                invalid={**valid,**change}
+                with self.assertRaises(ValueError):
+                    persistence.require_recovery_scope(invalid,wine,prefix,root)
+                with self.assertRaises(ValueError):
+                    webview2_x86_control.require_scope(invalid,"darwin")
+            # Populate every other private-trial gate: the branch itself
+            # must remain unauthorized for original vendor execution.
+            private_like={**valid,"SWCOMPAT_NATIVE_OBSERVATION":"true",
+                          "SWCOMPAT_MATCHED_GRAPHICS":"true","SWCOMPAT_ROOT_IDENTITY":"true",
+                          "SWCOMPAT_ROOT_MSAA_CENSUS":"1","SWCOMPAT_ROOT_MANAGER":"1",
+                          "SWCOMPAT_ROOT_BOUND_WINDOW":"1"}
+            private_like.update({"SWCOMPAT_"+key+"_OUTCOME":"success" for key in
+                                 ("GRAPHICS","MANAGED","ACCELERATED","CPU","ROOT","FINAL")})
+            with self.assertRaises(ValueError):
+                solidworks_matched_root_trial.require_scope(private_like,"darwin")
