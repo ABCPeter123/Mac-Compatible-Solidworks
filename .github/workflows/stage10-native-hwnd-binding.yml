@@ -1,7 +1,7 @@
 name: Synthetic HWND to native window binding
 on:
   push:
-    branches: [experiment/stage10-bound-relay-integration]
+    branches: [experiment/stage10-bound-relay-evidence]
 permissions:
   contents: read
 jobs:
@@ -104,4 +104,12 @@ jobs:
           test -x "$server"
           trap ' "$server" -k || true ' EXIT
           python3 -m swcompat --wine "$SWCOMPAT_WINE" --prefix "$WINEPREFIX" --logs-dir "$RUNNER_TEMP/synthetic-hwnd-logs" init --timeout 120 --skip-bootstrap-mono-gecko
-          python3 -m scripts.held_native_window_binding
+          # Run both self-authored controls even if the first fails, retaining
+          # each failure code and reusing only the marked disposable CI prefix.
+          normal=0
+          long=0
+          python3 -m scripts.held_native_window_binding || normal=$?
+          python3 -m scripts.held_native_window_binding --timeout-root || long=$?
+          echo "SWCOMPAT_BOUND_RELAY_NORMAL_EXIT=$normal"
+          echo "SWCOMPAT_BOUND_RELAY_TIMEOUT_EXIT=$long"
+          test "$normal" = 0 && test "$long" = 0
