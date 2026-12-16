@@ -186,7 +186,7 @@ def report_fixture_evidence(report, expected):
 
 def main():
     if (os.environ.get("GITHUB_REPOSITORY") != "ABCPeter123/Mac-Compatible-Solidworks" or
-        os.environ.get("GITHUB_REF") != "refs/heads/experiment/stage10-bound-relay-evidence"):
+        os.environ.get("GITHUB_REF") != "refs/heads/experiment/stage10-bound-relay-matched-msaa"):
         raise ValueError("Synthetic scope rejected")
     if sys.argv[1:] not in ([],["--timeout-root"]):
         raise ValueError("Unknown synthetic control")
@@ -206,6 +206,22 @@ def main():
     shutil.copyfile(fixture,stage/"SolidworksSetup.exe")
     wine=Path(os.environ["SWCOMPAT_WINE"])
     try:
+        # Exact matched provider is mandatory, even for synthetic launches.
+        built=Path(os.environ["RUNNER_TEMP"])/"binding-obj/dlls/oleacc/x86_64-windows/oleacc.dll"
+        targets=(wine.parent.parent/"lib/wine/x86_64-windows/oleacc.dll",
+                 prefix/"drive_c/windows/system32/oleacc.dll")
+        if built.is_symlink() or not built.is_file():
+            raise ValueError("Matched accessibility provider missing")
+        data=built.read_bytes()
+        offset=int.from_bytes(data[60:64],"little")
+        if data[:2]!=b"MZ" or data[offset:offset+6]!=b"PE\0\0\x64\x86":
+            raise ValueError("Matched accessibility provider architecture invalid")
+        for target in targets:
+            backup=target.with_suffix(".dll.swcompat-original")
+            if (target.is_symlink() or not target.is_file() or target.read_bytes()!=data or
+                backup.is_symlink() or not backup.is_file() or backup.read_bytes()==data):
+                raise ValueError("Matched accessibility provider bytes invalid")
+        print("SWCOMPAT_BOUND_RELAY_MATCHED_OLEACC=PASS",flush=True)
         with tempfile.TemporaryDirectory(prefix="swheld-",dir="/tmp") as tmp:
             path=str(Path(tmp)/"sock")
             err=Path(tmp)/"err"
