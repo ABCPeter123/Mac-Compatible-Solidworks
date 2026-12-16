@@ -1067,6 +1067,18 @@ static int private_root_launch(int control) {
             if (!ReadFile(GetStdHandle(STD_INPUT_HANDLE), &final_ack, 1, &final_bytes, nullptr) ||
                 final_bytes != 1 || final_ack != 'B') break;
             ok = recheck_retained_window(before, native, true);
+            if (ok && census_requested) {
+                const DWORD owner = before.identity.nodes[before.identity.count - 1].pid;
+                const MsaaCensus census = msaa_readonly_census(before.window, owner);
+                ok = recheck_retained_window(before, native, true);
+                if (ok) {
+                    if (census.complete)
+                        std::printf("SWCOMPAT_PRIVATE_CENSUS=%u,%u,%u,%u\n",
+                            census.examined, census.mapped, census.pushbuttons, census.enabled);
+                    else puts("SWCOMPAT_PRIVATE_CENSUS=UNAVAILABLE");
+                    std::fflush(stdout);
+                }
+            }
             break;
         }
         HeldChain after;
