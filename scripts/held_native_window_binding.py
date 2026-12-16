@@ -101,63 +101,40 @@ def oracle(env):
     return tuple(map(int,packet.groups()))
 
 class FixtureBinding:
-    """Launch-local source of identity, never returns arbitrary window choices."""
-    def __init__(self, events, errors, pending, lock, env, timeout_root=False):
-        self.events, self.errors, self.pending, self.lock, self.env = events,errors,pending,lock,env
-        self.identity = None
-        self.timeout_root = timeout_root
+    """Independent synthetic oracle around the actual launch adapter."""
+    def __init__(self, adapter, env, timeout_root=False, single=False):
+        self.adapter,self.env=adapter,env
+        self.timeout_root,self.single=timeout_root,single
     def resolve(self,pid,hwnd,deadline):
-        deadline=min(deadline,time.monotonic()+8)
-        while time.monotonic()<deadline and not self.errors:
-            native=bound_id(peer_events(self.events[:],pid),pid,hwnd)
-            if native and oracle(self.env)==(pid,native,0):
-                self.identity=(pid,hwnd,native)
-                print("SWCOMPAT_HELD_INITIAL_BINDING=PASS",flush=True)
-                return native
-            time.sleep(.05)
+        native=self.adapter.resolve(pid,hwnd,deadline)
+        if native and oracle(self.env)==(pid,native,0):
+            print("SWCOMPAT_HELD_INITIAL_BINDING=PASS",flush=True)
+            return native
         return None
     def revalidate(self,pid,hwnd,native,deadline):
-        if self.errors or self.identity!=(pid,hwnd,native):
-            return False
         late=oracle(self.env)
-        selected=peer_events(self.events[:],pid)
-        if (bound_id(selected,pid,hwnd)!=native or late is None or
-            late[:2]!=(pid,native) or not late[2] or late[2]==native):
+        if late is None or late[:2]!=(pid,native) or (bool(late[2])==self.single):
             return False
+        selected=peer_events(self.adapter.events[:],pid)
         handles=tuple({h for _,_,h,_ in selected})
         live=apply_events(selected,pid,handles)
-        if len(live)!=2 or set(live.values())!={native,late[2]}:
+        expected={native} if self.single else {native,late[2]}
+        if len(live)!=len(expected) or set(live.values())!=expected:
             return False
-        after=max(seq for p,seq,k,h,n in self.events[:] if p==pid)
-        nonce=secrets.randbits(64) or 1
-        with self.lock:
-            self.pending.update(pid=pid,nonce=nonce,sent=False)
-        deadline=min(deadline,time.monotonic()+8)
-        while time.monotonic()<deadline and not self.errors:
-            snapshot=self.events[:]
-            fenced=fence_events(snapshot,pid,nonce,after)
-            if fenced is not None:
-                if bound_id(fenced,pid,hwnd)!=native or oracle(self.env)!=late:
-                    return False
-                if bound_id(peer_events(self.events[:],pid),pid,hwnd)!=native:
-                    return False
-                i=next(i for i,e in enumerate(snapshot) if e[0]==pid and e[2]==b"FENCE" and e[3]==nonce)
-                if fence_events(snapshot,pid,nonce^1,after) is not None or fence_events(snapshot[:i],pid,nonce,after) is not None:
-                    return False
-                print("SWCOMPAT_HELD_LIVE_EVENT_FENCE=PASS",flush=True)
-                print("SWCOMPAT_HELD_WRONG_OR_MISSING_FENCE=REJECTED",flush=True)
-                return not self.errors
-            time.sleep(.05)
-        return False
-    def finish(self,pid,hwnd,native):
-        selected=peer_events(self.events[:],pid)
-        if self.errors or self.identity!=(pid,hwnd,native):
+        if not self.adapter.revalidate(pid,hwnd,native,deadline) or oracle(self.env)!=late:
             return False
+        print("SWCOMPAT_HELD_LIVE_EVENT_FENCE=PASS",flush=True)
+        print("SWCOMPAT_HELD_WRONG_OR_MISSING_FENCE=REJECTED",flush=True)
+        return True
+    def finish(self,pid,hwnd,native,root_exit,deadline):
+        if root_exit!=("TIMEOUT" if self.timeout_root else "ZERO"):
+            return False
+        if not self.adapter.finish(pid,hwnd,native,root_exit,deadline):
+            return False
+        current=oracle(self.env)
         if self.timeout_root:
-            current=oracle(self.env)
-            return (current is not None and current[:2]==(pid,native) and
-                    current[2]!=0 and bound_id(selected,pid,hwnd)==native)
-        return oracle(self.env) is None
+            return current is not None and current[:2]==(pid,native) and current[2]!=0
+        return current is None
 
 def evidence_mismatches(report, expected):
     """Only return fixed field names, never arbitrary report values."""
@@ -186,11 +163,12 @@ def report_fixture_evidence(report, expected):
 
 def main():
     if (os.environ.get("GITHUB_REPOSITORY") != "ABCPeter123/Mac-Compatible-Solidworks" or
-        os.environ.get("GITHUB_REF") != "refs/heads/experiment/stage10-bound-relay-matched-msaa"):
+        os.environ.get("GITHUB_REF") != "refs/heads/experiment/stage10-bound-authentic-adapter"):
         raise ValueError("Synthetic scope rejected")
-    if sys.argv[1:] not in ([],["--timeout-root"]):
+    if sys.argv[1:] not in ([],["--timeout-root"],["--single-window"]):
         raise ValueError("Unknown synthetic control")
-    timeout_root=bool(sys.argv[1:])
+    timeout_root=sys.argv[1:]==["--timeout-root"]
+    single=sys.argv[1:]==["--single-window"]
     prefix = Path(os.environ["WINEPREFIX"])
     expected=Path(os.environ["RUNNER_TEMP"]).resolve()/"synthetic-hwnd-prefix"
     if prefix.is_symlink() or prefix.resolve(strict=True)!=expected:
@@ -222,90 +200,67 @@ def main():
                 backup.is_symlink() or not backup.is_file() or backup.read_bytes()==data):
                 raise ValueError("Matched accessibility provider bytes invalid")
         print("SWCOMPAT_BOUND_RELAY_MATCHED_OLEACC=PASS",flush=True)
-        with tempfile.TemporaryDirectory(prefix="swheld-",dir="/tmp") as tmp:
-            path=str(Path(tmp)/"sock")
-            err=Path(tmp)/"err"
-            with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as listener, err.open("wb") as stderr:
-                listener.bind(path)
-                listener.listen(16)
-                listener.settimeout(.1)
-                events,errors=[],[]
-                stop=threading.Event()
-                lock=threading.Lock()
-                pending={"pid":None,"nonce":0,"sent":False}
-                def challenge(pid,kind):
-                    with lock:
-                        if pid==pending["pid"] and kind==b"TICK" and pending["nonce"] and not pending["sent"]:
-                            pending["sent"]=True
-                            return pending["nonce"]
-                    return 0
-                def collect():
-                    try:
-                        while not stop.is_set():
-                            event=receive_sequence(listener,challenge)
-                            if event is not None:
-                                events.append(event)
-                                if len(events)>=1024:
-                                    raise ValueError("Event bound exceeded")
-                    except Exception:
-                        errors.append(True)
-                env={**os.environ,"SWCOMPAT_SYNTHETIC_HWND_BINDING":"1",
-                     "SWCOMPAT_SYNTHETIC_BINDING_SOCKET":path,"SWCOMPAT_SYNTHETIC_PID_MAP":"1",
-                     "SWCOMPAT_PRIVATE_ROOT_LAUNCH":"1","SWCOMPAT_SYNTHETIC_TITLE_FREE":"1",
-                     "SWCOMPAT_ROOT_MSAA_CENSUS":"1"}
-                env.pop("SWCOMPAT_ROOT_MANAGER",None)
-                env.pop("SWCOMPAT_ROOT_MODULE_CENSUS",None)
-                if timeout_root:
-                    env["SWCOMPAT_ROOT_MODULE_CENSUS"]="1"
-                if oracle(env) is not None:
-                    raise ValueError("Synthetic window already visible")
-                def cleanup(exact_wine,exact_prefix):
-                    if exact_wine!=wine or exact_prefix!=expected or marker.is_symlink() or not marker.is_file():
+        from scripts.launch_native_window_binding import binding_session
+        observer=Path("build/installer_owner_capture").resolve()
+        env={**os.environ,"SWCOMPAT_SYNTHETIC_PID_MAP":"1",
+             "SWCOMPAT_PRIVATE_ROOT_LAUNCH":"1","SWCOMPAT_ROOT_MSAA_CENSUS":"1"}
+        env.pop("SWCOMPAT_ROOT_MANAGER",None)
+        env.pop("SWCOMPAT_ROOT_MODULE_CENSUS",None)
+        if timeout_root:
+            env["SWCOMPAT_ROOT_MODULE_CENSUS"]="1"
+        if oracle(env) is not None:
+            raise ValueError("Synthetic window already visible")
+        with binding_session(env,observer) as (scoped,adapter):
+            def cleanup(exact_wine,exact_prefix):
+                if exact_wine!=wine or exact_prefix!=expected or marker.is_symlink() or not marker.is_file():
+                    return False
+                server=wine.with_name("wineserver")
+                for arg in ("-k","-w"):
+                    result=subprocess.run([str(server),arg],env={**os.environ,"WINEPREFIX":str(expected)},
+                        stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=18)
+                    if result.returncode:
                         return False
-                    server=wine.with_name("wineserver")
-                    for arg in ("-k","-w"):
-                        result=subprocess.run([str(server),arg],env={**os.environ,"WINEPREFIX":str(expected)},
-                            stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=18)
-                        if result.returncode:
-                            return False
-                    return oracle(env) is None
-                binding=FixtureBinding(events,errors,pending,lock,env,timeout_root)
-                worker=threading.Thread(target=collect,daemon=True)
-                worker.start()
-                p=None
-                try:
-                    p=subprocess.Popen([str(wine),str(fixture),
-                        "--owner-private-staged-held-native-timeout" if timeout_root else "--owner-private-staged-held-native-control"],
-                        env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=stderr,
+                return oracle(env) is None
+            binding=FixtureBinding(adapter,env,timeout_root,single)
+            mode=("--owner-private-staged-held-native-timeout" if timeout_root else
+                  "--owner-private-staged-held-native-single" if single else
+                  "--owner-private-staged-held-native-control")
+            p=None
+            try:
+                with tempfile.TemporaryFile() as stderr:
+                    p=subprocess.Popen([str(wine),str(fixture),mode],
+                        env=scoped,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=stderr,
                         start_new_session=True,bufsize=0)
-                    report=observe_and_finish(p,Path("build/installer_owner_capture").resolve(),wine,prefix,env,
+                    report=observe_and_finish(p,observer,wine,prefix,scoped,
                         timeout=90,late_capture=True,require_census=True,require_modules=timeout_root,
                         binding=binding,cleanup_fn=cleanup)
                     if report.get("identity")!="PASS" or report.get("native_window_binding")!="VERIFIED":
                         print("SWCOMPAT_BOUND_RELAY_REJECT="+report["observation"],flush=True)
                         raise ValueError("Bound relay identity failed")
                     expected_report={"observation":"INTERIOR_VARIATION","initial_observation":"INTERIOR_VARIATION",
-                        "sample_geometry":"FRAME_CHANGED","late_uniqueness":"BOUND_WINDOW","root_exit":"TIMEOUT" if timeout_root else "ZERO",
-                        "cleanup":"PREFIX_REAPED","census":{"examined":2,"mapped":2,"pushbuttons":1,"enabled":1}}
+                        "sample_geometry":"FRAME_CHANGED","late_uniqueness":"BOUND_WINDOW",
+                        "root_exit":"TIMEOUT" if timeout_root else "ZERO","cleanup":"PREFIX_REAPED",
+                        "census":{"examined":2,"mapped":2,"pushbuttons":1,"enabled":1}}
                     if not report_fixture_evidence(report,expected_report):
                         raise ValueError("Bound relay evidence incomplete")
                     if timeout_root:
                         modules=report.get("owner_module_families")
                         if not modules or modules.get("status")!="OBSERVED":
-                            print("SWCOMPAT_BOUND_RELAY_MODULE_CENSUS=UNAVAILABLE",flush=True)
                             raise ValueError("Bound module snapshot not observed")
                         print("SWCOMPAT_BOUND_RELAY_MODULE_CENSUS=OBSERVED",flush=True)
-                    if errors or b"SWCOMPAT_SYNTHETIC_BINDING_TRANSPORT_FAILED" in bounded_read(err):
+                    stderr.seek(0)
+                    errors=stderr.read(65537)
+                    if len(errors)>65536 or adapter.errors or b"SWCOMPAT_SYNTHETIC_BINDING_TRANSPORT_FAILED" in errors:
                         raise ValueError("Bound relay transport failed")
                     print("SWCOMPAT_BOUND_RELAY_CAPTURE_CENSUS_CLEANUP=PASS",flush=True)
                     if timeout_root:
                         print("SWCOMPAT_BOUND_RELAY_TIMEOUT_ROOT_CLEANUP=PASS",flush=True)
-                finally:
-                    if p is not None and p.poll() is None:
-                        p.kill()
-                        p.wait(timeout=5)
-                    stop.set()
-                    worker.join(timeout=3)
+                    if single:
+                        print("SWCOMPAT_BOUND_RELAY_SINGLE_WINDOW=PASS",flush=True)
+            finally:
+                if p is not None and p.poll() is None:
+                    p.kill()
+                    p.wait(timeout=5)
     finally:
         (stage/"SolidworksSetup.exe").unlink()
         stage.rmdir()
