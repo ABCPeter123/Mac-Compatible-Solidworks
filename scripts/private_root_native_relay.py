@@ -50,6 +50,15 @@ def parse_owner(line: bytes) -> int:
     return pid
 
 
+def parse_held_window(line: bytes):
+    match = re.fullmatch(rb"SWCOMPAT_SYNTHETIC_HELD_WINDOW=([1-9][0-9]{0,9}),([1-9][0-9]{0,19})", line)
+    if not match:
+        raise ValueError("Invalid held window packet")
+    pid, hwnd = map(int, match.groups())
+    if not 1 < pid <= 2147483647 or not 0 < hwnd <= 2**64-1:
+        raise ValueError("Invalid held window identity")
+    return pid, hwnd
+
 def parse_observation(data: bytes) -> str:
     if len(data) > 128:
         raise ValueError("Invalid observation packet")
@@ -63,12 +72,14 @@ def parse_observation(data: bytes) -> str:
 
 
 
-def parse_late_observation(data: bytes):
+def parse_late_observation(data: bytes, *, bound=False):
     if len(data) > 128:
         raise ValueError("Invalid late observation packet")
-    match = re.fullmatch(rb"SWCOMPAT_OWNER_LATE_CAPTURE=([A-Z_]+),([A-Z_]+),(SAME_FRAME|FRAME_CHANGED),(UNAMBIGUOUS|RECOVERED_UNIQUENESS)\r?\n?", data)
+    match = re.fullmatch(rb"SWCOMPAT_OWNER_LATE_CAPTURE=([A-Z_]+),([A-Z_]+),(SAME_FRAME|FRAME_CHANGED),(UNAMBIGUOUS|RECOVERED_UNIQUENESS|BOUND_WINDOW)\r?\n?", data)
     if not match:
         raise ValueError("Invalid late observation packet")
+    if (match[4] == b"BOUND_WINDOW") != bound:
+        raise ValueError("Unexpected bound capture mode")
     states = [x.decode("ascii") for x in match.groups()[:2]]
     if any(x not in {"INTERIOR_VARIATION", "NO_INTERIOR_VARIATION", "INCONCLUSIVE_ALPHA",
                      "CAPTURE_FAILED", "INVALID_GEOMETRY"} for x in states):
@@ -119,10 +130,12 @@ def parse_discovery(packet):
 
 
 def observe(process: subprocess.Popen, observer: Path, env: dict,
-            *, timeout: float = 90, synthetic_oracle=None, require_census=False, manager_diagnostics=False, late_capture=False, require_modules=False) -> dict:
+            *, timeout: float = 90, synthetic_oracle=None, require_census=False, manager_diagnostics=False, late_capture=False, require_modules=False, binding=None) -> dict:
     """Consume a staged-root transaction. No PID or raw output is returned."""
     if not 0 < timeout <= 120:
         raise ValueError("Invalid observation deadline")
+    if binding is not None and not late_capture:
+        raise ValueError("Bound capture requires late observation")
     if require_modules and not require_census:
         raise ValueError("Module census requires held accessibility census")
     if process.stdin is None or process.stdout is None:
@@ -166,18 +179,28 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
             return failure("IDENTITY_DISCOVERY_FAILED")
         if packet == b"SWCOMPAT_PRIVATE_IDENTITY=FAIL":
             return failure("IDENTITY_DISCOVERY_FAILED")
-        pid = parse_owner(packet)
+        hwnd = native = None
+        if binding is None:
+            pid = parse_owner(packet)
+        else:
+            pid, hwnd = parse_held_window(packet)
         if pid == process.pid or process.poll() is not None:
             return failure("INVALID_OWNER")
         if synthetic_oracle is not None and synthetic_oracle() != pid:
             return failure("ORACLE_MISMATCH")
+        if binding is not None:
+            native = binding.resolve(pid, hwnd, deadline)
+            if not isinstance(native, int) or not 0 < native <= 2**32-1:
+                return failure("NATIVE_BINDING_FAILED")
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return failure("OBSERVER_TIMEOUT")
+        observer_env = {**env, "SWCOMPAT_OWNER_LATE_CAPTURE": "1" if late_capture else "0",
+                        "SWCOMPAT_SYNTHETIC_BOUND_CAPTURE": "1" if binding is not None else "0"}
         result = subprocess.run(
-            [str(observer)], input=f"{pid}\n".encode("ascii"),
+            [str(observer)], input=(f"{pid},{native}\n" if binding is not None else f"{pid}\n").encode("ascii"),
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            env={**env, "SWCOMPAT_OWNER_LATE_CAPTURE": "1" if late_capture else "0"},
+            env=observer_env,
             timeout=min(38 if late_capture else 8, remaining), check=False,
         )
         if result.returncode:
@@ -190,7 +213,7 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
                 if failure_state in {"INTERIOR_VARIATION", "NO_INTERIOR_VARIATION"}:
                     return failure("UNEXPECTED_OUTPUT")
                 return failure(failure_state)
-            samples, geometry, uniqueness = parse_late_observation(result.stdout)
+            samples, geometry, uniqueness = parse_late_observation(result.stdout, bound=binding is not None)
             state = samples[-1]
         else:
             state = parse_observation(result.stdout)
@@ -202,6 +225,15 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
             return failure("OBSERVER_TIMEOUT")
         process.stdin.write(b"A")
         process.stdin.flush()
+        if binding is not None:
+            if read_line(fd, deadline) != b"SWCOMPAT_SYNTHETIC_HELD_RECHECK=PASS":
+                return failure("IDENTITY_RECHECK_FAILED")
+            if not binding.revalidate(pid, hwnd, native, deadline):
+                return failure("NATIVE_BINDING_FAILED")
+            if process.poll() is not None:
+                return failure("PROCESS_EXITED")
+            process.stdin.write(b"B")
+            process.stdin.flush()
         process.stdin.close()
         packet = read_line(fd, deadline)
         # The launcher emits no census or modules when its held HWND/chain
@@ -232,7 +264,11 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
         remaining = deadline - time.monotonic()
         if remaining <= 0 or not select.select([fd], [], [], remaining)[0] or os.read(fd, 1):
             return failure("UNEXPECTED_OUTPUT")
+        if binding is not None and not binding.finish(pid, hwnd, native):
+            return failure("NATIVE_BINDING_FAILED")
         report.update(identity="PASS", observation=state, root_exit=root_exit)
+        if binding is not None:
+            report["native_window_binding"] = "VERIFIED"
         if samples is not None:
             report["initial_observation"], report["late_observation"] = samples
             report["sample_geometry"] = geometry
@@ -284,14 +320,14 @@ def finish_disposable_trial(process: subprocess.Popen, wine: Path, prefix: Path,
 
 def observe_and_finish(process: subprocess.Popen, observer: Path, wine: Path,
                        prefix: Path, env: dict, *, timeout: float = 90,
-                       synthetic_oracle=None, cleanup_fn=None, require_census=False, manager_diagnostics=False, late_capture=False, require_modules=False) -> dict:
+                       synthetic_oracle=None, cleanup_fn=None, require_census=False, manager_diagnostics=False, late_capture=False, require_modules=False, binding=None) -> dict:
     """Return only sanitized evidence and require prefix shutdown for success."""
     report = None
     try:
         report = observe(process, observer, env, timeout=timeout,
                          synthetic_oracle=synthetic_oracle, require_census=require_census,
                          manager_diagnostics=manager_diagnostics, late_capture=late_capture,
-                         require_modules=require_modules)
+                         require_modules=require_modules, binding=binding)
     finally:
         quiesced = (finish_disposable_trial(process, wine, prefix) if cleanup_fn is None else
                     finish_disposable_trial(process, wine, prefix, cleanup_fn=cleanup_fn))
@@ -307,5 +343,6 @@ def observe_and_finish(process: subprocess.Popen, observer: Path, wine: Path,
         report.pop("sample_geometry", None)
         report.pop("late_uniqueness", None)
         report.pop("owner_module_families", None)
+        report.pop("native_window_binding", None)
         report["root_exit"] = "UNKNOWN"
     return report
