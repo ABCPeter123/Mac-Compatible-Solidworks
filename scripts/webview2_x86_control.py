@@ -81,7 +81,7 @@ def verify_artifacts(build):
 
 def control(env, build, *, profile="dxmt"):
     require_scope(env, sys.platform)
-    if profile not in {"dxmt", "dxmt_cpu_canvas"}:
+    if profile not in {"dxmt", "dxmt_cpu_canvas", "dxmt_cpu_canvas_no_dcomp"}:
         raise ValueError("Unexpected x86 render profile")
     folder = verify_artifacts(build).resolve(strict=True)
     root = Path(env["RUNNER_TEMP"])
@@ -128,8 +128,11 @@ def control(env, build, *, profile="dxmt"):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verify-only", action="store_true")
-    parser.add_argument("--cpu-canvas", action="store_true",
-                        help="Isolated x86 software Canvas, with GPU composition retained")
+    profiles = parser.add_mutually_exclusive_group()
+    profiles.add_argument("--cpu-canvas", action="store_true",
+                          help="Isolated x86 software Canvas, with GPU composition retained")
+    profiles.add_argument("--cpu-canvas-no-dcomp", action="store_true",
+                          help="Isolated x86 CPU Canvas and DirectComposition differential")
     args = parser.parse_args(argv)
     try:
         require_scope(os.environ, sys.platform)
@@ -138,8 +141,9 @@ def main(argv=None):
         if args.verify_only:
             print("SWCOMPAT_X86_SDK_ARTIFACTS=VERIFIED")
             return 0
-        result = control(os.environ, build,
-                         profile="dxmt_cpu_canvas" if args.cpu_canvas else "dxmt")
+        profile = ("dxmt_cpu_canvas_no_dcomp" if args.cpu_canvas_no_dcomp else
+                   "dxmt_cpu_canvas" if args.cpu_canvas else "dxmt")
+        result = control(os.environ, build, profile=profile)
         print("SWCOMPAT_X86_BROWSER " + json.dumps(result, sort_keys=True))
         return 0 if (result["controller"] == "PASS" and result["rendering"] == "PASS"
                      and result.get("native_window_pixels") == "VERIFIED"
