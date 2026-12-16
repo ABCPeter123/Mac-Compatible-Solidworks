@@ -83,6 +83,26 @@ class MatchedRootTrialTests(unittest.TestCase):
         self.assertIn("--require-manager-engine", auth)
 
 
+    def test_bound_public_branch_never_authorizes_original_media(self):
+        root=Path(__file__).resolve().parents[1]
+        public=(root/".github/workflows/stage10-bound-matched-integration.yml").read_text()
+        self.assertIn("try_solidworks_after_ipd: false",public)
+        self.assertIn("observe_installer_native_pixels: false",public)
+        self.assertNotIn("secrets:",public)
+        env=allowed()
+        env["GITHUB_REF"]="refs/heads/experiment/stage10-bound-matched-integration"
+        env["SWCOMPAT_ROOT_BOUND_WINDOW"]="1"
+        with self.assertRaises(ValueError):
+            require_scope(env,"darwin")
+        body=(root/".github/workflows/netfx40-legacy-ci.yml").read_text()
+        original=body.split("      - name: Launch verified original SOLIDWORKS bootstrapper",1)[1].split("      - uses: actions/upload-artifact",1)[0]
+        self.assertNotIn("refs/heads/experiment/stage10-bound-matched-integration",original)
+        self.assertLess(original.index('test "$SWCOMPAT_ROOT_BOUND_WINDOW" = 1'),
+                        original.index("scripts.solidworks_private_media_fetch"))
+        bridge=(root/"scripts/build_wiage_dxmt_bridge.sh").read_text()
+        self.assertIn("scripts/patch_wiage_synthetic_hwnd_binding.py",bridge)
+        self.assertIn("SWCOMPAT_BUILD_BOUND_WINDOW",bridge)
+
     def fixture(self, root):
         runner = root / "runner"
         prefix = runner / "netfx40-msxml3-prefix"
