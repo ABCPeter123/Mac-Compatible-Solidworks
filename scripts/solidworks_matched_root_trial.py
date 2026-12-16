@@ -7,7 +7,7 @@ gates. This script never enters credentials, accepts terms, or saves pixels.
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import hashlib
 import json
 import os
@@ -149,6 +149,13 @@ def run(env):
     launch_env.update(SWCOMPAT_SYNTHETIC_PID_MAP="1", SWCOMPAT_PRIVATE_ROOT_LAUNCH="1",
                       SWCOMPAT_ROOT_MSAA_CENSUS="1", SWCOMPAT_ROOT_MANAGER="1", SWCOMPAT_ROOT_MODULE_CENSUS="1")
     launch_env["WINEDLLOVERRIDES"] += ";oleacc=b"
+    bound = env.get("SWCOMPAT_ROOT_BOUND_WINDOW") == "1"
+    # Strip inherited diagnostic configuration. Only a new private launch
+    # socket may enable the bound driver and observer.
+    for key in ("SWCOMPAT_ROOT_BOUND_WINDOW","SWCOMPAT_SYNTHETIC_HWND_BINDING",
+                "SWCOMPAT_SYNTHETIC_TITLE_FREE","SWCOMPAT_SYNTHETIC_BINDING_SOCKET",
+                "SWCOMPAT_SYNTHETIC_BOUND_CAPTURE","SWCOMPAT_SYNTHETIC_BOUND_REQUIRE_COMPETITOR"):
+        launch_env.pop(key,None)
     with phase("MEDIA_VERIFY"):
         verify_media(Path("build/SolidworksSetup.exe"), env["SWCOMPAT_INSTALLER_SHA256"])
     with phase("PRE_LAUNCH_CLEANUP"):
@@ -163,14 +170,19 @@ def run(env):
         staged, _ = verified_manager_engine(directory, extraction, env["SWCOMPAT_SLDIM_SHA256"])
     report = None
     try:
-        with phase("LAUNCH_START"):
-            p = subprocess.Popen([str(wine), str(launcher.resolve()), "--owner-private-staged-launch"],
-                cwd=prefix, env=launch_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL, start_new_session=True, bufsize=0)
-        with phase("RELAY"):
-            report = observe_and_finish(p, observer.resolve(), wine, prefix, launch_env, timeout=120,
+        from scripts.launch_native_window_binding import binding_session
+        session=binding_session(launch_env,observer.resolve()) if bound else nullcontext((launch_env,None))
+        with phase("RELAY"), session as (scoped,binding):
+            with phase("LAUNCH_START"):
+                p = subprocess.Popen([str(wine), str(launcher.resolve()), "--owner-private-staged-launch"],
+                    cwd=prefix, env=scoped, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL, start_new_session=True, bufsize=0)
+            report = observe_and_finish(p, observer.resolve(), wine, prefix, scoped, timeout=120,
                                         cleanup_fn=_terminate_private_setup_wineserver, require_census=True,
-                                        manager_diagnostics=True, late_capture=True, require_modules=True)
+                                        manager_diagnostics=True, late_capture=True, require_modules=True,
+                                        binding=binding)
+            if bound and report.get("native_window_binding")!="VERIFIED":
+                report["identity"]="NOT_VERIFIED"
     finally:
         if report is None or report.get("cleanup") != "PREFIX_REAPED":
             # Retry only the canonical marked session, never a global kill.
@@ -214,7 +226,9 @@ def main(argv=None):
         return 0 if (report["identity"] == "PASS" and report["cleanup"] == "PREFIX_REAPED"
                      and report["root_exit"] in {"ZERO", "TIMEOUT"}
                      and report["observation"] == "INTERIOR_VARIATION"
-                     and report["msaa_census_status"] == "OBSERVED") else 1
+                     and report["msaa_census_status"] == "OBSERVED"
+                     and (os.environ.get("SWCOMPAT_ROOT_BOUND_WINDOW")!="1" or
+                          report.get("native_window_binding")=="VERIFIED")) else 1
     except TrialFailure as exc:
         print("SWCOMPAT_ORIGINAL_FAILURE=" + exc.stage)
         return 1
