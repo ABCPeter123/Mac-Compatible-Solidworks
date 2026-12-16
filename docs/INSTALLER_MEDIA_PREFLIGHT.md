@@ -49,6 +49,7 @@ Only share the resulting **sanitized JSON report**, not the installer, serial nu
 
 - Whether a root-level `setup.exe`, nested `setup.exe`, or `SolidworksSetup.exe` was observed.
 - Counts of files by broad extension and presence of specific **published** prerequisite filenames. Each group reports the exact allowlisted names observed and whether every listed filename was observed. In particular, one VBA package alone does not establish both VBA packages are present.
+- For published prerequisite names, bounded header screening counts each matching, mismatching or unreadable candidate, including duplicate copies. EXE screening checks basic PE headers and MSI screening checks basic Compound File Binary header geometry. A match is not a signature check, valid MSI database, or permission to execute. Partial scans explicitly label the screening scope.
 - The selected entrypoint's PE architecture, if recognizable, and broad categories of standard imported Windows DLLs.
 - Whether scan limits were reached or symlinks/junctions were skipped.
 - Total entries examined, including directories, with a hard 100,000-entry traversal budget and a separate regular-file limit.
