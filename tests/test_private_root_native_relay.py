@@ -240,3 +240,33 @@ class BoundRelayTests(unittest.TestCase):
             self.assertEqual(result["identity"],"NOT_VERIFIED")
             for field in ("native_window_binding","census","initial_observation","late_observation"):
                 self.assertNotIn(field,result)
+
+class LaunchBindingTests(unittest.TestCase):
+    def test_exact_mapping_rejects_native_collision_and_stale_handle(self):
+        from scripts.launch_native_window_binding import exact_mapping
+        rows=[(99,b"ADD",10,100),(99,b"ADD",20,200)]
+        self.assertEqual(exact_mapping(rows,99,10),100)
+        self.assertIsNone(exact_mapping(rows,98,10))
+        for extra in ([(99,b"ADD",30,100)],[(99,b"REMOVE",10,100),(99,b"ADD",10,100)]):
+            with self.assertRaises(ValueError):
+                exact_mapping(rows+extra,99,10)
+    def test_visibility_is_exact_and_fail_closed(self):
+        import time
+        from scripts.launch_native_window_binding import visibility
+        for packet,expected in ((b"SWCOMPAT_BINDING_VISIBILITY=VISIBLE\n","VISIBLE"),
+                                (b"SWCOMPAT_BINDING_VISIBILITY=ABSENT\n","ABSENT"),
+                                (b"SWCOMPAT_BINDING_VISIBILITY=VISIBLE\nextra","MISMATCH")):
+            with patch("scripts.launch_native_window_binding.subprocess.run",
+                       return_value=subprocess.CompletedProcess([],0,stdout=packet)) as call:
+                self.assertEqual(visibility(Path("observer"),{},321,654,time.monotonic()+3),expected)
+                self.assertEqual(call.call_args.kwargs["input"],b"321,654\n")
+    def test_finish_requires_valid_root_exit(self):
+        import threading,time
+        from scripts.launch_native_window_binding import LaunchBinding
+        adapter=LaunchBinding([],[],{},threading.Lock(),{},Path("observer"))
+        adapter.identity=(321,42,654)
+        with patch.object(adapter,"state",return_value="ABSENT"),patch.object(adapter,"fence",return_value=True):
+            self.assertTrue(adapter.finish(321,42,654,"ZERO",time.monotonic()+3))
+            self.assertTrue(adapter.finish(321,42,654,"TIMEOUT",time.monotonic()+3))
+            self.assertFalse(adapter.finish(321,42,654,"NONZERO",time.monotonic()+3))
+            self.assertFalse(adapter.finish(322,42,654,"TIMEOUT",time.monotonic()+3))
