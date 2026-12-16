@@ -286,3 +286,18 @@ class BrowserDescendantPacketTests(unittest.TestCase):
             with self.subTest(suffix=suffix):
                 with self.assertRaises(ValueError):
                     parse_modules(b"SWCOMPAT_PRIVATE_MODULES=1,ROOT_BROWSER="+suffix)
+
+
+class BrowserHostWindowPacketTests(unittest.TestCase):
+    def test_categories_and_legacy(self):
+        from scripts.private_root_native_relay import parse_modules
+        base = b"SWCOMPAT_PRIVATE_MODULES=1,ROOT_BROWSER=OBSERVED"
+        self.assertNotIn("browser_host_window", parse_modules(base))
+        for category in ("VISIBLE_CLASS", "HIDDEN_CLASS", "NOT_OBSERVED", "UNAVAILABLE"):
+            self.assertEqual(parse_modules(base + b",BROWSER_WINDOW=" + category.encode())[
+                "browser_host_window"], category)
+        for invalid in (b"VISIBLE", b"VISIBLE_CLASS,PID=123", b"VISIBLE_CLASS\n", b""):
+            with self.assertRaises(ValueError):
+                parse_modules(base + b",BROWSER_WINDOW=" + invalid)
+        with self.assertRaises(ValueError):
+            parse_modules(b"SWCOMPAT_PRIVATE_MODULES=1,BROWSER_WINDOW=VISIBLE_CLASS")

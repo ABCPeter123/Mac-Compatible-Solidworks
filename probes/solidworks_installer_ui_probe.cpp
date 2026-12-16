@@ -935,7 +935,7 @@ static unsigned owner_module_families(DWORD owner, bool &complete) {
 // Read-only, launch-root-scoped point-in-time browser process evidence.
 // Do not infer absence of browser activity from a missing live descendant:
 // a broker or previously exited ancestor may be outside this snapshot.
-static const char *browser_descendant_snapshot(HANDLE root, const wchar_t *family) {
+static const char *browser_descendant_snapshot(HANDLE root, const wchar_t *family, DWORD target = 0) {
     ChainNode anchor = {};
     if (!read_chain_node(root, anchor)) return "UNAVAILABLE";
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -957,7 +957,7 @@ static const char *browser_descendant_snapshot(HANDLE root, const wchar_t *famil
     bool uncertain=false, found=false;
     unsigned candidates=0;
     for (const auto &candidate : rows) {
-        if (!candidate.candidate || candidate.pid==anchor.pid) continue;
+        if (!candidate.candidate || candidate.pid==anchor.pid || (target && candidate.pid!=target)) continue;
         if (++candidates>64) { uncertain=true; break; }
         std::vector<DWORD> path;
         DWORD pid=candidate.pid;
@@ -1002,6 +1002,96 @@ static const char *browser_descendant_snapshot(HANDLE root, const wchar_t *famil
     if (!read_chain_node(root,final_root)||final_root.pid!=anchor.pid||
         final_root.created!=anchor.created) return "UNAVAILABLE";
     return found?"OBSERVED":uncertain?"UNAVAILABLE":"NOT_OBSERVED";
+}
+
+// Only allowlisted Chromium child classes beneath the exact held HWND.
+// Visibility is Win32 style/ancestor visibility, not native pixels or readiness.
+struct BrowserChildScan {
+    std::vector<HWND> windows;
+    bool capped = false;
+};
+static BOOL CALLBACK collect_browser_children(HWND hwnd, LPARAM value) {
+    auto &scan = *reinterpret_cast<BrowserChildScan *>(value);
+    if (scan.windows.size() >= 128) { scan.capped = true; return FALSE; }
+    scan.windows.push_back(hwnd);
+    return TRUE;
+}
+static bool browser_child_class(HWND hwnd, bool &readable) {
+    wchar_t name[128] = {};
+    const int n = GetClassNameW(hwnd, name, 128);
+    readable = n > 0 && n < 127;
+    return readable && (!std::wcscmp(name,L"Chrome_WidgetWin_0") ||
+        !std::wcscmp(name,L"Chrome_WidgetWin_1") ||
+        !std::wcscmp(name,L"Chrome_RenderWidgetHostHWND"));
+}
+static const char *browser_host_window(HANDLE root, HWND window, HANDLE owner) {
+    ChainNode anchor={}, held={};
+    DWORD pid=0;
+    if (!read_chain_node(root,anchor) || !read_chain_node(owner,held) ||
+        !GetWindowThreadProcessId(window,&pid) || pid!=held.pid) return "UNAVAILABLE";
+    BrowserChildScan scan;
+    EnumChildWindows(window,collect_browser_children,reinterpret_cast<LPARAM>(&scan));
+    if (scan.capped) return "UNAVAILABLE";
+    bool visible=false, hidden=false, uncertain=false;
+    unsigned candidates=0;
+    for (HWND child:scan.windows) {
+        bool readable=false;
+        if (!browser_child_class(child,readable)) {
+            if (!readable) uncertain=true;
+            continue;
+        }
+        if (++candidates>16) return "UNAVAILABLE";
+        DWORD child_pid=0, check_pid=0;
+        if (!IsChild(window,child) || !GetWindowThreadProcessId(child,&child_pid)) {
+            uncertain=true; continue;
+        }
+        if (child_pid!=held.pid && std::strcmp(browser_descendant_snapshot(
+                root,L"msedgewebview2.exe",child_pid),"OBSERVED")) {
+            uncertain=true; continue;
+        }
+        const bool shown=IsWindowVisible(child)!=FALSE;
+        bool rechecked=false;
+        if (!browser_child_class(child,rechecked) || !IsChild(window,child) ||
+            !GetWindowThreadProcessId(child,&check_pid) || check_pid!=child_pid) {
+            uncertain=true; continue;
+        }
+        if (shown) visible=true; else hidden=true;
+    }
+    ChainNode final_root={}, final_owner={};
+    if (!read_chain_node(root,final_root) || final_root.pid!=anchor.pid ||
+        final_root.created!=anchor.created || !read_chain_node(owner,final_owner) ||
+        final_owner.pid!=held.pid || final_owner.created!=held.created ||
+        !GetWindowThreadProcessId(window,&pid) || pid!=held.pid) return "UNAVAILABLE";
+    return visible?"VISIBLE_CLASS":uncertain?"UNAVAILABLE":hidden?"HIDDEN_CLASS":"NOT_OBSERVED";
+}
+static int browser_host_window_control() {
+    WNDCLASSW wc={};
+    wc.lpfnWndProc=DefWindowProcW;
+    wc.hInstance=GetModuleHandleW(nullptr);
+    wc.lpszClassName=L"SWCompatBrowserHostFixture";
+    if (!RegisterClassW(&wc)) return 1;
+    wc.lpszClassName=L"Chrome_RenderWidgetHostHWND";
+    if (!RegisterClassW(&wc)) return 1;
+    HWND parent=CreateWindowW(L"SWCompatBrowserHostFixture",L"",WS_OVERLAPPEDWINDOW,
+        10,10,320,240,nullptr,nullptr,wc.hInstance,nullptr);
+    HWND decoy=CreateWindowW(wc.lpszClassName,L"",WS_OVERLAPPEDWINDOW,
+        400,10,320,240,nullptr,nullptr,wc.hInstance,nullptr);
+    if (!parent || !decoy) return 1;
+    ShowWindow(parent,SW_SHOWNOACTIVATE);
+    ShowWindow(decoy,SW_SHOWNOACTIVATE);
+    HANDLE self=GetCurrentProcess();
+    bool ok=!std::strcmp(browser_host_window(self,parent,self),"NOT_OBSERVED");
+    HWND child=CreateWindowW(wc.lpszClassName,L"",WS_CHILD,5,5,100,100,
+        parent,nullptr,wc.hInstance,nullptr);
+    ok=ok&&child&&!std::strcmp(browser_host_window(self,parent,self),"HIDDEN_CLASS");
+    if (child) ShowWindow(child,SW_SHOWNOACTIVATE);
+    ok=ok&&!std::strcmp(browser_host_window(self,parent,self),"VISIBLE_CLASS");
+    if (child) DestroyWindow(child);
+    ok=ok&&!std::strcmp(browser_host_window(self,parent,self),"NOT_OBSERVED");
+    DestroyWindow(decoy);
+    DestroyWindow(parent);
+    if (ok) puts("SWCOMPAT_BROWSER_HOST_WINDOW_CONTROL=PASS");
+    return ok?0:1;
 }
 
 static int browser_descendant_control() {
@@ -1176,12 +1266,14 @@ static int private_root_launch(int control) {
             bool module_complete = false;
             unsigned modules = 0;
             const char *browser = "UNAVAILABLE";
+            const char *browser_window = "UNAVAILABLE";
             if (census_requested) {
                 const DWORD owner = before.identity.nodes[before.identity.count - 1].pid;
                 census = msaa_readonly_census(before.window, owner);
                 if (module_requested) {
                     modules = owner_module_families(owner, module_complete);
                     browser = browser_descendant_snapshot(root.hProcess,L"msedgewebview2.exe");
+                    browser_window = browser_host_window(root.hProcess,before.window,before.handles.back());
                 }
             }
             // Do not release evidence until the host fences the event stream
@@ -1200,8 +1292,8 @@ static int private_root_launch(int control) {
                         census.examined, census.mapped, census.pushbuttons, census.enabled);
                 else puts("SWCOMPAT_PRIVATE_CENSUS=UNAVAILABLE");
                 if (module_requested) {
-                    if (module_complete) std::printf("SWCOMPAT_PRIVATE_MODULES=%u,ROOT_BROWSER=%s\n", modules,browser);
-                    else std::printf("SWCOMPAT_PRIVATE_MODULES=UNAVAILABLE,ROOT_BROWSER=%s\n",browser);
+                    if (module_complete) std::printf("SWCOMPAT_PRIVATE_MODULES=%u,ROOT_BROWSER=%s,BROWSER_WINDOW=%s\n", modules,browser,browser_window);
+                    else std::printf("SWCOMPAT_PRIVATE_MODULES=UNAVAILABLE,ROOT_BROWSER=%s,BROWSER_WINDOW=%s\n",browser,browser_window);
                 }
                 std::fflush(stdout);
             }
@@ -1273,6 +1365,8 @@ static int private_root_launch(int control) {
 }
 
 int wmain(int argc, wchar_t **argv) {
+    if (argc == 2 && std::wcscmp(argv[1],L"--browser-host-window-control")==0)
+        return browser_host_window_control();
     if (argc == 2 && std::wcscmp(argv[1],L"--browser-descendant-control")==0)
         return browser_descendant_control();
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-late-fixture") == 0)
