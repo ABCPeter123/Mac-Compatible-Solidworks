@@ -1011,7 +1011,7 @@ static int private_root_launch(int control) {
     if (control == 6) command += L" --owner-exit-loader-fixture";
     if (control == 7) command += L" --owner-late-fixture";
     if (control == 8) command += L" --owner-transient-secondary-fixture";
-    if (control == 9 || control == 10) command += L" --owner-persistent-secondary-fixture";
+    if (control == 9 || control == 10 || control == 11) command += L" --owner-persistent-secondary-fixture";
     PROCESS_INFORMATION root = {};
     BOOL launched = CreateProcessW(executable, &command[0], nullptr, nullptr, TRUE,
         EXTENDED_STARTUPINFO_PRESENT, nullptr, directory, &startup.StartupInfo, &root);
@@ -1029,7 +1029,7 @@ static int private_root_launch(int control) {
     const bool census_requested = GetEnvironmentVariableW(L"SWCOMPAT_ROOT_MSAA_CENSUS",
         census_flag, 4) == 1 && census_flag[0] == L'1';
     wchar_t module_flag[4] = {};
-    const bool module_requested = manager_requested && census_requested &&
+    const bool module_requested = (manager_requested || control == 11) && census_requested &&
         GetEnvironmentVariableW(L"SWCOMPAT_ROOT_MODULE_CENSUS", module_flag, 4) == 1 &&
         module_flag[0] == L'1';
     bool ok = false;
@@ -1044,7 +1044,7 @@ static int private_root_launch(int control) {
         LONG native = resolve_held_chain(before);
         if (!native) { discovery = "NATIVE_MAPPING"; break; }
         owner_sent = true;
-        if (control == 10)
+        if (control == 10 || control == 11)
             std::printf("SWCOMPAT_SYNTHETIC_HELD_WINDOW=%ld,%llu\n", native,
                         static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(before.window)));
         else
@@ -1056,28 +1056,36 @@ static int private_root_launch(int control) {
             bytes != 1 || ack != 'A') break;
         // Control 10 is self-authored only and does not accept a different
         // window. All ordinary installer and other fixture paths stay strict.
-        if (control == 10) {
+        if (control == 10 || control == 11) {
+            if (!recheck_retained_window(before, native, true)) break;
+            MsaaCensus census = {};
+            bool module_complete = false;
+            unsigned modules = 0;
+            if (census_requested) {
+                const DWORD owner = before.identity.nodes[before.identity.count - 1].pid;
+                census = msaa_readonly_census(before.window, owner);
+                if (module_requested) modules = owner_module_families(owner, module_complete);
+            }
+            // Do not release evidence until the host fences the event stream
+            // after the census, and the held chain is revalidated again.
             if (!recheck_retained_window(before, native, true)) break;
             puts("SWCOMPAT_SYNTHETIC_HELD_RECHECK=PASS");
             std::fflush(stdout);
-            // Host revalidates native mapping while the held chain is alive,
-            // then the launcher independently rechecks it once more.
             char final_ack = 0;
             DWORD final_bytes = 0;
             if (!ReadFile(GetStdHandle(STD_INPUT_HANDLE), &final_ack, 1, &final_bytes, nullptr) ||
                 final_bytes != 1 || final_ack != 'B') break;
             ok = recheck_retained_window(before, native, true);
             if (ok && census_requested) {
-                const DWORD owner = before.identity.nodes[before.identity.count - 1].pid;
-                const MsaaCensus census = msaa_readonly_census(before.window, owner);
-                ok = recheck_retained_window(before, native, true);
-                if (ok) {
-                    if (census.complete)
-                        std::printf("SWCOMPAT_PRIVATE_CENSUS=%u,%u,%u,%u\n",
-                            census.examined, census.mapped, census.pushbuttons, census.enabled);
-                    else puts("SWCOMPAT_PRIVATE_CENSUS=UNAVAILABLE");
-                    std::fflush(stdout);
+                if (census.complete)
+                    std::printf("SWCOMPAT_PRIVATE_CENSUS=%u,%u,%u,%u\n",
+                        census.examined, census.mapped, census.pushbuttons, census.enabled);
+                else puts("SWCOMPAT_PRIVATE_CENSUS=UNAVAILABLE");
+                if (module_requested) {
+                    if (module_complete) std::printf("SWCOMPAT_PRIVATE_MODULES=%u\n", modules);
+                    else puts("SWCOMPAT_PRIVATE_MODULES=UNAVAILABLE");
                 }
+                std::fflush(stdout);
             }
             break;
         }
@@ -1133,7 +1141,7 @@ static int private_root_launch(int control) {
     // A successful observation is not an installation result. The host must
     // quiesce the disposable prefix, including detached children, after trial.
     DWORD code = 1;
-    const DWORD waited = WaitForSingleObject(root.hProcess, control ? 35000 : 15000);
+    const DWORD waited = WaitForSingleObject(root.hProcess, control && control != 11 ? 35000 : 15000);
     if (waited == WAIT_OBJECT_0 && GetExitCodeProcess(root.hProcess, &code))
         puts(code == 0 ? "SWCOMPAT_PRIVATE_ROOT_EXIT=ZERO" : "SWCOMPAT_PRIVATE_ROOT_EXIT=NONZERO");
     else if (waited == WAIT_TIMEOUT)
@@ -1141,7 +1149,8 @@ static int private_root_launch(int control) {
     else
         puts("SWCOMPAT_PRIVATE_ROOT_EXIT=UNKNOWN");
     CloseHandle(root.hProcess);
-    return ok && (control ? waited == WAIT_OBJECT_0 && code == 0 :
+    return ok && (control == 11 ? waited == WAIT_TIMEOUT :
+        control ? waited == WAIT_OBJECT_0 && code == 0 :
         waited == WAIT_OBJECT_0 || waited == WAIT_TIMEOUT) ? 0 : 1;
 }
 
@@ -1158,11 +1167,12 @@ int wmain(int argc, wchar_t **argv) {
         return private_root_launch(8);
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-private-staged-persistent-secondary") == 0)
         return private_root_launch(9);
-    if (argc == 2 && std::wcscmp(argv[1], L"--owner-private-staged-held-native-control") == 0) {
+    if (argc == 2 && (std::wcscmp(argv[1], L"--owner-private-staged-held-native-control") == 0 ||
+                     std::wcscmp(argv[1], L"--owner-private-staged-held-native-timeout") == 0)) {
         wchar_t flag[4] = {};
         if (GetEnvironmentVariableW(L"SWCOMPAT_SYNTHETIC_HWND_BINDING", flag, 4) != 1 ||
             flag[0] != L'1') return 2;
-        return private_root_launch(10);
+        return private_root_launch(std::wcscmp(argv[1], L"--owner-private-staged-held-native-timeout") == 0 ? 11 : 10);
     }
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-exit-zero-fixture") == 0) return 0;
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-exit-loader-fixture") == 0) {
