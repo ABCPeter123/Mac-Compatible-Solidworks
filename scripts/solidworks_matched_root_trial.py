@@ -25,6 +25,29 @@ REPO = "ABCPeter123/Mac-Compatible-Solidworks"
 REF = "refs/heads/experiment/stage10-authentic-integrated"
 
 
+def root_render_profile(env):
+    """Select only the fixed, same-job-tested rendering differential."""
+    profile = env.get("SWCOMPAT_ROOT_RENDER_PROFILE", "dxmt")
+    if profile not in {"dxmt", "dxmt_cpu_canvas"}:
+        raise ValueError("Unknown genuine rendering profile")
+    if profile == "dxmt_cpu_canvas" and (
+            env.get("SWCOMPAT_ROOT_BOUND_WINDOW") != "1" or
+            env.get("SWCOMPAT_X86_CPU_OUTCOME") != "success"):
+        raise ValueError("Live x86 CPU Canvas gate not satisfied")
+    return profile
+
+
+def root_launch_environment(env, prefix):
+    profile = root_render_profile(env)
+    launch_env = launch_environment(env, prefix, "matched-native-dxmt")
+    if profile == "dxmt_cpu_canvas":
+        # A single performance/rendering flag, never a security or policy change.
+        launch_env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = "--disable-accelerated-2d-canvas"
+    launch_env.pop("SWCOMPAT_ROOT_RENDER_PROFILE", None)
+    launch_env.pop("SWCOMPAT_X86_CPU_OUTCOME", None)
+    return launch_env
+
+
 def require_scope(env, platform):
     if (platform != "darwin" or env.get("GITHUB_ACTIONS") != "true"
             or env.get("GITHUB_REPOSITORY") != REPO or env.get("GITHUB_REF") != REF
@@ -39,6 +62,7 @@ def require_scope(env, platform):
     for gate in ("GRAPHICS", "MANAGED", "ACCELERATED", "CPU", "ROOT", "FINAL"):
         if env.get("SWCOMPAT_" + gate + "_OUTCOME") != "success":
             raise ValueError("Live prerequisite gate not satisfied")
+    root_render_profile(env)
 
 
 def digest(path):
@@ -141,7 +165,8 @@ def preflight(env):
 
 def run(env):
     prefix, wine, launcher, observer = preflight(env)
-    launch_env = launch_environment(env, prefix, "matched-native-dxmt")
+    render_profile = root_render_profile(env)
+    launch_env = root_launch_environment(env, prefix)
     for key in tuple(launch_env):
         if key.startswith("SWCOMPAT_") and (key.endswith("_SHA256") or key.endswith("_URL")
                 or key.endswith("_OUTCOME")):
@@ -202,7 +227,9 @@ def run(env):
         manager_media_verification="WINDOWS_PUBLISHER_AND_CROSS_HOST_SHA256_VERIFIED",
         extraction=extraction,
         msaa_census_status="OBSERVED" if report.get("census") is not None else "NOT_VERIFIED",
-        launch_profile_requested="matched-native-dxmt",
+        launch_profile_requested=("matched-native-dxmt-cpu-canvas"
+                                  if render_profile == "dxmt_cpu_canvas" else "matched-native-dxmt"),
+        browser_render_profile_requested=render_profile,
         macos_onscreen_pixels="NOT_VERIFIED", installation_manager_ui="NOT_VERIFIED",
         full_installation="NOT_VERIFIED", activation="NOT_ATTEMPTED",
         cad_launch="NOT_TESTED", solidworks_compatibility="NOT_DEMONSTRATED")
