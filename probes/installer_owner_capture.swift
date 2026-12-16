@@ -10,10 +10,13 @@ import ScreenCaptureKit
         print("SWCOMPAT_OWNER_CAPTURE=" + state)
     }
     @MainActor static func main() async {
-        guard CommandLine.arguments.count == 1,
+        let visibilityOnly = CommandLine.arguments == [CommandLine.arguments[0], "--binding-visibility"]
+        guard (CommandLine.arguments.count == 1 || visibilityOnly),
               let line = readLine(), line.utf8.count <= 32 else { emit("INVALID"); return }
         let parts = line.split(separator: ",", omittingEmptySubsequences: false)
         let bound = ProcessInfo.processInfo.environment["SWCOMPAT_SYNTHETIC_BOUND_CAPTURE"] == "1"
+        let requireCompetitor = ProcessInfo.processInfo.environment["SWCOMPAT_SYNTHETIC_BOUND_REQUIRE_COMPETITOR"] == "1"
+        if visibilityOnly && !bound { emit("INVALID"); return }
         guard parts.count == (bound ? 2 : 1),
               let pid = Int32(parts[0]), pid > 1 else { emit("INVALID"); return }
         let boundID: UInt32? = bound ? UInt32(parts[1]) : nil
@@ -27,6 +30,16 @@ import ScreenCaptureKit
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
             let windows = eligible(content.windows)
+            if visibilityOnly {
+                // Only classify the exact requested native ID, never choose
+                // an alternative window or expose titles, geometry or pixels.
+                let matches = content.windows.filter { $0.windowID == boundID }
+                if matches.isEmpty { print("SWCOMPAT_BINDING_VISIBILITY=ABSENT") }
+                else if matches.count == 1 && windows.count == 1 {
+                    print("SWCOMPAT_BINDING_VISIBILITY=VISIBLE")
+                } else { print("SWCOMPAT_BINDING_VISIBILITY=MISMATCH") }
+                return
+            }
             guard windows.count == 1 else {
                 emit(windows.isEmpty ? "NO_DIRECT_OWNER_WINDOW" : "AMBIGUOUS"); return
             }
@@ -46,7 +59,7 @@ import ScreenCaptureKit
                 }
                 if attempt > 0 { try await Task.sleep(nanoseconds: 15_000_000_000) }
                 let current = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-                if bound && attempt > 0 &&
+                if bound && requireCompetitor && attempt > 0 &&
                     current.windows.filter({ $0.owningApplication?.processID == pid }).count < 2 {
                     emit("LATE_OWNER_MISSING"); return
                 }
@@ -117,7 +130,7 @@ import ScreenCaptureKit
             // Recheck uniqueness and native window ID after capture. This is
             // still a heuristic, not proof of correct installer UI or input.
             let after = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
-            if bound && attempt > 0 &&
+            if bound && requireCompetitor && attempt > 0 &&
                 after.windows.filter({ $0.owningApplication?.processID == pid }).count < 2 {
                 emit("LATE_OWNER_MISSING"); return
             }
