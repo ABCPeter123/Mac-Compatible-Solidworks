@@ -1,7 +1,7 @@
 name: Synthetic HWND to native window binding
 on:
   push:
-    branches: [experiment/stage10-native-binding-fence]
+    branches: [experiment/stage10-bound-relay-integration]
 permissions:
   contents: read
 jobs:
@@ -13,6 +13,7 @@ jobs:
       - run: |
           python3 -m unittest discover -s tests -p 'test_synthetic_hwnd_binding_control.py' -v
           python3 -m unittest discover -s tests -p 'test_held_native_window_binding.py' -v
+          python3 -m unittest discover -s tests -p 'test_private_root_native_relay.py' -v
   windows:
     runs-on: windows-2025
     timeout-minutes: 8
