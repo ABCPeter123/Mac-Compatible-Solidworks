@@ -70,7 +70,8 @@ class X86BrowserTests(unittest.TestCase):
                   "environment_creation":"READY","controller_creation":"READY",
                   "controller_created":True,"environment_hresult":"0X00000000",
                   "controller_hresult":"0X00000000"}
-            for ready,clean in ((True,True),(False,True),(True,False)):
+            for ready,clean,profile in ((True,True,"dxmt"),(False,True,"dxmt"),
+                                        (True,False,"dxmt"),(True,True,"dxmt_cpu_canvas")):
                 state=live if ready else {**live,"controller_created":False}
                 with self.subTest(ready=ready,clean=clean), \
                      patch.object(control,"require_scope"), \
@@ -83,13 +84,18 @@ class X86BrowserTests(unittest.TestCase):
                      patch.object(control,"wineboot_restart",return_value="COMPLETED"), \
                      patch.object(control,"probe",return_value=state) as probe, \
                      patch.object(control,"render",return_value={"stage9_native_compositor":"PASS","native_window_pixels":"VERIFIED"}) as render:
-                    report=control.control(env,build)
+                    report=control.control(env,build,profile=profile)
                     self.assertEqual(report["controller"],"PASS" if ready else "FAIL")
                     self.assertEqual(report["rendering"],"PASS" if ready else "NOT_RUN")
                     self.assertEqual(report["cleanup"],"PREFIX_REAPED" if clean else "UNVERIFIED")
                     self.assertEqual(probe.call_args.args[1],folder/"webview2_controller_probe.exe")
                     self.assertEqual(render.call_count,int(ready))
                     self.assertEqual(cleanup.call_count,2)
+                    self.assertEqual(report["render_profile"],profile)
+                    if ready:
+                        self.assertEqual(render.call_args.kwargs["profile"],profile)
+                    with self.assertRaises(ValueError):
+                        control.control(env,build,profile="arbitrary")
 
 if __name__=="__main__":
     unittest.main()
