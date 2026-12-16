@@ -1,7 +1,7 @@
 name: Synthetic HWND to native window binding
 on:
   push:
-    branches: [experiment/stage10-bound-relay-matched-msaa]
+    branches: [experiment/stage10-bound-authentic-adapter]
 permissions:
   contents: read
 jobs:
@@ -14,6 +14,7 @@ jobs:
           python3 -m unittest discover -s tests -p 'test_synthetic_hwnd_binding_control.py' -v
           python3 -m unittest discover -s tests -p 'test_held_native_window_binding.py' -v
           python3 -m unittest discover -s tests -p 'test_private_root_native_relay.py' -v
+          python3 -m unittest discover -s tests -p 'test_solidworks_matched_root_trial.py' -v
   windows:
     runs-on: windows-2025
     timeout-minutes: 8
@@ -155,6 +156,9 @@ jobs:
           long=0
           python3 -m scripts.held_native_window_binding || normal=$?
           python3 -m scripts.held_native_window_binding --timeout-root || long=$?
+          single=0
+          python3 -m scripts.held_native_window_binding --single-window || single=$?
+          echo "SWCOMPAT_BOUND_RELAY_SINGLE_EXIT=$single"
           echo "SWCOMPAT_BOUND_RELAY_NORMAL_EXIT=$normal"
           echo "SWCOMPAT_BOUND_RELAY_TIMEOUT_EXIT=$long"
           for target in "$RUNNER_TEMP/owner-wine/wiage/lib/wine/x86_64-windows/oleacc.dll" "$WINEPREFIX/drive_c/windows/system32/oleacc.dll"; do
@@ -163,4 +167,4 @@ jobs:
             if cmp -s "$target" "$target.swcompat-original"; then exit 1; fi
           done
           echo "SWCOMPAT_OLEACC_FINAL_MATCHED_BYTES=PASS"
-          test "$normal" = 0 && test "$long" = 0
+          test "$normal" = 0 && test "$long" = 0 && test "$single" = 0
