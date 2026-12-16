@@ -12,6 +12,7 @@
 #include <oleauto.h>
 #include "msaa_readonly_census.h"
 #include <cstdio>
+#include <cstring>
 #include <cwchar>
 #include <cwctype>
 #include <string>
@@ -931,6 +932,108 @@ static unsigned owner_module_families(DWORD owner, bool &complete) {
     return complete ? flags : 0;
 }
 
+// Read-only, launch-root-scoped point-in-time browser process evidence.
+// Do not infer absence of browser activity from a missing live descendant:
+// a broker or previously exited ancestor may be outside this snapshot.
+static const char *browser_descendant_snapshot(HANDLE root, const wchar_t *family) {
+    ChainNode anchor = {};
+    if (!read_chain_node(root, anchor)) return "UNAVAILABLE";
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return "UNAVAILABLE";
+    std::vector<ProcessRow> rows;
+    PROCESSENTRY32W row = {};
+    row.dwSize = sizeof(row);
+    bool complete = Process32FirstW(snap, &row) != FALSE;
+    if (complete) {
+        do {
+            if (rows.size() >= 8192) { complete=false; break; }
+            rows.push_back({row.th32ProcessID,row.th32ParentProcessID,
+                            _wcsicmp(row.szExeFile,family)==0});
+        } while (Process32NextW(snap,&row));
+        if (GetLastError()!=ERROR_NO_MORE_FILES) complete=false;
+    }
+    CloseHandle(snap);
+    if (!complete) return "UNAVAILABLE";
+    bool uncertain=false, found=false;
+    unsigned candidates=0;
+    for (const auto &candidate : rows) {
+        if (!candidate.candidate || candidate.pid==anchor.pid) continue;
+        if (++candidates>64) { uncertain=true; break; }
+        std::vector<DWORD> path;
+        DWORD pid=candidate.pid;
+        while (pid && pid!=anchor.pid && path.size()<8 &&
+               std::find(path.begin(),path.end(),pid)==path.end()) {
+            path.push_back(pid);
+            auto it=std::find_if(rows.begin(),rows.end(),
+                [pid](const ProcessRow &r){return r.pid==pid;});
+            if (it==rows.end()) break;
+            pid=it->parent;
+        }
+        if (pid!=anchor.pid) continue;
+        std::reverse(path.begin(),path.end());
+        std::vector<HANDLE> handles;
+        ChainNode prior=anchor;
+        bool verified=true;
+        for (DWORD id:path) {
+            HANDLE h=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION|SYNCHRONIZE,FALSE,id);
+            if (!h) {verified=false;break;}
+            handles.push_back(h);
+            ChainNode node={};
+            if (!read_chain_node(h,node)||node.pid!=id||node.created<prior.created||
+                !child_parent_link(id,prior.pid)) {verified=false;break;}
+            prior=node;
+        }
+        if (verified) {
+            wchar_t image[32768]={};
+            DWORD size=32768;
+            if (!QueryFullProcessImageNameW(handles.back(),0,image,&size)) verified=false;
+            else {
+                const wchar_t *name=std::wcsrchr(image,L'\\');
+                if (_wcsicmp(name?name+1:image,family)!=0) verified=false;
+            }
+            for (HANDLE h:handles)
+                if (WaitForSingleObject(h,0)!=WAIT_TIMEOUT) verified=false;
+        }
+        for (HANDLE h:handles) CloseHandle(h);
+        if (verified) found=true;
+        else uncertain=true;
+    }
+    ChainNode final_root={};
+    if (!read_chain_node(root,final_root)||final_root.pid!=anchor.pid||
+        final_root.created!=anchor.created) return "UNAVAILABLE";
+    return found?"OBSERVED":uncertain?"UNAVAILABLE":"NOT_OBSERVED";
+}
+
+static int browser_descendant_control() {
+    wchar_t executable[32768]={};
+    DWORD length=GetModuleFileNameW(nullptr,executable,32768);
+    if (!length||length>=32768) return 1;
+    const wchar_t *name=std::wcsrchr(executable,L'\\');
+    name=name?name+1:executable;
+    if (std::strcmp(browser_descendant_snapshot(GetCurrentProcess(),name),"NOT_OBSERVED")) return 1;
+    std::wstring command=L"\""+std::wstring(executable)+L"\" --owner-headless-fixture";
+    STARTUPINFOW startup={};
+    startup.cb=sizeof(startup);
+    PROCESS_INFORMATION child={};
+    if (!CreateProcessW(executable,&command[0],nullptr,nullptr,FALSE,0,nullptr,nullptr,&startup,&child)) return 1;
+    CloseHandle(child.hThread);
+    bool observed=false;
+    const ULONGLONG deadline=GetTickCount64()+3000;
+    while (GetTickCount64()<deadline) {
+        if (!std::strcmp(browser_descendant_snapshot(GetCurrentProcess(),name),"OBSERVED")) {
+            observed=true; break;
+        }
+        Sleep(50);
+    }
+    // Only the self-authored child created above is terminated.
+    TerminateProcess(child.hProcess,0);
+    bool stopped=WaitForSingleObject(child.hProcess,5000)==WAIT_OBJECT_0;
+    CloseHandle(child.hProcess);
+    bool absent=!std::strcmp(browser_descendant_snapshot(GetCurrentProcess(),name),"NOT_OBSERVED");
+    if (observed&&stopped&&absent) puts("SWCOMPAT_BROWSER_DESCENDANT_CONTROL=PASS");
+    return observed&&stopped&&absent?0:1;
+}
+
 // Synthetic retained-window recheck: a second top-level window is
 // expected. The original HWND must still belong to the same live chain.
 static bool recheck_retained_window(const HeldChain &held, LONG native, bool require_competitor) {
@@ -1072,10 +1175,14 @@ static int private_root_launch(int control) {
             MsaaCensus census = {};
             bool module_complete = false;
             unsigned modules = 0;
+            const char *browser = "UNAVAILABLE";
             if (census_requested) {
                 const DWORD owner = before.identity.nodes[before.identity.count - 1].pid;
                 census = msaa_readonly_census(before.window, owner);
-                if (module_requested) modules = owner_module_families(owner, module_complete);
+                if (module_requested) {
+                    modules = owner_module_families(owner, module_complete);
+                    browser = browser_descendant_snapshot(root.hProcess,L"msedgewebview2.exe");
+                }
             }
             // Do not release evidence until the host fences the event stream
             // after the census, and the held chain is revalidated again.
@@ -1093,8 +1200,8 @@ static int private_root_launch(int control) {
                         census.examined, census.mapped, census.pushbuttons, census.enabled);
                 else puts("SWCOMPAT_PRIVATE_CENSUS=UNAVAILABLE");
                 if (module_requested) {
-                    if (module_complete) std::printf("SWCOMPAT_PRIVATE_MODULES=%u\n", modules);
-                    else puts("SWCOMPAT_PRIVATE_MODULES=UNAVAILABLE");
+                    if (module_complete) std::printf("SWCOMPAT_PRIVATE_MODULES=%u,ROOT_BROWSER=%s\n", modules,browser);
+                    else std::printf("SWCOMPAT_PRIVATE_MODULES=UNAVAILABLE,ROOT_BROWSER=%s\n",browser);
                 }
                 std::fflush(stdout);
             }
@@ -1166,6 +1273,8 @@ static int private_root_launch(int control) {
 }
 
 int wmain(int argc, wchar_t **argv) {
+    if (argc == 2 && std::wcscmp(argv[1],L"--browser-descendant-control")==0)
+        return browser_descendant_control();
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-late-fixture") == 0)
         return owner_capture_fixture(false, true);
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-private-staged-late") == 0)
