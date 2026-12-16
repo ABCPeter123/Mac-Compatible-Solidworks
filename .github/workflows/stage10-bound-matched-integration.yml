@@ -9,6 +9,11 @@ on:
       - 'scripts/matched_root_identity_control.py'
       - 'scripts/build_wiage_dxmt_bridge.sh'
       - 'scripts/install_wiage_matched_components.py'
+      - 'scripts/netfx481_webview2_persistence.py'
+      - 'tests/test_netfx481_webview2_persistence.py'
+      - 'scripts/webview2_x86_control.py'
+      - 'scripts/launch_native_window_binding.py'
+      - 'scripts/patch_wiage_synthetic_hwnd_binding.py'
 permissions:
   contents: read
   actions: read
