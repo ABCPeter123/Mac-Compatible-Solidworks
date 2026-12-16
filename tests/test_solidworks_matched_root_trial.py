@@ -55,6 +55,27 @@ class MatchedRootTrialTests(unittest.TestCase):
         base=root_launch_environment({**env,"SWCOMPAT_ROOT_RENDER_PROFILE":"dxmt"},Path("/test/prefix"))
         self.assertNotIn("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",base)
 
+    def test_no_dcomp_requires_both_live_x86_render_gates(self):
+        from scripts.solidworks_matched_root_trial import root_launch_environment
+        env={**allowed(),"SWCOMPAT_ROOT_RENDER_PROFILE":"dxmt_cpu_canvas_no_dcomp",
+             "SWCOMPAT_ROOT_BOUND_WINDOW":"1","SWCOMPAT_X86_CPU_OUTCOME":"success",
+             "SWCOMPAT_X86_NO_DCOMP_OUTCOME":"success",
+             "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS":"inherited",
+             "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER":"inherited"}
+        require_scope(env,"darwin")
+        launch=root_launch_environment(env,Path("/test/prefix"))
+        self.assertEqual(launch["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"],
+                         "--disable-accelerated-2d-canvas --disable-direct-composition")
+        self.assertNotIn("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER",launch)
+        self.assertNotIn("SWCOMPAT_X86_NO_DCOMP_OUTCOME",launch)
+        for key in ("SWCOMPAT_ROOT_BOUND_WINDOW","SWCOMPAT_X86_CPU_OUTCOME",
+                    "SWCOMPAT_X86_NO_DCOMP_OUTCOME"):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                require_scope({k:v for k,v in env.items() if k!=key},"darwin")
+        # The profile is never permission to use original media on an experimental ref.
+        with self.assertRaises(ValueError):
+            require_scope({**env,"GITHUB_REF":"refs/heads/experiment/stage10-genuine-no-dcomp"},"darwin")
+
     def test_component_digest_required(self):
         with tempfile.TemporaryDirectory() as temp:
             p = Path(temp)/"fixture.exe"
@@ -99,6 +120,11 @@ class MatchedRootTrialTests(unittest.TestCase):
         self.assertLess(launch.index('test "$SWCOMPAT_X86_CPU_OUTCOME" = success'),
                         launch.index("scripts.solidworks_private_media_fetch"))
         self.assertIn("steps.integrated_x86_cpu.outcome",launch)
+        self.assertIn("steps.integrated_x86_no_dcomp.outcome",launch)
+        self.assertLess(launch.index('test "$SWCOMPAT_X86_NO_DCOMP_OUTCOME" = success'),
+                        launch.index("scripts.solidworks_private_media_fetch"))
+        self.assertLess(body.index("python3 -m scripts.webview2_x86_control --cpu-canvas-no-dcomp"),
+                        body.index("      - name: Verify staged synthetic root relay in matched prefix"))
         self.assertLess(body.index("python3 -m scripts.webview2_x86_control --cpu-canvas"),
                         body.index("      - name: Verify staged synthetic root relay in matched prefix"))
         auth = body.split("      - name: Authenticate extracted official Installation Manager root",1)[1].split("      - uses: actions/upload-artifact",1)[0]
