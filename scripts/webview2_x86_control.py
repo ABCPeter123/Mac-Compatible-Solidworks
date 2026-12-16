@@ -79,8 +79,10 @@ def verify_artifacts(build):
     return folder
 
 
-def control(env, build):
+def control(env, build, *, profile="dxmt"):
     require_scope(env, sys.platform)
+    if profile not in {"dxmt", "dxmt_cpu_canvas"}:
+        raise ValueError("Unexpected x86 render profile")
     folder = verify_artifacts(build).resolve(strict=True)
     root = Path(env["RUNNER_TEMP"])
     if root.is_symlink():
@@ -98,6 +100,7 @@ def control(env, build):
         raise ValueError("X86 pre-control quiescence unverified")
     report = {"schema": 1, "host_architecture": "x86", "controller": "NOT_RUN",
               "rendering": "NOT_RUN", "cleanup": "UNVERIFIED",
+              "render_profile": profile,
               "solidworks_compatibility": "NOT_DEMONSTRATED"}
     try:
         restart = wineboot_restart(wine, prefix, timeout=120)
@@ -114,7 +117,7 @@ def control(env, build):
                     "session_quiesced": True, "restart": restart, "live": live,
                     "operational_ready": True, "solidworks_compatibility": "NOT_DEMONSTRATED"}
                 result = render(wine, prefix, folder / "webview2_render_probe.exe", runtime,
-                    evidence, profile="dxmt", native_capture=build / "metal_window_capture")
+                    evidence, profile=profile, native_capture=build / "metal_window_capture")
                 report["rendering"] = result.get("stage9_native_compositor", "NOT_VERIFIED")
                 report["native_window_pixels"] = result.get("native_window_pixels", "NOT_VERIFIED")
     finally:
@@ -125,6 +128,8 @@ def control(env, build):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--verify-only", action="store_true")
+    parser.add_argument("--cpu-canvas", action="store_true",
+                        help="Isolated x86 software Canvas, with GPU composition retained")
     args = parser.parse_args(argv)
     try:
         require_scope(os.environ, sys.platform)
@@ -133,9 +138,11 @@ def main(argv=None):
         if args.verify_only:
             print("SWCOMPAT_X86_SDK_ARTIFACTS=VERIFIED")
             return 0
-        result = control(os.environ, build)
+        result = control(os.environ, build,
+                         profile="dxmt_cpu_canvas" if args.cpu_canvas else "dxmt")
         print("SWCOMPAT_X86_BROWSER " + json.dumps(result, sort_keys=True))
         return 0 if (result["controller"] == "PASS" and result["rendering"] == "PASS"
+                     and result.get("native_window_pixels") == "VERIFIED"
                      and result["cleanup"] == "PREFIX_REAPED") else 1
     except (ValueError, OSError, KeyError):
         print("SWCOMPAT_X86_BROWSER=CONTROL_FAILED")
