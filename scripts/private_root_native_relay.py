@@ -100,15 +100,19 @@ def parse_census(packet: bytes):
             "pushbuttons": pushbuttons, "enabled": enabled}
 
 def parse_modules(packet: bytes):
-    if packet == b"SWCOMPAT_PRIVATE_MODULES=UNAVAILABLE":
-        return {"status": "UNAVAILABLE"}
-    match = re.fullmatch(rb"SWCOMPAT_PRIVATE_MODULES=(0|[1-9][0-9]?)", packet)
-    if not match or int(match[1]) > 31:
+    match = re.fullmatch(rb"SWCOMPAT_PRIVATE_MODULES=(UNAVAILABLE|0|[1-9][0-9]?)(?:,ROOT_BROWSER=(OBSERVED|NOT_OBSERVED|UNAVAILABLE))?", packet)
+    if not match or (match[1] != b"UNAVAILABLE" and int(match[1]) > 31):
         raise ValueError("Invalid module family packet")
-    mask = int(match[1])
-    return {"status": "OBSERVED", **{name: bool(mask & (1 << i))
-        for i, name in enumerate(("webview2_loader", "cef", "legacy_html",
-                                  "directcomposition", "direct3d"))}}
+    if match[1] == b"UNAVAILABLE":
+        result = {"status": "UNAVAILABLE"}
+    else:
+        mask = int(match[1])
+        result = {"status": "OBSERVED", **{name: bool(mask & (1 << i))
+            for i, name in enumerate(("webview2_loader", "cef", "legacy_html",
+                                      "directcomposition", "direct3d"))}}
+    if match[2]:
+        result["live_root_browser_descendant"] = match[2].decode("ascii")
+    return result
 
 
 ROOT_EXITS = frozenset({"ZERO", "NONZERO", "TIMEOUT", "UNKNOWN"})
