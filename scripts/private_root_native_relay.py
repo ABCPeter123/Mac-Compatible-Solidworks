@@ -190,7 +190,7 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
             return failure("ORACLE_MISMATCH")
         if binding is not None:
             native = binding.resolve(pid, hwnd, deadline)
-            if not isinstance(native, int) or not 0 < native <= 2**32-1:
+            if type(native) is not int or not 0 < native <= 2**32-1:
                 return failure("NATIVE_BINDING_FAILED")
         remaining = deadline - time.monotonic()
         if remaining <= 0:
@@ -264,7 +264,7 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
         remaining = deadline - time.monotonic()
         if remaining <= 0 or not select.select([fd], [], [], remaining)[0] or os.read(fd, 1):
             return failure("UNEXPECTED_OUTPUT")
-        if binding is not None and not binding.finish(pid, hwnd, native):
+        if binding is not None and not binding.finish(pid, hwnd, native, root_exit, deadline):
             return failure("NATIVE_BINDING_FAILED")
         report.update(identity="PASS", observation=state, root_exit=root_exit)
         if binding is not None:
