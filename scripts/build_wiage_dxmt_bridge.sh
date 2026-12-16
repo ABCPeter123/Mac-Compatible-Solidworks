@@ -43,6 +43,12 @@ if [ "${SWCOMPAT_BUILD_MSAA_CENSUS:-0}" = 1 ]; then
   test "${SWCOMPAT_BUILD_ROOT_IDENTITY:-0}" = 1
   python3 scripts/patch_wiage_oleacc_pushbutton.py "$src"
 fi
+if [ "${SWCOMPAT_BUILD_BOUND_WINDOW:-0}" = 1 ]; then
+  test "${SWCOMPAT_BUILD_ROOT_IDENTITY:-0}" = 1
+  test "${SWCOMPAT_BUILD_MSAA_CENSUS:-0}" = 1
+  python3 scripts/patch_wiage_synthetic_hwnd_binding.py "$src"
+  echo "SWCOMPAT_MATCHED_BOUND_WINDOW_SOURCE=APPLIED"
+fi
 brew install bison flex mingw-w64
 export PATH="$(brew --prefix bison)/bin:$(brew --prefix flex)/bin:$PATH"
 export MACOSX_DEPLOYMENT_TARGET=26.0
