@@ -249,5 +249,57 @@ class InstallerMediaPreflightTests(unittest.TestCase):
             self.assertEqual(result["entrypoint_selection_status"], "INCOMPLETE_SCAN")
             self.assertEqual(result["entrypoint_counts"]["root_setup"], 1)
 
+    def test_package_header_screening_distinguishes_names_and_formats(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            synthetic_pe(root/"vc_redist.x64.exe")
+            (root/"vc_redist.x86.exe").write_bytes(b"renamed")
+            msi=bytearray(1024)
+            msi[:8]=b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+            struct.pack_into("<HHHH",msi,26,3,0xfffe,9,6)
+            (root/"vba71.msi").write_bytes(msi)
+            (root/"vba71_1033.msi").write_bytes(msi[:8])
+            sub=root/"private_directory"
+            sub.mkdir()
+            (sub/"vc_redist.x64.exe").write_bytes(b"truncated")
+            result=inventory(root)
+            groups=result["package_indicators"]
+            self.assertTrue(groups["vcredist_x64"]["all_public_filenames_have_matching_header"])
+            self.assertEqual(groups["vcredist_x64"]["header_screening"]["vc_redist.x64.exe"],
+                             {"HEADER_MATCH":1,"HEADER_MISMATCH":1,"UNREADABLE":0})
+            self.assertTrue(groups["vcredist_x86"]["observed"])
+            self.assertFalse(groups["vcredist_x86"]["all_public_filenames_have_matching_header"])
+            self.assertTrue(groups["vba71"]["all_public_filenames_observed"])
+            self.assertFalse(groups["vba71"]["all_public_filenames_have_matching_header"])
+            self.assertEqual(groups["vba71"]["header_screening"]["vba71.msi"]["HEADER_MATCH"],1)
+            self.assertNotIn("private_directory",json.dumps(result))
+            self.assertNotIn(str(root),json.dumps(result))
+
+    def test_header_screening_rejects_invalid_offsets_and_cfb_geometry(self):
+        from scripts.installer_media_preflight import package_header
+        with tempfile.TemporaryDirectory() as temp:
+            path=Path(temp)/"candidate.exe"
+            synthetic_pe(path)
+            data=bytearray(path.read_bytes())
+            struct.pack_into("<I",data,60,0xffffffff)
+            path.write_bytes(data)
+            self.assertEqual(package_header(path,".exe"),"HEADER_MISMATCH")
+            data=bytearray(1024)
+            data[:8]=b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+            struct.pack_into("<HHHH",data,26,3,0xfffe,12,6)
+            path.write_bytes(data)
+            self.assertEqual(package_header(path,".msi"),"HEADER_MISMATCH")
+            path.unlink()
+            self.assertEqual(package_header(path,".exe"),"UNREADABLE")
+
+    def test_partial_inventory_marks_header_scope(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            synthetic_pe(root/"vc_redist.x64.exe")
+            (root/"z.cab").write_bytes(b"x")
+            result=inventory(root,max_files=1)
+            self.assertEqual(result["package_indicators"]["vcredist_x64"]["header_screening_scope"],"PARTIAL_SCAN")
+
+
 if __name__ == "__main__":
     unittest.main()
