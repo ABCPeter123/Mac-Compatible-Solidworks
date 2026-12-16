@@ -28,23 +28,29 @@ REF = "refs/heads/experiment/stage10-authentic-integrated"
 def root_render_profile(env):
     """Select only the fixed, same-job-tested rendering differential."""
     profile = env.get("SWCOMPAT_ROOT_RENDER_PROFILE", "dxmt")
-    if profile not in {"dxmt", "dxmt_cpu_canvas"}:
+    if profile not in {"dxmt", "dxmt_cpu_canvas", "dxmt_cpu_canvas_no_dcomp"}:
         raise ValueError("Unknown genuine rendering profile")
-    if profile == "dxmt_cpu_canvas" and (
+    if profile != "dxmt" and (
             env.get("SWCOMPAT_ROOT_BOUND_WINDOW") != "1" or
             env.get("SWCOMPAT_X86_CPU_OUTCOME") != "success"):
         raise ValueError("Live x86 CPU Canvas gate not satisfied")
+    if profile == "dxmt_cpu_canvas_no_dcomp" and env.get("SWCOMPAT_X86_NO_DCOMP_OUTCOME") != "success":
+        raise ValueError("Live x86 DirectComposition differential gate not satisfied")
     return profile
 
 
 def root_launch_environment(env, prefix):
     profile = root_render_profile(env)
     launch_env = launch_environment(env, prefix, "matched-native-dxmt")
-    if profile == "dxmt_cpu_canvas":
-        # A single performance/rendering flag, never a security or policy change.
-        launch_env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = "--disable-accelerated-2d-canvas"
+    if profile != "dxmt":
+        # Fixed rendering-only switches, never a security or policy change.
+        args = "--disable-accelerated-2d-canvas"
+        if profile == "dxmt_cpu_canvas_no_dcomp":
+            args += " --disable-direct-composition"
+        launch_env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = args
     launch_env.pop("SWCOMPAT_ROOT_RENDER_PROFILE", None)
     launch_env.pop("SWCOMPAT_X86_CPU_OUTCOME", None)
+    launch_env.pop("SWCOMPAT_X86_NO_DCOMP_OUTCOME", None)
     return launch_env
 
 
@@ -227,8 +233,9 @@ def run(env):
         manager_media_verification="WINDOWS_PUBLISHER_AND_CROSS_HOST_SHA256_VERIFIED",
         extraction=extraction,
         msaa_census_status="OBSERVED" if report.get("census") is not None else "NOT_VERIFIED",
-        launch_profile_requested=("matched-native-dxmt-cpu-canvas"
-                                  if render_profile == "dxmt_cpu_canvas" else "matched-native-dxmt"),
+        launch_profile_requested={"dxmt": "matched-native-dxmt",
+                                  "dxmt_cpu_canvas": "matched-native-dxmt-cpu-canvas",
+                                  "dxmt_cpu_canvas_no_dcomp": "matched-native-dxmt-cpu-canvas-no-dcomp"}[render_profile],
         browser_render_profile_requested=render_profile,
         macos_onscreen_pixels="NOT_VERIFIED", installation_manager_ui="NOT_VERIFIED",
         full_installation="NOT_VERIFIED", activation="NOT_ATTEMPTED",
