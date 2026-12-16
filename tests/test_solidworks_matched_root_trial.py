@@ -33,6 +33,28 @@ class MatchedRootTrialTests(unittest.TestCase):
                 require_scope(env, platform)
         require_scope({**env, "GITHUB_EVENT_NAME":"workflow_dispatch"}, "darwin")
 
+    def test_cpu_canvas_requires_bound_and_live_x86_gate(self):
+        from scripts.solidworks_matched_root_trial import root_launch_environment
+        env={**allowed(),"SWCOMPAT_ROOT_RENDER_PROFILE":"dxmt_cpu_canvas",
+             "SWCOMPAT_ROOT_BOUND_WINDOW":"1","SWCOMPAT_X86_CPU_OUTCOME":"success",
+             "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS":"untrusted inherited value",
+             "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER":"untrusted folder",
+             "SWCOMPAT_SYNTHETIC_CPU_CANVAS":"1"}
+        require_scope(env,"darwin")
+        launch=root_launch_environment(env,Path("/test/prefix"))
+        self.assertEqual(launch["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"],
+                         "--disable-accelerated-2d-canvas")
+        self.assertNotIn("WEBVIEW2_BROWSER_EXECUTABLE_FOLDER",launch)
+        self.assertNotIn("SWCOMPAT_SYNTHETIC_CPU_CANVAS",launch)
+        self.assertNotIn("SWCOMPAT_ROOT_RENDER_PROFILE",launch)
+        for change in ({"SWCOMPAT_ROOT_BOUND_WINDOW":"0"},
+                       {"SWCOMPAT_X86_CPU_OUTCOME":"failure"},
+                       {"SWCOMPAT_ROOT_RENDER_PROFILE":"arbitrary"}):
+            with self.assertRaises(ValueError):
+                require_scope({**env,**change},"darwin")
+        base=root_launch_environment({**env,"SWCOMPAT_ROOT_RENDER_PROFILE":"dxmt"},Path("/test/prefix"))
+        self.assertNotIn("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",base)
+
     def test_component_digest_required(self):
         with tempfile.TemporaryDirectory() as temp:
             p = Path(temp)/"fixture.exe"
@@ -74,6 +96,11 @@ class MatchedRootTrialTests(unittest.TestCase):
                         launch.rindex("scripts.solidworks_matched_root_trial"))
         self.assertIn('test "$SWCOMPAT_NATIVE_OBSERVATION" = true', launch)
         self.assertIn("Get-AuthenticodeSignature", body)
+        self.assertLess(launch.index('test "$SWCOMPAT_X86_CPU_OUTCOME" = success'),
+                        launch.index("scripts.solidworks_private_media_fetch"))
+        self.assertIn("steps.integrated_x86_cpu.outcome",launch)
+        self.assertLess(body.index("python3 -m scripts.webview2_x86_control --cpu-canvas"),
+                        body.index("      - name: Verify staged synthetic root relay in matched prefix"))
         auth = body.split("      - name: Authenticate extracted official Installation Manager root",1)[1].split("      - uses: actions/upload-artifact",1)[0]
         self.assertLess(auth.index("Get-AuthenticodeSignature"), auth.index("manager_sha256=$digest"))
         self.assertIn("--require-root", auth)
