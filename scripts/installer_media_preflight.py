@@ -151,6 +151,43 @@ def analyze_pe(path: Path) -> dict:
         return {"format": "unreadable_or_invalid_pe"}
 
 
+def package_header(path: Path, extension: str) -> str:
+    """Bounded format screening only; no signature or MSI database validation."""
+    try:
+        with path.open("rb") as stream:
+            size = os.fstat(stream.fileno()).st_size
+            header = stream.read(512)
+            if extension == ".msi":
+                # Windows Installer databases ordinarily use Compound File
+                # Binary format. Matching CFB does not prove this is an MSI.
+                if len(header) < 512 or header[:8] != b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
+                    return "HEADER_MISMATCH"
+                major, order, sector, mini = struct.unpack_from("<HHHH", header, 26)
+                if (order != 0xfffe or mini != 6 or (major,sector) not in {(3,9),(4,12)}
+                        or size < 2*(1 << sector) or size % (1 << sector)):
+                    return "HEADER_MISMATCH"
+                return "HEADER_MATCH"
+            if extension != ".exe" or len(header)<64 or header[:2]!=b"MZ":
+                return "HEADER_MISMATCH"
+            offset = struct.unpack_from("<I", header, 60)[0]
+            if not 64 <= offset <= 1024*1024 or offset+26>size:
+                return "HEADER_MISMATCH"
+            stream.seek(offset)
+            pe = stream.read(26)
+            if len(pe)!=26 or pe[:4]!=b"PE\0\0":
+                return "HEADER_MISMATCH"
+            machine, sections = struct.unpack_from("<HH",pe,4)
+            optional = struct.unpack_from("<H",pe,20)[0]
+            magic = struct.unpack_from("<H",pe,24)[0]
+            if ((machine,magic) not in {(0x14c,0x10b),(0x8664,0x20b),(0xaa64,0x20b)}
+                    or not 1<=sections<=96 or optional<(96 if magic==0x10b else 112)
+                    or offset+24+optional+40*sections>size):
+                return "HEADER_MISMATCH"
+            return "HEADER_MATCH"
+    except (OSError, ValueError, struct.error):
+        return "UNREADABLE"
+
+
 def inventory(media: Path, *, max_files: int = MAX_FILES, max_entries: int = MAX_ENTRIES) -> dict:
     """Inventory a local installer executable or extracted directory without following symlinks."""
     if max_files < 1:
@@ -165,6 +202,8 @@ def inventory(media: Path, *, max_files: int = MAX_FILES, max_entries: int = MAX
         raise ValueError("Media must be a regular file or directory")
     count, skipped_symlinks = 0, 0
     public_names_found: set[str] = set()
+    public_names = {name for names in PACKAGE_GROUPS.values() for name in names}
+    headers = {name:Counter() for name in public_names}
     kinds: Counter[str] = Counter()
     root_setup = nested_setup = bootstrapper = incomplete = False
     setup_file: Path | None = None
@@ -208,9 +247,9 @@ def inventory(media: Path, *, max_files: int = MAX_FILES, max_entries: int = MAX
         kinds[extension if extension in (".exe", ".dll", ".msi", ".cab", ".xml", ".zip")
               else "other"] += 1
         name = current.name.casefold()
-        for filenames in PACKAGE_GROUPS.values():
-            if name in filenames:
-                public_names_found.add(name)
+        if name in public_names:
+            public_names_found.add(name)
+            headers[name][package_header(current,extension)] += 1
         if name == "setup.exe":
             if one_file or current.parent == media:
                 root_setup = True
@@ -256,7 +295,14 @@ def inventory(media: Path, *, max_files: int = MAX_FILES, max_entries: int = MAX
             component: {"observed": any(name in public_names_found for name in filenames),
                         "all_public_filenames_observed": all(name in public_names_found for name in filenames),
                         "observed_public_filenames": [name for name in filenames if name in public_names_found],
-                        "expected_public_filenames": list(filenames)}
+                        "expected_public_filenames": list(filenames),
+                        "header_screening": {
+                            name: {state:headers[name][state] for state in
+                                   ("HEADER_MATCH","HEADER_MISMATCH","UNREADABLE")}
+                            for name in filenames},
+                        "all_public_filenames_have_matching_header": all(
+                            headers[name]["HEADER_MATCH"]>0 for name in filenames),
+                        "header_screening_scope": "PARTIAL_SCAN" if incomplete else "SCANNED_REGULAR_FILES"}
             for component, filenames in PACKAGE_GROUPS.items()
         },
         "entrypoint_pe": ({"format": "ambiguous"} if setup_rank and entrypoint_counts[setup_rank] > 1 else
@@ -264,6 +310,7 @@ def inventory(media: Path, *, max_files: int = MAX_FILES, max_entries: int = MAX
         "interpretation": [
             "Read-only local media inventory; no SOLIDWORKS installation or compatibility test.",
             "Unobserved files might be downloaded later or omitted from partial media.",
+            "Package header matches are format hints only, not authenticity, validity or completeness.",
             "Use SOLIDWORKS Installation Manager; do not manually install component MSI files.",
             "PE imports are limited static indicators, not complete Windows API requirements.",
             "Report excludes paths, unknown file names, binary contents and licensing data.",
