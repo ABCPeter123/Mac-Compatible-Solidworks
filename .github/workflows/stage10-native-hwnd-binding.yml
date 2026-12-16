@@ -1,7 +1,7 @@
 name: Synthetic HWND to native window binding
 on:
   push:
-    branches: [experiment/stage10-bound-relay-evidence]
+    branches: [experiment/stage10-bound-relay-matched-msaa]
 permissions:
   contents: read
 jobs:
@@ -43,6 +43,10 @@ jobs:
         with:
           name: held-window-probe
           path: build
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/wiage-11.13-runtime.tar.gz
+          key: wiage-public-native-input-d0cea7ff492dd3801dfa26a2a7d5ed1331e60f65929318d17301a3ce9cbba56c
       - name: Build synthetic fixtures and pinned driver
         shell: bash
         run: |
@@ -54,7 +58,9 @@ jobs:
           brew install bison flex mingw-w64
           x86_64-w64-mingw32-g++ -O2 -static probes/synthetic_hwnd_binding.cpp -o build/synthetic_hwnd_binding.exe -luser32 -lgdi32
           ARCHIVE="$RUNNER_TEMP/wiage-11.13-runtime.tar.gz"
-          curl --fail --location --retry 3 --max-time 300 --output "$ARCHIVE" "https://github.com/dttdrv/mage/releases/download/preview-2026-08-02/wiage-runtime.tar.gz"
+          if [[ ! -f "$ARCHIVE" ]]; then
+            curl --fail --location --retry 3 --max-time 300 --output "$ARCHIVE" "https://github.com/dttdrv/mage/releases/download/preview-2026-08-02/wiage-runtime.tar.gz"
+          fi
           printf '%s  %s\n' d0cea7ff492dd3801dfa26a2a7d5ed1331e60f65929318d17301a3ce9cbba56c "$ARCHIVE" | shasum -a 256 -c -
           python3 -m scripts.wine_engine_archive --archive "$ARCHIVE"
           mkdir "$RUNNER_TEMP/owner-wine"
@@ -68,6 +74,7 @@ jobs:
           test "$(git -C "$src" rev-parse HEAD)" = f72bc6d08d6239b9c831454a8b3dca0251c0c1f3
           python3 scripts/patch_wiage_synthetic_hwnd_binding.py "$src"
           python3 scripts/patch_wiage_synthetic_child_identity.py "$src"
+          python3 -m scripts.patch_wiage_oleacc_pushbutton "$src"
           git -C "$src" diff --check
           export PATH="$(brew --prefix bison)/bin:$(brew --prefix flex)/bin:$PATH"
           export MACOSX_DEPLOYMENT_TARGET=26.0
@@ -80,7 +87,7 @@ jobs:
             --without-ffmpeg --without-krb5 --without-netapi --without-pcap --without-usb \
             --without-inotify --without-capi --without-v4l2 ac_cv_func_pipe2=no \
             >configure.log 2>&1 || { tail -80 configure.log; exit 1; }
-          make -j"$(sysctl -n hw.ncpu)" dlls/winemac.drv/winemac.so dlls/ntdll/ntdll.so >make.log 2>&1 || { tail -100 make.log; exit 1; }
+          make -j"$(sysctl -n hw.ncpu)" dlls/winemac.drv/winemac.so dlls/ntdll/ntdll.so dlls/oleacc/x86_64-windows/oleacc.dll >make.log 2>&1 || { tail -100 make.log; exit 1; }
           lipo dlls/winemac.drv/winemac.so -verify_arch x86_64
           target="$RUNNER_TEMP/owner-wine/wiage/lib/wine/x86_64-unix/winemac.so"
           test -f "$target" && test ! -L "$target"
@@ -104,6 +111,44 @@ jobs:
           test -x "$server"
           trap ' "$server" -k || true ' EXIT
           python3 -m swcompat --wine "$SWCOMPAT_WINE" --prefix "$WINEPREFIX" --logs-dir "$RUNNER_TEMP/synthetic-hwnd-logs" init --timeout 120 --skip-bootstrap-mono-gecko
+          # Initialize using the original engine provider, quiesce the exact
+          # disposable session, then install matched bytes in both locations.
+          "$server" -k
+          "$server" -w
+          export WINEDLLOVERRIDES="oleacc=b"
+          python3 - <<'PY'
+          import os, shutil
+          from pathlib import Path
+          root=Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
+          wine=Path(os.environ["SWCOMPAT_WINE"])
+          prefix=Path(os.environ["WINEPREFIX"])
+          if (wine.resolve()!=root/"owner-wine/wiage/bin/wine" or
+              prefix.is_symlink() or prefix.resolve()!=root/"synthetic-hwnd-prefix"):
+              raise ValueError("Unexpected disposable runtime")
+          source=root/"binding-obj/dlls/oleacc/x86_64-windows/oleacc.dll"
+          if source.is_symlink() or not source.is_file():
+              raise ValueError("Missing rebuilt provider")
+          data=source.read_bytes()
+          offset=int.from_bytes(data[60:64],"little")
+          if data[:2]!=b"MZ" or data[offset:offset+6]!=b"PE\0\0\x64\x86":
+              raise ValueError("Unexpected rebuilt provider architecture")
+          targets=(wine.parent.parent/"lib/wine/x86_64-windows/oleacc.dll",
+                   prefix/"drive_c/windows/system32/oleacc.dll")
+          for target in targets:
+              if (target.is_symlink() or not target.is_file() or
+                  target.with_suffix(".dll.swcompat-original").exists() or
+                  target.with_suffix(".dll.swcompat-new").exists() or target.read_bytes()==data):
+                  raise ValueError("Unexpected original provider")
+          for target in targets:
+              shutil.copy2(target,target.with_suffix(".dll.swcompat-original"))
+              staged=target.with_suffix(".dll.swcompat-new")
+              with staged.open("xb") as stream:
+                  stream.write(data)
+              os.replace(staged,target)
+              if target.read_bytes()!=data:
+                  raise ValueError("Matched provider installation failed")
+          print("SWCOMPAT_OLEACC_MATCHED_BYTES=PASS")
+          PY
           # Run both self-authored controls even if the first fails, retaining
           # each failure code and reusing only the marked disposable CI prefix.
           normal=0
@@ -112,4 +157,10 @@ jobs:
           python3 -m scripts.held_native_window_binding --timeout-root || long=$?
           echo "SWCOMPAT_BOUND_RELAY_NORMAL_EXIT=$normal"
           echo "SWCOMPAT_BOUND_RELAY_TIMEOUT_EXIT=$long"
+          for target in "$RUNNER_TEMP/owner-wine/wiage/lib/wine/x86_64-windows/oleacc.dll" "$WINEPREFIX/drive_c/windows/system32/oleacc.dll"; do
+            cmp "$RUNNER_TEMP/binding-obj/dlls/oleacc/x86_64-windows/oleacc.dll" "$target"
+            test -f "$target.swcompat-original" && test ! -L "$target.swcompat-original"
+            if cmp -s "$target" "$target.swcompat-original"; then exit 1; fi
+          done
+          echo "SWCOMPAT_OLEACC_FINAL_MATCHED_BYTES=PASS"
           test "$normal" = 0 && test "$long" = 0
