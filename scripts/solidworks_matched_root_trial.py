@@ -181,7 +181,9 @@ def run(env):
                                         cleanup_fn=_terminate_private_setup_wineserver, require_census=True,
                                         manager_diagnostics=True, late_capture=True, require_modules=True,
                                         binding=binding)
-            if bound and report.get("native_window_binding")!="VERIFIED":
+            if bound and (report.get("native_window_binding")!="VERIFIED" or
+                          (report.get("identity")=="PASS" and
+                           "live_root_browser_descendant" not in report.get("owner_module_families",{}))):
                 report["identity"]="NOT_VERIFIED"
     finally:
         if report is None or report.get("cleanup") != "PREFIX_REAPED":
