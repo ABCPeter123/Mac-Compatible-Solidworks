@@ -1,5 +1,5 @@
 import unittest
-from scripts.held_native_window_binding import bound_id, peer_events, parse_event, fence_events
+from scripts.held_native_window_binding import bound_id, peer_events, parse_event, fence_events, evidence_mismatches
 
 class HeldBindingTests(unittest.TestCase):
     def test_exact_owner_and_handle(self):
@@ -53,3 +53,12 @@ class FenceTests(unittest.TestCase):
         for row in (b"1,TICK,1,0\n",b"1,FENCE,0,0\n",b"1,FENCE,1,1\n",b"1,ADD,0,1\n"):
             with self.assertRaises(ValueError):
                 parse_event(row)
+
+class EvidenceTests(unittest.TestCase):
+    def test_exact_evidence_not_weakened(self):
+        expected={"census":{"examined":2,"mapped":2,"pushbuttons":1,"enabled":1},
+                  "root_exit":"ZERO","cleanup":"PREFIX_REAPED"}
+        self.assertEqual(evidence_mismatches(expected,expected),())
+        for field,value in (("census",None),("census",{"examined":2,"mapped":1,"pushbuttons":1,"enabled":1}),
+                            ("root_exit","TIMEOUT"),("cleanup","UNVERIFIED")):
+            self.assertEqual(evidence_mismatches({**expected,field:value},expected),(field,))
