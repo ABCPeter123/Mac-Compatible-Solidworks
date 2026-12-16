@@ -192,3 +192,51 @@ class PrivateRelayTests(unittest.TestCase):
                 self.assertEqual(result["identity"], "NOT_VERIFIED")
                 self.assertNotIn("sample_geometry", result)
                 self.assertNotIn("owner_module_families", result)
+
+class BoundRelayTests(unittest.TestCase):
+    def trial(self, *, binding=True, resolved=654, revalidated=True, finished=True,
+              clean=True, packet=b"SWCOMPAT_SYNTHETIC_HELD_WINDOW=321,42",
+              first=b"SWCOMPAT_SYNTHETIC_HELD_RECHECK=PASS",
+              capture=b"SWCOMPAT_OWNER_LATE_CAPTURE=INTERIOR_VARIATION,INTERIOR_VARIATION,FRAME_CHANGED,BOUND_WINDOW\n"):
+        from unittest.mock import Mock
+        adapter=Mock() if binding else None
+        if adapter is not None:
+            adapter.resolve.return_value=resolved
+            adapter.revalidate.return_value=revalidated
+            adapter.finish.return_value=finished
+        prefix=b"SWCOMPAT_PRIVATE_ROOT=STARTED\n"+packet+b"\n"
+        tail=b"SWCOMPAT_PRIVATE_CENSUS=2,2,1,1\nSWCOMPAT_PRIVATE_IDENTITY=PASS\nSWCOMPAT_PRIVATE_ROOT_EXIT=ZERO\n"
+        code=("import sys\nout=sys.stdout.buffer\nout.write("+repr(prefix)+");out.flush()\n"
+              "if sys.stdin.buffer.read(1)!=b'A':sys.exit(3)\n"
+              "out.write("+repr(first+b"\n")+");out.flush()\n"
+              "if sys.stdin.buffer.read(1)!=b'B':sys.exit(4)\n"
+              "out.write("+repr(tail)+");out.flush()\n")
+        with subprocess.Popen([sys.executable,"-c",code],stdin=subprocess.PIPE,stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL) as p, \
+             patch("scripts.private_root_native_relay.subprocess.run",return_value=subprocess.CompletedProcess([],0,stdout=capture)) as run, \
+             patch("scripts.private_root_native_relay.finish_disposable_trial",return_value=clean):
+            result=observe_and_finish(p,Path("observer"),Path("wine"),Path("prefix"),{},timeout=3,
+                                      require_census=True,late_capture=True,binding=adapter)
+            if run.called:
+                self.assertEqual(run.call_args.kwargs["input"],b"321,654\n")
+            return result,run.call_count
+    def test_bound_relay_accepts_full_transaction(self):
+        result,calls=self.trial()
+        self.assertEqual(calls,1)
+        self.assertEqual(result["identity"],"PASS")
+        self.assertEqual(result["native_window_binding"],"VERIFIED")
+        self.assertEqual(result["census"]["enabled"],1)
+    def test_unrequested_or_invalid_held_identity_never_captures(self):
+        for options in (dict(binding=False),dict(resolved=None),
+                        dict(packet=b"SWCOMPAT_SYNTHETIC_HELD_WINDOW=321,18446744073709551616")):
+            result,calls=self.trial(**options)
+            self.assertEqual(calls,0)
+            self.assertEqual(result["identity"],"NOT_VERIFIED")
+    def test_failed_fence_recheck_and_cleanup_strip_all_evidence(self):
+        for options in (dict(revalidated=False),dict(finished=False),dict(clean=False),
+                        dict(first=b"SWCOMPAT_PRIVATE_IDENTITY=FAIL"),
+                        dict(capture=b"SWCOMPAT_OWNER_LATE_CAPTURE=INTERIOR_VARIATION,INTERIOR_VARIATION,FRAME_CHANGED,UNAMBIGUOUS\n")):
+            result,_=self.trial(**options)
+            self.assertEqual(result["identity"],"NOT_VERIFIED")
+            for field in ("native_window_binding","census","initial_observation","late_observation"):
+                self.assertNotIn(field,result)
