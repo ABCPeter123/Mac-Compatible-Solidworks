@@ -15,6 +15,48 @@ from scripts.private_root_native_relay import observe_and_finish
 from scripts.netfx481_trial import validate_prefix
 from scripts.pinned_prefix_cleanup import quiesce_pinned_clr_prefix, quiesce_pinned_prefix
 
+BOUND_PUBLIC = "refs/heads/experiment/stage10-bound-matched-integration"
+AUTHENTIC = "refs/heads/experiment/stage10-authentic-integrated"
+
+def bound_controls(wine,prefix,fixture,observer,env):
+    from scripts.launch_native_window_binding import binding_session
+    from scripts.held_native_window_binding import FixtureBinding, oracle
+    base_env={**env,"SWCOMPAT_ROOT_MSAA_CENSUS":"1","SWCOMPAT_ROOT_MANAGER":"1"}
+    for key in ("SWCOMPAT_ROOT_BOUND_WINDOW","SWCOMPAT_SYNTHETIC_HWND_BINDING",
+                "SWCOMPAT_SYNTHETIC_TITLE_FREE","SWCOMPAT_SYNTHETIC_BINDING_SOCKET",
+                "SWCOMPAT_SYNTHETIC_BOUND_CAPTURE","SWCOMPAT_SYNTHETIC_BOUND_REQUIRE_COMPETITOR",
+                "SWCOMPAT_ROOT_MODULE_CENSUS"):
+        base_env.pop(key,None)
+    for mode,name,timeout_root,single in (
+        ("--owner-private-staged-held-native-control","PERSISTENT",False,False),
+        ("--owner-private-staged-held-native-timeout","TIMEOUT",True,False),
+        ("--owner-private-staged-held-native-single","SINGLE",False,True)):
+        if oracle(base_env) is not None or not quiesce_pinned_prefix(wine,prefix):
+            raise SystemExit("Bound pre-control scope failed")
+        selected={**base_env}
+        if timeout_root:
+            selected["SWCOMPAT_ROOT_MODULE_CENSUS"]="1"
+        with binding_session(selected,observer) as (scoped,adapter):
+            binding=FixtureBinding(adapter,selected,timeout_root,single)
+            p=subprocess.Popen([str(wine),str(fixture),mode],cwd=prefix,env=scoped,
+                stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+                start_new_session=True,bufsize=0)
+            result=observe_and_finish(p,observer,wine,prefix,scoped,timeout=90,
+                cleanup_fn=quiesce_pinned_prefix,require_census=True,
+                require_modules=timeout_root,late_capture=True,binding=binding)
+            expected={"root_started":True,"identity":"PASS","native_window_binding":"VERIFIED",
+                      "observation":"INTERIOR_VARIATION","initial_observation":"INTERIOR_VARIATION",
+                      "late_observation":"INTERIOR_VARIATION","sample_geometry":"FRAME_CHANGED",
+                      "late_uniqueness":"BOUND_WINDOW","root_exit":"TIMEOUT" if timeout_root else "ZERO",
+                      "cleanup":"PREFIX_REAPED","census":{"examined":2,"mapped":2,"pushbuttons":1,"enabled":1}}
+            print("SWCOMPAT_MATCHED_BOUND_"+name+" "+str(result),flush=True)
+            if (any(result.get(k)!=v for k,v in expected.items()) or adapter.errors or
+                (timeout_root and result.get("owner_module_families",{}).get("status")!="OBSERVED") or
+                oracle(selected) is not None):
+                raise SystemExit("Matched bound root control failed")
+            print("SWCOMPAT_MATCHED_BOUND_"+name+"=PASS",flush=True)
+
+
 
 def prepare_control_prefix(wine, prefix):
     # Before the installer marker exists, prove the canonical CLR prefix
@@ -32,6 +74,7 @@ def main():
     scope = (os.environ.get("GITHUB_EVENT_NAME"), os.environ.get("GITHUB_REF"))
     if (os.environ.get("GITHUB_REPOSITORY") != "ABCPeter123/Mac-Compatible-Solidworks" or
             scope not in {
+                ("push", BOUND_PUBLIC),
                 ("push", "refs/heads/experiment/stage10-matched-root-integration"),
                 ("push", "refs/heads/experiment/stage10-matched-msaa-integration"),
                 ("push", "refs/heads/experiment/stage10-authentic-integrated"),
@@ -39,6 +82,7 @@ def main():
             }):
         raise SystemExit("Matched synthetic root control scope rejected")
     census_requested = scope[1] in {
+        BOUND_PUBLIC,
         "refs/heads/experiment/stage10-matched-msaa-integration",
         "refs/heads/experiment/stage10-authentic-integrated",
     }
@@ -55,7 +99,11 @@ def main():
     env.pop("SWCOMPAT_ROOT_MSAA_CENSUS", None)
     env.pop("SWCOMPAT_ROOT_MANAGER", None)
     env.pop("SWCOMPAT_ROOT_MODULE_CENSUS", None)
-    manager_requested = scope[1] == "refs/heads/experiment/stage10-authentic-integrated"
+    for key in ("SWCOMPAT_ROOT_BOUND_WINDOW","SWCOMPAT_SYNTHETIC_HWND_BINDING",
+                "SWCOMPAT_SYNTHETIC_TITLE_FREE","SWCOMPAT_SYNTHETIC_BINDING_SOCKET",
+                "SWCOMPAT_SYNTHETIC_BOUND_CAPTURE","SWCOMPAT_SYNTHETIC_BOUND_REQUIRE_COMPETITOR"):
+        env.pop(key,None)
+    manager_requested = scope[1] in {AUTHENTIC, BOUND_PUBLIC}
     if manager_requested:
         env["SWCOMPAT_ROOT_MANAGER"] = "1"
     if census_requested:
@@ -170,6 +218,8 @@ def main():
                               "early_exit": early}:
                     raise SystemExit("Manager early exit transport control failed")
                 print("SWCOMPAT_MANAGER_EXIT_CONTROL_" + early + "=PASS", flush=True)
+        if scope[1] in {BOUND_PUBLIC,AUTHENTIC}:
+            bound_controls(wine,prefix,fixture,observer,env)
     finally:
         if staged is not None:
             staged.unlink()
