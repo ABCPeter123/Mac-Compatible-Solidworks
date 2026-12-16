@@ -214,7 +214,8 @@ def run(env):
                                         binding=binding)
             if bound and (report.get("native_window_binding")!="VERIFIED" or
                           (report.get("identity")=="PASS" and
-                           "live_root_browser_descendant" not in report.get("owner_module_families",{}))):
+                           not {"live_root_browser_descendant","browser_host_window"}.issubset(
+                                report.get("owner_module_families",{})))):
                 report["identity"]="NOT_VERIFIED"
     finally:
         if report is None or report.get("cleanup") != "PREFIX_REAPED":

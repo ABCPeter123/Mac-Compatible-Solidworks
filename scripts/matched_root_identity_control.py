@@ -52,7 +52,8 @@ def bound_controls(wine,prefix,fixture,observer,env):
             print("SWCOMPAT_MATCHED_BOUND_"+name+" "+str(result),flush=True)
             if (any(result.get(k)!=v for k,v in expected.items()) or adapter.errors or
                 (timeout_root and (result.get("owner_module_families",{}).get("status")!="OBSERVED" or
-                 result.get("owner_module_families",{}).get("live_root_browser_descendant")!="NOT_OBSERVED")) or
+                 result.get("owner_module_families",{}).get("live_root_browser_descendant")!="NOT_OBSERVED" or
+                  result.get("owner_module_families",{}).get("browser_host_window")!="NOT_OBSERVED")) or
                 oracle(selected) is not None):
                 raise SystemExit("Matched bound root control failed")
             print("SWCOMPAT_MATCHED_BOUND_"+name+"=PASS",flush=True)

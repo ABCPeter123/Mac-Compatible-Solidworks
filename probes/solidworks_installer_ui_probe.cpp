@@ -1024,7 +1024,8 @@ static bool browser_child_class(HWND hwnd, bool &readable) {
         !std::wcscmp(name,L"Chrome_WidgetWin_1") ||
         !std::wcscmp(name,L"Chrome_RenderWidgetHostHWND"));
 }
-static const char *browser_host_window(HANDLE root, HWND window, HANDLE owner) {
+static const char *browser_host_window(HANDLE root, HWND window, HANDLE owner,
+                                       const wchar_t *family = L"msedgewebview2.exe") {
     ChainNode anchor={}, held={};
     DWORD pid=0;
     if (!read_chain_node(root,anchor) || !read_chain_node(owner,held) ||
@@ -1046,7 +1047,7 @@ static const char *browser_host_window(HANDLE root, HWND window, HANDLE owner) {
             uncertain=true; continue;
         }
         if (child_pid!=held.pid && std::strcmp(browser_descendant_snapshot(
-                root,L"msedgewebview2.exe",child_pid),"OBSERVED")) {
+                root,family,child_pid),"OBSERVED")) {
             uncertain=true; continue;
         }
         const bool shown=IsWindowVisible(child)!=FALSE;
@@ -1063,6 +1064,81 @@ static const char *browser_host_window(HANDLE root, HWND window, HANDLE owner) {
         final_owner.pid!=held.pid || final_owner.created!=held.created ||
         !GetWindowThreadProcessId(window,&pid) || pid!=held.pid) return "UNAVAILABLE";
     return visible?"VISIBLE_CLASS":uncertain?"UNAVAILABLE":hidden?"HIDDEN_CLASS":"NOT_OBSERVED";
+}
+// Only self-authored processes use this cross-process fixture. The supplied
+// parent must belong to the launching process, never an arbitrary HWND.
+static int browser_host_child_fixture(const wchar_t *argument) {
+    wchar_t *end=nullptr;
+    const unsigned long long value=std::wcstoull(argument,&end,10);
+    if (!value || !end || *end || static_cast<uintptr_t>(value)!=value) return 1;
+    HWND parent=reinterpret_cast<HWND>(static_cast<uintptr_t>(value));
+    DWORD parent_pid=0;
+    if (!GetWindowThreadProcessId(parent,&parent_pid) ||
+        !child_parent_link(GetCurrentProcessId(),parent_pid)) return 1;
+    WNDCLASSW wc={};
+    wc.lpfnWndProc=DefWindowProcW;
+    wc.hInstance=GetModuleHandleW(nullptr);
+    wc.lpszClassName=L"Chrome_RenderWidgetHostHWND";
+    if (!RegisterClassW(&wc)) return 1;
+    HWND child=CreateWindowW(wc.lpszClassName,L"",WS_CHILD|WS_VISIBLE,
+        5,5,100,100,parent,nullptr,wc.hInstance,nullptr);
+    if (!child) return 1;
+    const ULONGLONG deadline=GetTickCount64()+5000;
+    while (GetTickCount64()<deadline) {
+        MSG msg={};
+        while (PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) {
+            TranslateMessage(&msg); DispatchMessageW(&msg);
+        }
+        Sleep(20);
+    }
+    DestroyWindow(child);
+    return 0;
+}
+static void pump_browser_fixture_messages() {
+    MSG msg={};
+    while (PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) {
+        TranslateMessage(&msg); DispatchMessageW(&msg);
+    }
+}
+static bool cross_process_browser_host_control(HWND parent) {
+    wchar_t executable[32768]={};
+    DWORD length=GetModuleFileNameW(nullptr,executable,32768);
+    if (!length || length>=32768) return false;
+    const wchar_t *family=std::wcsrchr(executable,L'\\');
+    family=family?family+1:executable;
+    std::wstring command=L"\""+std::wstring(executable)+L"\" --browser-host-child-fixture "+
+        std::to_wstring(static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(parent)));
+    STARTUPINFOW startup={}; startup.cb=sizeof(startup);
+    PROCESS_INFORMATION child={};
+    if (!CreateProcessW(executable,&command[0],nullptr,nullptr,FALSE,0,nullptr,nullptr,&startup,&child))
+        return false;
+    CloseHandle(child.hThread);
+    HANDLE self=GetCurrentProcess();
+    bool observed=false, rejected=false;
+    const ULONGLONG deadline=GetTickCount64()+8000;
+    while (GetTickCount64()<deadline && WaitForSingleObject(child.hProcess,0)==WAIT_TIMEOUT) {
+        pump_browser_fixture_messages();
+        if (!observed && !std::strcmp(browser_host_window(self,parent,self,family),"VISIBLE_CLASS")) {
+            observed=true;
+            rejected=!std::strcmp(browser_host_window(self,parent,self,L"SWCompatWrongFamily.exe"),"UNAVAILABLE")
+                && !std::strcmp(browser_host_window(self,parent,child.hProcess,family),"UNAVAILABLE");
+        }
+        Sleep(20);
+    }
+    bool stopped=WaitForSingleObject(child.hProcess,0)==WAIT_OBJECT_0;
+    DWORD code=1;
+    if (stopped) GetExitCodeProcess(child.hProcess,&code);
+    else {
+        // Only terminate the fixture this control created, on a failed deadline.
+        TerminateProcess(child.hProcess,1);
+        WaitForSingleObject(child.hProcess,2000);
+    }
+    CloseHandle(child.hProcess);
+    pump_browser_fixture_messages();
+    const bool absent=!std::strcmp(browser_host_window(self,parent,self,family),"NOT_OBSERVED");
+    if (observed&&rejected&&stopped&&code==0&&absent)
+        puts("SWCOMPAT_BROWSER_HOST_CROSS_PROCESS_CONTROL=PASS");
+    return observed&&rejected&&stopped&&code==0&&absent;
 }
 static int browser_host_window_control() {
     WNDCLASSW wc={};
@@ -1088,6 +1164,7 @@ static int browser_host_window_control() {
     ok=ok&&!std::strcmp(browser_host_window(self,parent,self),"VISIBLE_CLASS");
     if (child) DestroyWindow(child);
     ok=ok&&!std::strcmp(browser_host_window(self,parent,self),"NOT_OBSERVED");
+    ok=ok&&cross_process_browser_host_control(parent);
     DestroyWindow(decoy);
     DestroyWindow(parent);
     if (ok) puts("SWCOMPAT_BROWSER_HOST_WINDOW_CONTROL=PASS");
@@ -1365,6 +1442,8 @@ static int private_root_launch(int control) {
 }
 
 int wmain(int argc, wchar_t **argv) {
+    if (argc == 3 && std::wcscmp(argv[1],L"--browser-host-child-fixture")==0)
+        return browser_host_child_fixture(argv[2]);
     if (argc == 2 && std::wcscmp(argv[1],L"--browser-host-window-control")==0)
         return browser_host_window_control();
     if (argc == 2 && std::wcscmp(argv[1],L"--browser-descendant-control")==0)
