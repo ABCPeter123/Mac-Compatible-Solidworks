@@ -93,7 +93,14 @@ def analyze_pe(path: Path) -> dict:
             "api_families": [],
             "other_imported_dll_count": 0,
         }
+        if data_dirs > end_opt:
+            return {"format": "invalid_pe"}
+        directory_count = _u32(data, data_dirs - 4)
+        if directory_count < 2:
+            result["import_table_readable"] = directory_count <= (end_opt - data_dirs) // 8
+            return result
         if data_dirs + 16 > end_opt:
+            result["import_table_readable"] = False
             return result
         import_rva, import_size = _u32(data, data_dirs + 8), _u32(data, data_dirs + 12)
         sections = []
@@ -104,48 +111,54 @@ def analyze_pe(path: Path) -> dict:
             sections.append((_u32(data, section + 12), _u32(data, section + 8),
                              _u32(data, section + 20), _u32(data, section + 16)))
 
-        def offset(rva: int) -> int | None:
+        def raw_span(rva: int) -> tuple[int, int] | None:
+            matches = []
             for va, virtual_size, raw, raw_size in sections:
                 if va <= rva < va + max(virtual_size, raw_size):
                     delta = rva - va
                     if delta >= raw_size:
                         return None
                     position = raw + delta
-                    return position if position < len(data) else None
-            return None
+                    limit = min(raw + raw_size, len(data))
+                    if position >= limit:
+                        return None
+                    matches.append((position, limit))
+            return matches[0] if len(matches) == 1 else None
 
-        if not import_rva or not import_size:
-            return result
-        start = offset(import_rva)
-        if start is None:
-            result["import_table_readable"] = False
+        if not import_rva and not import_size:
+            result["import_table_readable"] = True
             return result
         families = set()
         other = 0
-        for i in range(min(512, import_size // 20)):
-            desc = start + i * 20
-            if desc + 20 > len(data):
-                result["import_table_readable"] = False
+        terminated = False
+        valid = bool(import_rva and import_size >= 20)
+        for i in range(min(512, import_size // 20) if valid else 0):
+            span = raw_span(import_rva + i * 20)
+            if span is None or span[0] + 20 > span[1]:
+                valid = False
                 break
+            desc = span[0]
             if data[desc:desc + 20] == b"\x00" * 20:
+                terminated = True
                 break
-            name_offset = offset(_u32(data, desc + 12))
-            if name_offset is None:
-                other += 1
-                continue
-            terminator = data.find(b"\x00", name_offset, min(name_offset + 128, len(data)))
-            if terminator == -1:
-                other += 1
-                continue
-            name = data[name_offset:terminator].decode("ascii", errors="replace").casefold()
-            family = API_FAMILIES.get(name)
+            name = raw_span(_u32(data, desc + 12))
+            if name is None:
+                valid = False
+                break
+            name_offset, name_limit = name
+            terminator = data.find(b"\x00", name_offset, min(name_offset + 128, name_limit))
+            if terminator <= name_offset:
+                valid = False
+                break
+            dll = data[name_offset:terminator].decode("ascii", errors="replace").casefold()
+            family = API_FAMILIES.get(dll)
             if family:
                 families.add(family)
             else:
                 other += 1
         result["api_families"] = sorted(families)
         result["other_imported_dll_count"] = other
-        result.setdefault("import_table_readable", True)
+        result["import_table_readable"] = valid and terminated
         return result
     except (OSError, ValueError, struct.error):
         return {"format": "unreadable_or_invalid_pe"}
@@ -305,7 +318,8 @@ def inventory(media: Path, *, max_files: int = MAX_FILES, max_entries: int = MAX
                         "header_screening_scope": "PARTIAL_SCAN" if incomplete else "SCANNED_REGULAR_FILES"}
             for component, filenames in PACKAGE_GROUPS.items()
         },
-        "entrypoint_pe": ({"format": "ambiguous"} if setup_rank and entrypoint_counts[setup_rank] > 1 else
+        "entrypoint_pe": ({"format": "incomplete_scan"} if incomplete else
+                          {"format": "ambiguous"} if setup_rank and entrypoint_counts[setup_rank] > 1 else
                           analyze_pe(setup_file) if setup_file else {"format": "not_observed"}),
         "interpretation": [
             "Read-only local media inventory; no SOLIDWORKS installation or compatibility test.",

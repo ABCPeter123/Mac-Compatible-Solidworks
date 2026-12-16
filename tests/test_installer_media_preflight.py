@@ -248,6 +248,46 @@ class InstallerMediaPreflightTests(unittest.TestCase):
             self.assertTrue(result["scan_incomplete"])
             self.assertEqual(result["entrypoint_selection_status"], "INCOMPLETE_SCAN")
             self.assertEqual(result["entrypoint_counts"]["root_setup"], 1)
+            self.assertEqual(result["entrypoint_pe"], {"format": "incomplete_scan"})
+
+    def test_import_directory_requires_terminator_and_bounded_names(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "setup.exe"
+            synthetic_pe(path)
+            self.assertTrue(analyze_pe(path)["import_table_readable"])
+            original = bytearray(path.read_bytes())
+            # Directory lists only three nonzero descriptors, omitting terminator.
+            data = bytearray(original)
+            struct.pack_into("<I", data, 0x98 + 112 + 12, 60)
+            path.write_bytes(data)
+            self.assertFalse(analyze_pe(path)["import_table_readable"])
+            # A name at the last raw section byte cannot borrow the next byte.
+            data = bytearray(original)
+            struct.pack_into("<I", data, 0x400 + 12, 0x13ff)
+            data[0x7ff] = ord("X")
+            data.extend(b"\x00")
+            path.write_bytes(data)
+            self.assertFalse(analyze_pe(path)["import_table_readable"])
+
+    def test_import_descriptor_cannot_cross_section_boundary(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "setup.exe"
+            synthetic_pe(path)
+            data = bytearray(path.read_bytes())
+            struct.pack_into("<II", data, 0x98 + 112 + 8, 0x13f8, 40)
+            path.write_bytes(data)
+            self.assertFalse(analyze_pe(path)["import_table_readable"])
+
+    def test_import_directory_count_is_respected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "setup.exe"
+            synthetic_pe(path)
+            data = bytearray(path.read_bytes())
+            struct.pack_into("<I", data, 0x98 + 108, 1)
+            path.write_bytes(data)
+            result = analyze_pe(path)
+            self.assertTrue(result["import_table_readable"])
+            self.assertEqual(result["api_families"], [])
 
     def test_package_header_screening_distinguishes_names_and_formats(self):
         with tempfile.TemporaryDirectory() as temp:
