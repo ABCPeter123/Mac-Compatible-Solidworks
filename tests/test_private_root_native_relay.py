@@ -270,3 +270,19 @@ class LaunchBindingTests(unittest.TestCase):
             self.assertTrue(adapter.finish(321,42,654,"TIMEOUT",time.monotonic()+3))
             self.assertFalse(adapter.finish(321,42,654,"NONZERO",time.monotonic()+3))
             self.assertFalse(adapter.finish(322,42,654,"TIMEOUT",time.monotonic()+3))
+
+
+class BrowserDescendantPacketTests(unittest.TestCase):
+    def test_fixed_categories_and_legacy_packets(self):
+        from scripts.private_root_native_relay import parse_modules
+        for status in ("OBSERVED","NOT_OBSERVED","UNAVAILABLE"):
+            report=parse_modules(b"SWCOMPAT_PRIVATE_MODULES=1,ROOT_BROWSER="+status.encode())
+            self.assertTrue(report["webview2_loader"])
+            self.assertEqual(report["live_root_browser_descendant"],status)
+        self.assertEqual(parse_modules(b"SWCOMPAT_PRIVATE_MODULES=UNAVAILABLE,ROOT_BROWSER=OBSERVED"),
+                         {"status":"UNAVAILABLE","live_root_browser_descendant":"OBSERVED"})
+        self.assertNotIn("live_root_browser_descendant",parse_modules(b"SWCOMPAT_PRIVATE_MODULES=1"))
+        for suffix in (b"123",b"OBSERVED,PID=123",b"OBSERVED\n",b"ABSENT",b""):
+            with self.subTest(suffix=suffix):
+                with self.assertRaises(ValueError):
+                    parse_modules(b"SWCOMPAT_PRIVATE_MODULES=1,ROOT_BROWSER="+suffix)
