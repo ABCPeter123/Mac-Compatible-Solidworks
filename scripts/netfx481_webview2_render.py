@@ -122,10 +122,20 @@ def compositor_evidence(log: str) -> dict:
         if total<=128 and foreign<=total and visible<=foreign and nested<=foreign and chrome<=total and empty<=total:
             topology = dict(total=total, foreign=foreign, visible_foreign=visible,
                             chrome=chrome, nested_foreign=nested, empty=empty, truncated=bool(truncated))
+    exact_visibility = None
+    exact_rows = re.findall(r"^SWCOMPAT_WV2_HOST_EXACT_VISIBILITY=(\d{1,3}),(\d{1,3}),(\d{1,3}),(\d{1,3}),(\d{1,3}),([01])\r?$", log, re.M)
+    if len(exact_rows)==1 and topology is not None:
+        total, visible, self_hidden, ancestor_hidden, unknown, incomplete = map(int, exact_rows[0])
+        if (total<=topology["chrome"] and total==visible+self_hidden+ancestor_hidden+unknown
+                and (not topology["truncated"] or incomplete)):
+            exact_visibility = dict(total=total, visible=visible, self_style_unset=self_hidden,
+                                    ancestor_visibility=ancestor_hidden, unknown=unknown,
+                                    incomplete=bool(incomplete))
     timers = re.findall(r"^SWCOMPAT_WV2_HOST_JS_TIMERS=(TICKED|NOT_VERIFIED)\r?$", log, re.M)
     observed = set(re.findall(r"SWCOMPAT_DCOMP_API=([A-Z0-9_]+)\.", log))
     dxgi_observed = set(re.findall(r"SWCOMPAT_DXGI_API=([A-Z0-9_]+)\.", log))
     return {"window_topology": topology,
+            "exact_browser_visibility": exact_visibility,
             "javascript_timers": timers[0] if len(timers)==1 else "UNKNOWN",
             "dcomp_calls": [key for key in DCOMP_EVENTS if key in observed],
             "dxgi_calls": [key for key in DXGI_EVENTS if key in dxgi_observed],

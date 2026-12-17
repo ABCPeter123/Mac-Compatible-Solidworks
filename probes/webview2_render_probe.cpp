@@ -341,7 +341,17 @@ struct Topology {
     HWND root;
     unsigned total=0, foreign=0, visible_foreign=0, chrome=0, nested=0, empty=0;
     bool truncated=false;
+    unsigned exact=0, exact_visible=0, exact_self_hidden=0, exact_ancestor_hidden=0;
+    unsigned exact_unknown=0;
+    bool class_unreadable=false;
 };
+static bool topology_visible_style(HWND child, bool &shown) {
+    SetLastError(ERROR_SUCCESS);
+    const LONG_PTR style=GetWindowLongPtrW(child,GWL_STYLE);
+    if (!style && GetLastError()!=ERROR_SUCCESS) return false;
+    shown=(style & WS_VISIBLE)!=0;
+    return true;
+}
 static BOOL CALLBACK topology_child(HWND child, LPARAM data) {
     auto &t=*reinterpret_cast<Topology*>(data);
     if(t.total>=128){t.truncated=true;return FALSE;}
@@ -354,7 +364,30 @@ static BOOL CALLBACK topology_child(HWND child, LPARAM data) {
         if(GetAncestor(child,GA_PARENT)!=t.root)++t.nested;
     }
     wchar_t name[128]={};
-    if(GetClassNameW(child,name,128)>0 && wcsncmp(name,L"Chrome_",7)==0)++t.chrome;
+    const int n=GetClassNameW(child,name,128);
+    if(n>0 && wcsncmp(name,L"Chrome_",7)==0)++t.chrome;
+    if(n<=0 || n>=127) t.class_unreadable=true;
+    else if(!wcscmp(name,L"Chrome_WidgetWin_0") ||
+            !wcscmp(name,L"Chrome_WidgetWin_1") ||
+            !wcscmp(name,L"Chrome_RenderWidgetHostHWND")){
+        ++t.exact;
+        const bool visible=IsWindowVisible(child)!=FALSE;
+        bool style=false, again=false;
+        const bool style_ok=topology_visible_style(child,style);
+        wchar_t check[128]={};
+        DWORD check_pid=0;
+        const int checked=GetClassNameW(child,check,128);
+        if(!pid || !IsChild(t.root,child) ||
+           !GetWindowThreadProcessId(child,&check_pid) || check_pid!=pid ||
+           checked!=n || wcscmp(check,name) ||
+           visible!=(IsWindowVisible(child)!=FALSE)){
+            ++t.exact_unknown;
+        } else if(visible) ++t.exact_visible;
+        else if(!style_ok || !topology_visible_style(child,again) || style!=again)
+            ++t.exact_unknown;
+        else if(style) ++t.exact_ancestor_hidden;
+        else ++t.exact_self_hidden;
+    }
     RECT rect={};
     if(!GetClientRect(child,&rect)||rect.right<=rect.left||rect.bottom<=rect.top)++t.empty;
     return TRUE;
@@ -364,6 +397,11 @@ static void record_topology(HWND root) {
     EnumChildWindows(root,topology_child,reinterpret_cast<LPARAM>(&t));
     printf("SWCOMPAT_WV2_HOST_TOPOLOGY=%u,%u,%u,%u,%u,%u,%u\n",
         t.total,t.foreign,t.visible_foreign,t.chrome,t.nested,t.empty,t.truncated?1u:0u);
+    // Same class allowlist and style categories as the private root observer,
+    // but synthetic ancestry only; do not imply genuine process authentication.
+    printf("SWCOMPAT_WV2_HOST_EXACT_VISIBILITY=%u,%u,%u,%u,%u,%u\n",
+        t.exact,t.exact_visible,t.exact_self_hidden,t.exact_ancestor_hidden,
+        t.exact_unknown,(t.truncated||t.class_unreadable)?1u:0u);
     fflush(stdout);
 }
 

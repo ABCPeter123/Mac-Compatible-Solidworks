@@ -1,0 +1,21 @@
+name: Stage 10 synthetic exact browser visibility source preflight
+on:
+  push:
+    branches: [experiment/stage10-synthetic-visibility-comparison]
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate bounded synthetic visibility reporting and existing render gates
+        run: |
+          python3 -m unittest discover -s tests -p 'test_netfx481_webview2_render.py' -v
+          python3 -m unittest discover -s tests -p 'test_webview2_render_report.py' -v
+          python3 -m unittest discover -s tests -p 'test_webview2_render_gate.py' -v
+          python3 -m unittest discover -s tests -p 'test_webview2_x86_control.py' -v

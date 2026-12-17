@@ -63,6 +63,25 @@ class SamePrefixRenderTests(unittest.TestCase):
         self.assertIsNone(compositor_evidence(log+log)["window_topology"])
         self.assertIsNone(compositor_evidence("SWCOMPAT_WV2_HOST_TOPOLOGY=1,2,0,0,0,0,0\n")["window_topology"])
 
+    def test_exact_visibility_is_bounded_and_optional(self):
+        topology = "SWCOMPAT_WV2_HOST_TOPOLOGY=4,3,2,3,3,0,0\n"
+        prefix = "SWCOMPAT_WV2_HOST_EXACT_VISIBILITY="
+        valid = prefix + "3,2,0,1,0,0\n"
+        self.assertIsNone(compositor_evidence(topology)["exact_browser_visibility"])
+        self.assertEqual(compositor_evidence(topology+valid)["exact_browser_visibility"],
+                         {"total":3,"visible":2,"self_style_unset":0,
+                          "ancestor_visibility":1,"unknown":0,"incomplete":False})
+        for bad in ("4,2,1,1,0,0", "3,3,1,0,0,0", "3,1,0,0,0,0",
+                    "3,2,0,1,0,2", "3,2,0,1,0,0,PID=123"):
+            self.assertIsNone(compositor_evidence(topology+prefix+bad+"\n")[
+                "exact_browser_visibility"])
+        self.assertIsNone(compositor_evidence(topology+valid+valid)["exact_browser_visibility"])
+        self.assertIsNone(compositor_evidence(valid)["exact_browser_visibility"])
+        truncated = topology.replace(",0,0\n",",0,1\n")
+        self.assertIsNone(compositor_evidence(truncated+valid)["exact_browser_visibility"])
+        incomplete = valid.replace(",0,0\n",",0,1\n")
+        self.assertTrue(compositor_evidence(truncated+incomplete)["exact_browser_visibility"]["incomplete"])
+
     def test_native_readiness_and_observer_stages_are_exact(self):
         marker = b'SWCOMPAT_WV2_HOST_NATIVE_READY=YES\n'
         self.assertTrue(native_ready(marker))
