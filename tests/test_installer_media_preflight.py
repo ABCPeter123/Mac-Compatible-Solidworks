@@ -18,12 +18,13 @@ def synthetic_pe(path, *, machine=0x8664,
     data[0x80:0x84] = b"PE\x00\x00"
     struct.pack_into("<H", data, 0x84, machine)
     struct.pack_into("<H", data, 0x86, 1)
-    struct.pack_into("<H", data, 0x94, 240)
-    struct.pack_into("<H", data, 0x98, 0x20B)
-    struct.pack_into("<I", data, 0x98 + 108, 16)
-    struct.pack_into("<II", data, 0x98 + 112 + 8,
+    struct.pack_into("<H", data, 0x94, 224 if machine == 0x14C else 240)
+    magic, directory = (0x10B, 96) if machine == 0x14C else (0x20B, 112)
+    struct.pack_into("<H", data, 0x98, magic)
+    struct.pack_into("<I", data, 0x98 + directory - 4, 16)
+    struct.pack_into("<II", data, 0x98 + directory + 8,
                      0x1000, (len(imported) + 1) * 20)
-    section = 0x98 + 240
+    section = 0x98 + (224 if machine == 0x14C else 240)
     struct.pack_into("<IIII", data, section + 8, 0x400, 0x1000, 0x400, 0x400)
     for index, name in enumerate(imported):
         name_rva = 0x1000 + 0x150 + index * 40
@@ -342,6 +343,39 @@ class InstallerMediaPreflightTests(unittest.TestCase):
             result = analyze_pe(path)
             self.assertTrue(result["import_table_readable"])
             self.assertEqual(result["api_families"], [])
+
+    def test_entrypoint_rejects_malformed_header_geometry(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "setup.exe"
+            synthetic_pe(path)
+            original = path.read_bytes()
+            for offset, value in ((0x86, 0), (0x86, 97), (0x94, 0),
+                                  (0x94, 1), (0x94, 65535), (0x84, 0x14c)):
+                with self.subTest(offset=offset, value=value):
+                    data = bytearray(original)
+                    struct.pack_into("<H", data, offset, value)
+                    path.write_bytes(data)
+                    self.assertEqual(analyze_pe(path), {"format": "invalid_pe"})
+            path.write_bytes(original[:0x98 + 240 + 39])
+            self.assertEqual(analyze_pe(path), {"format": "invalid_pe"})
+            data = bytearray(original)
+            struct.pack_into("<I", data, 0x3c, 32)
+            data[32:36] = b"PE\x00\x00"
+            path.write_bytes(data)
+            self.assertEqual(analyze_pe(path), {"format": "unrecognized_pe"})
+
+    def test_import_count_exceeding_optional_header_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "setup.exe"
+            for machine, directory in ((0x8664, 112), (0x14c, 96)):
+                synthetic_pe(path, machine=machine)
+                self.assertTrue(analyze_pe(path)["import_table_readable"])
+                data = bytearray(path.read_bytes())
+                struct.pack_into("<I", data, 0x98 + directory - 4, 17)
+                path.write_bytes(data)
+                report = analyze_pe(path)
+                self.assertFalse(report["import_table_readable"])
+                self.assertEqual(report["api_families"], [])
 
     def test_package_header_screening_distinguishes_names_and_formats(self):
         with tempfile.TemporaryDirectory() as temp:

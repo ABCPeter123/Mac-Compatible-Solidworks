@@ -73,12 +73,12 @@ def analyze_pe(path: Path) -> dict:
         if len(data) < 64 or data[:2] != b"MZ":
             return {"format": "not_pe"}
         pe = _u32(data, 0x3C)
-        if pe > len(data) - 24 or data[pe:pe + 4] != b"PE\x00\x00":
+        if not 64 <= pe <= min(1024 * 1024, len(data) - 24) or data[pe:pe + 4] != b"PE\x00\x00":
             return {"format": "unrecognized_pe"}
         machine, sections_count = _u16(data, pe + 4), _u16(data, pe + 6)
         opt_size, opt = _u16(data, pe + 20), pe + 24
         end_opt = opt + opt_size
-        if sections_count > 96 or end_opt > len(data):
+        if not 1 <= sections_count <= 96 or opt_size < 2 or end_opt + 40 * sections_count > len(data):
             return {"format": "invalid_pe"}
         magic = _u16(data, opt)
         if magic == 0x20B:
@@ -87,6 +87,9 @@ def analyze_pe(path: Path) -> dict:
             data_dirs = opt + 96
         else:
             return {"format": "unsupported_pe"}
+        if ((machine in {0x14C, 0x8664, 0xAA64}) and
+                (machine, magic) not in {(0x14C, 0x10B), (0x8664, 0x20B), (0xAA64, 0x20B)}):
+            return {"format": "invalid_pe"}
         result = {
             "format": "pe",
             "architecture": {0x8664: "x64", 0x14C: "x86", 0xAA64: "arm64"}.get(machine, "other"),
@@ -97,8 +100,11 @@ def analyze_pe(path: Path) -> dict:
         if data_dirs > end_opt:
             return {"format": "invalid_pe"}
         directory_count = _u32(data, data_dirs - 4)
+        if directory_count > (end_opt - data_dirs) // 8:
+            result["import_table_readable"] = False
+            return result
         if directory_count < 2:
-            result["import_table_readable"] = directory_count <= (end_opt - data_dirs) // 8
+            result["import_table_readable"] = True
             return result
         if data_dirs + 16 > end_opt:
             result["import_table_readable"] = False
