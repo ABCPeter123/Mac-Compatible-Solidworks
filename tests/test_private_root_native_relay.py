@@ -195,7 +195,7 @@ class PrivateRelayTests(unittest.TestCase):
 
 class BoundRelayTests(unittest.TestCase):
     def trial(self, *, binding=True, resolved=654, revalidated=True, finished=True,
-              clean=True, packet=b"SWCOMPAT_SYNTHETIC_HELD_WINDOW=321,42",
+              clean=True, modules=None, packet=b"SWCOMPAT_SYNTHETIC_HELD_WINDOW=321,42",
               first=b"SWCOMPAT_SYNTHETIC_HELD_RECHECK=PASS",
               capture=b"SWCOMPAT_OWNER_LATE_CAPTURE=INTERIOR_VARIATION,INTERIOR_VARIATION,FRAME_CHANGED,BOUND_WINDOW\n"):
         from unittest.mock import Mock
@@ -205,7 +205,7 @@ class BoundRelayTests(unittest.TestCase):
             adapter.revalidate.return_value=revalidated
             adapter.finish.return_value=finished
         prefix=b"SWCOMPAT_PRIVATE_ROOT=STARTED\n"+packet+b"\n"
-        tail=b"SWCOMPAT_PRIVATE_CENSUS=2,2,1,1\nSWCOMPAT_PRIVATE_IDENTITY=PASS\nSWCOMPAT_PRIVATE_ROOT_EXIT=ZERO\n"
+        tail=b"SWCOMPAT_PRIVATE_CENSUS=2,2,1,1\n"+(modules if modules is not None else b"")+b"SWCOMPAT_PRIVATE_IDENTITY=PASS\nSWCOMPAT_PRIVATE_ROOT_EXIT=ZERO\n"
         code=("import sys\nout=sys.stdout.buffer\nout.write("+repr(prefix)+");out.flush()\n"
               "if sys.stdin.buffer.read(1)!=b'A':sys.exit(3)\n"
               "out.write("+repr(first+b"\n")+");out.flush()\n"
@@ -216,7 +216,7 @@ class BoundRelayTests(unittest.TestCase):
              patch("scripts.private_root_native_relay.subprocess.run",return_value=subprocess.CompletedProcess([],0,stdout=capture)) as run, \
              patch("scripts.private_root_native_relay.finish_disposable_trial",return_value=clean):
             result=observe_and_finish(p,Path("observer"),Path("wine"),Path("prefix"),{},timeout=3,
-                                      require_census=True,late_capture=True,binding=adapter)
+                                      require_census=True,require_modules=modules is not None,late_capture=True,binding=adapter)
             if run.called:
                 self.assertEqual(run.call_args.kwargs["input"],b"321,654\n")
             return result,run.call_count
@@ -226,6 +226,24 @@ class BoundRelayTests(unittest.TestCase):
         self.assertEqual(result["identity"],"PASS")
         self.assertEqual(result["native_window_binding"],"VERIFIED")
         self.assertEqual(result["census"]["enabled"],1)
+    def test_initial_browser_evidence_is_bound_and_categorical(self):
+        late=b"SWCOMPAT_PRIVATE_MODULES=1,ROOT_BROWSER=OBSERVED,BROWSER_WINDOW=VISIBLE_CLASS,HIDDEN_REASON=NOT_APPLICABLE\n"
+        early=b"SWCOMPAT_PRIVATE_INITIAL_BROWSER=HIDDEN_CLASS,MIXED\n"
+        result,_=self.trial(modules=late+early)
+        self.assertEqual(result["identity"],"PASS")
+        self.assertEqual(result["owner_module_families"]["initial_browser_hidden_reason"],"MIXED")
+        self.assertEqual(result["owner_module_families"]["browser_host_window"],"VISIBLE_CLASS")
+        for packet in (late+early+early, late+early.replace(b"MIXED",b"NOT_APPLICABLE"),
+                       late+early.replace(b"MIXED",b"PRIVATE_PID"),
+                       b"SWCOMPAT_PRIVATE_MODULES=1\n"+early):
+            result,_=self.trial(modules=packet)
+            self.assertEqual(result["identity"],"NOT_VERIFIED")
+            self.assertNotIn("owner_module_families",result)
+        for options in (dict(clean=False),dict(finished=False),dict(revalidated=False)):
+            result,_=self.trial(modules=late+early,**options)
+            self.assertEqual(result["identity"],"NOT_VERIFIED")
+            self.assertNotIn("owner_module_families",result)
+
     def test_unrequested_or_invalid_held_identity_never_captures(self):
         for options in (dict(binding=False),dict(resolved=None),
                         dict(packet=b"SWCOMPAT_SYNTHETIC_HELD_WINDOW=321,18446744073709551616")):

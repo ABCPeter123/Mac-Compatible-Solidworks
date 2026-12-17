@@ -127,6 +127,17 @@ def parse_modules(packet: bytes):
     return result
 
 
+def parse_initial_browser(packet: bytes) -> dict:
+    match = re.fullmatch(rb"SWCOMPAT_PRIVATE_INITIAL_BROWSER=(VISIBLE_CLASS|HIDDEN_CLASS|NOT_OBSERVED|UNAVAILABLE),(SELF_STYLE_UNSET|ANCESTOR_VISIBILITY|MIXED|NOT_APPLICABLE|UNAVAILABLE)", packet)
+    if not match:
+        raise ValueError("Invalid initial browser packet")
+    # Reuse the exact late-sample consistency rules.
+    parsed = parse_modules(b"SWCOMPAT_PRIVATE_MODULES=UNAVAILABLE,ROOT_BROWSER=UNAVAILABLE,BROWSER_WINDOW=" +
+                           match[1] + b",HIDDEN_REASON=" + match[2])
+    return {"initial_browser_host_window": parsed["browser_host_window"],
+            "initial_browser_hidden_reason": parsed["browser_hidden_reason"]}
+
+
 ROOT_EXITS = frozenset({"ZERO", "NONZERO", "TIMEOUT", "UNKNOWN"})
 DISCOVERY_REASONS = frozenset({"ROOT_LINK", "SNAPSHOT", "CHAIN_DEPTH", "WINDOW_ENUM",
     "NO_WINDOW", "AMBIGUOUS_WINDOW", "UNRESPONSIVE_WINDOW", "CHAIN_RECHECK",
@@ -265,6 +276,11 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
         if require_modules:
             modules = parse_modules(packet)
             packet = read_line(fd, deadline)
+            if binding is not None and packet.startswith(b"SWCOMPAT_PRIVATE_INITIAL_BROWSER="):
+                if not {"browser_host_window", "browser_hidden_reason"}.issubset(modules):
+                    return failure("UNEXPECTED_OUTPUT")
+                modules.update(parse_initial_browser(packet))
+                packet = read_line(fd, deadline)
         if packet != b"SWCOMPAT_PRIVATE_IDENTITY=PASS":
             return failure("IDENTITY_RECHECK_FAILED")
         packet = read_line(fd, deadline)

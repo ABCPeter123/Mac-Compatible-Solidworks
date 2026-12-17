@@ -1368,6 +1368,15 @@ static int private_root_launch(int control) {
             before.identity.count != static_cast<unsigned>(control)) break;
         LONG native = resolve_held_chain(before);
         if (!native) { discovery = "NATIVE_MAPPING"; break; }
+        const char *initial_browser_window="UNAVAILABLE";
+        const char *initial_hidden_reason="UNAVAILABLE";
+        // Sample before the native observer starts; retain evidence only if
+        // the same held identity survives all existing capture fences.
+        if (bound_mode && module_requested) {
+            initial_browser_window=browser_host_window(root.hProcess,before.window,before.handles.back(),
+                                                       L"msedgewebview2.exe",&initial_hidden_reason);
+            if (!recheck_retained_window(before,native,false)) break;
+        }
         owner_sent = true;
         if (bound_mode)
             std::printf("SWCOMPAT_SYNTHETIC_HELD_WINDOW=%ld,%llu\n", native,
@@ -1417,6 +1426,7 @@ static int private_root_launch(int control) {
                 if (module_requested) {
                     if (module_complete) std::printf("SWCOMPAT_PRIVATE_MODULES=%u,ROOT_BROWSER=%s,BROWSER_WINDOW=%s,HIDDEN_REASON=%s\n", modules,browser,browser_window,hidden_reason);
                     else std::printf("SWCOMPAT_PRIVATE_MODULES=UNAVAILABLE,ROOT_BROWSER=%s,BROWSER_WINDOW=%s,HIDDEN_REASON=%s\n",browser,browser_window,hidden_reason);
+                    std::printf("SWCOMPAT_PRIVATE_INITIAL_BROWSER=%s,%s\n",initial_browser_window,initial_hidden_reason);
                 }
                 std::fflush(stdout);
             }
