@@ -197,6 +197,8 @@ def native_late_ready(raw: bytes) -> bool:
     late = b"SWCOMPAT_WV2_HOST_NATIVE_LATE_READY=YES"
     return lines.count(late) == 1 and lines.index(NATIVE_READY) < lines.index(late)
 
+RESTORED_READY = b"SWCOMPAT_WV2_HOST_NATIVE_RESTORED_READY=YES"
+
 PRESENT_PHASES = (
     ("early", NATIVE_READY),
     ("pre_gdi", b"SWCOMPAT_WV2_HOST_NATIVE_PRE_GDI_READY=YES"),
@@ -218,6 +220,21 @@ def presentation_phase_ready(raw: bytes, phase: str) -> bool:
             return (positions == sorted(positions)
                     and not any(m in lines for _, m in PRESENT_PHASES[len(positions):]))
     return False
+
+def restored_capture_ready(raw: bytes) -> bool:
+    if not native_late_ready(raw):
+        return False
+    lines = raw.splitlines()
+    marker = RESTORED_READY
+    late = b"SWCOMPAT_WV2_HOST_NATIVE_LATE_READY=YES"
+    passed = b"SWCOMPAT_WV2_VISIBILITY_LIFECYCLE=PASS"
+    if lines.count(marker)!=1 or lines.count(passed)!=1:
+        return False
+    if not lines.index(late)<lines.index(passed)<lines.index(marker):
+        return False
+    report = visibility_lifecycle(raw.decode("utf-8",errors="replace"))
+    return report is not None and report["outcome"]=="PASS"
+
 
 def phase_compositor_evidence(log: str) -> dict:
     """Fixed first-observed categories by log interval; not per-frame causality."""
@@ -264,7 +281,7 @@ def native_stages(raw: bytes) -> list[str]:
         if s.startswith("SWCOMPAT_CAPTURE_STAGE=")
         and s.removeprefix("SWCOMPAT_CAPTURE_STAGE=") in NATIVE_STAGES))
 
-def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, profile: str = "default", native_capture: Path | None = None, defer_gdi: bool = False) -> dict:
+def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, profile: str = "default", native_capture: Path | None = None, defer_gdi: bool = False, visibility_trial: bool = False) -> dict:
     validate_prefix(prefix)
     root = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
     if (os.name == "nt" or prefix.is_symlink()
@@ -290,7 +307,12 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
     env.pop("SWCOMPAT_SYNTHETIC_DCOMP_EVIDENCE", None)
     env.pop("SWCOMPAT_SYNTHETIC_PRESENT_PHASES", None)
     env.pop("SWCOMPAT_SYNTHETIC_DEFER_GDI", None)
+    env.pop("SWCOMPAT_SYNTHETIC_VISIBILITY_LIFECYCLE", None)
     phase_trial = native_capture is not None and profile in ("dxmt", "dxmt_cpu_canvas")
+    if visibility_trial:
+        if not phase_trial or defer_gdi:
+            raise ValueError("Visibility lifecycle requires ordinary synthetic native DXMT phases")
+        env["SWCOMPAT_SYNTHETIC_VISIBILITY_LIFECYCLE"] = "1"
     if defer_gdi and not phase_trial:
         raise ValueError("Deferred GDI requires a synthetic native DXMT phase trial")
     if defer_gdi:
@@ -324,13 +346,15 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
         scratch = Path(directory)
         observers = {}
         phases = ("early", "pre_gdi", "post_gdi", "late") if phase_trial else ("early", "late")
+        if visibility_trial:
+            phases += ("restored",)
         statuses = dict.fromkeys(phases, "NOT_REQUESTED")
         capture_stages = {phase: [] for phase in phases}
         # Use a runner-local temporary file with independent read handles for
         # readiness polling, so reads cannot move the writer's file offset.
-        with tempfile.TemporaryFile() as early_log, tempfile.TemporaryFile() as pre_gdi_log, tempfile.TemporaryFile() as post_gdi_log, tempfile.TemporaryFile() as late_log, (scratch / "probe-private.log").open("w+b") as output:
+        with tempfile.TemporaryFile() as early_log, tempfile.TemporaryFile() as pre_gdi_log, tempfile.TemporaryFile() as post_gdi_log, tempfile.TemporaryFile() as late_log, tempfile.TemporaryFile() as restored_log, (scratch / "probe-private.log").open("w+b") as output:
             capture_logs = {"early": early_log, "pre_gdi": pre_gdi_log,
-                            "post_gdi": post_gdi_log, "late": late_log}
+                            "post_gdi": post_gdi_log, "late": late_log, "restored": restored_log}
             try:
                 command = [str(wine.resolve()), str(probe.resolve())]
                 if native_capture is None:
@@ -346,7 +370,7 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
                         try:
                             # Two extra 20-second synthetic capture windows.
                             # Navigation and callback deadlines are unchanged.
-                            budget = 310 if phase_trial else 270
+                            budget = (390 if visibility_trial else 310) if phase_trial else 270
                             while process.poll() is None and time.monotonic()-start < budget:
                                 with (scratch / "probe-private.log").open("rb") as reader:
                                     partial = reader.read(render.MAX_LOG_BYTES + 1)
@@ -355,7 +379,7 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
                                 if phase_trial:
                                     lines = partial.splitlines()
                                     for index, (phase, marker) in enumerate(PRESENT_PHASES):
-                                        if any(m in lines for _, m in PRESENT_PHASES[index+1:]):
+                                        if any(m in lines for _, m in PRESENT_PHASES[index+1:]) or (visibility_trial and RESTORED_READY in lines):
                                             if statuses[phase] == "READY_NOT_OBSERVED":
                                                 statuses[phase] = "PHASE_MISSED"
                                             elif statuses[phase] == "STARTED" and observers[phase].poll() is None:
@@ -363,8 +387,11 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
                                                 observers[phase].wait()
                                                 statuses[phase] = "PHASE_OVERLAP"
                                 for phase in phases:
-                                    ready = (presentation_phase_ready(partial, phase) if phase_trial else
+                                    ready = (restored_capture_ready(partial) if phase == "restored" else
+                                             presentation_phase_ready(partial, phase) if phase_trial else
                                              (native_ready(partial) if phase == "early" else native_late_ready(partial)))
+                                    if phase != "restored" and visibility_trial and RESTORED_READY in partial.splitlines():
+                                        ready = False
                                     if statuses[phase] == "READY_NOT_OBSERVED" and ready:
                                         try:
                                             observers[phase] = subprocess.Popen([str(native_capture.resolve()), "--browser-control"],
@@ -475,6 +502,15 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
                       json.dumps(result["presentation_phase_diagnostics"], sort_keys=True))
                 print("Synthetic phase compositor evidence", profile,
                       json.dumps(result["phase_compositor_evidence"], sort_keys=True))
+            if visibility_trial:
+                lifecycle = visibility_lifecycle(log)
+                result["restored_native_capture_status"] = statuses["restored"]
+                result["restored_native_capture_stages"] = capture_stages["restored"]
+                result["restored_native_window_pixels"] = ("VERIFIED" if code==0 and
+                    restored_capture_ready(raw) and statuses["restored"]=="MATCH" else "NOT_VERIFIED")
+                result["visibility_lifecycle"] = lifecycle
+                print("Synthetic restored native pixels", result["restored_native_window_pixels"],
+                      statuses["restored"])
             result["compositor_evidence"] = compositor_evidence(log)
             print("Synthetic compositor evidence", profile, json.dumps(result["compositor_evidence"], sort_keys=True))
             print("Synthetic native observer stages", profile, ",".join(stages) or "NONE")

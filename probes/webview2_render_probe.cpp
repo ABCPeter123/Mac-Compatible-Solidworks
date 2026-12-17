@@ -783,7 +783,13 @@ int main() {
     wchar_t visibility_flag[4]={};
     const bool visibility_trial=GetEnvironmentVariableW(
         L"SWCOMPAT_SYNTHETIC_VISIBILITY_LIFECYCLE",visibility_flag,4)==1 && visibility_flag[0]==L'1';
-    if(visibility_trial) synthetic_visibility_lifecycle(window,result.get());
+    if(visibility_trial) {
+        const bool restored=synthetic_visibility_lifecycle(window,result.get());
+        if(native_trial && restored){
+            puts("SWCOMPAT_WV2_HOST_NATIVE_RESTORED_READY=YES");fflush(stdout);
+            pump_for(20000);
+        }
+    }
     puts("SWCOMPAT_WV2_RENDER_SCHEMA=1");
     puts("SWCOMPAT_WV2_RENDER_ENVIRONMENT=READY");
     puts("SWCOMPAT_WV2_RENDER_CONTROLLER=READY");

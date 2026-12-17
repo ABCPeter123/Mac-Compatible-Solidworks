@@ -2780,7 +2780,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 -m scripts.webview2_x86_control
+          if [[ "$GITHUB_REF" == refs/heads/experiment/stage10-bound-matched-integration ]]; then
+            python3 -m scripts.webview2_x86_control --visibility-lifecycle
+          else
+            python3 -m scripts.webview2_x86_control
+          fi
       - name: Verify x86 CPU Canvas rendering before genuine rendering differential
         id: integrated_x86_cpu
         if: inputs.try_matched_root_identity && inputs.try_solidworks_after_ipd && github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/stage10-authentic-integrated'

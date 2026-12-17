@@ -109,6 +109,21 @@ class SamePrefixRenderTests(unittest.TestCase):
             "LIFECYCLE=PASS","LIFECYCLE=FAIL")
         self.assertEqual(visibility_lifecycle(failed)["outcome"],"FAIL")
 
+    def test_restored_capture_requires_complete_lifecycle_and_order(self):
+        from scripts.netfx481_webview2_render import restored_capture_ready, VISIBILITY_PHASES
+        rows=[b"SWCOMPAT_WV2_HOST_NATIVE_READY=YES", b"SWCOMPAT_WV2_HOST_NATIVE_LATE_READY=YES"]
+        for phase, state in zip(VISIBILITY_PHASES, ("VISIBLE,VISIBLE","VISIBLE,HIDDEN",
+                              "VISIBLE,VISIBLE","HIDDEN,VISIBLE","VISIBLE,VISIBLE")):
+            rows.append(("SWCOMPAT_WV2_VISIBILITY_PHASE="+phase+","+state+",0,0,0,0,0,0").encode())
+        rows += [b"SWCOMPAT_WV2_VISIBILITY_RESTORED_DOM=PASS",b"SWCOMPAT_WV2_VISIBILITY_LIFECYCLE=PASS",
+                 b"SWCOMPAT_WV2_HOST_NATIVE_RESTORED_READY=YES"]
+        raw=b"\n".join(rows)
+        self.assertTrue(restored_capture_ready(raw))
+        self.assertFalse(restored_capture_ready(raw+b"\n"+rows[-1]))
+        self.assertFalse(restored_capture_ready(b"\n".join(rows[:-2]+[rows[-1],rows[-2]])))
+        self.assertFalse(restored_capture_ready(raw.replace(b"RESTORED_DOM=PASS",b"RESTORED_DOM=FAIL")))
+        self.assertFalse(restored_capture_ready(raw.replace(b"CONTROLLER_HIDDEN",b"BASELINE")))
+
     def test_native_readiness_and_observer_stages_are_exact(self):
         marker = b'SWCOMPAT_WV2_HOST_NATIVE_READY=YES\n'
         self.assertTrue(native_ready(marker))

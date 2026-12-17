@@ -79,10 +79,13 @@ def verify_artifacts(build):
     return folder
 
 
-def control(env, build, *, profile="dxmt"):
+def control(env, build, *, profile="dxmt", visibility_trial=False):
     require_scope(env, sys.platform)
     if profile not in {"dxmt", "dxmt_cpu_canvas", "dxmt_cpu_canvas_no_dcomp"}:
         raise ValueError("Unexpected x86 render profile")
+    if visibility_trial and (env.get("GITHUB_REF")!="refs/heads/experiment/stage10-bound-matched-integration"
+                             or env.get("GITHUB_EVENT_NAME")!="push" or profile!="dxmt"):
+        raise ValueError("Visibility lifecycle restricted to matched public DXMT control")
     folder = verify_artifacts(build).resolve(strict=True)
     root = Path(env["RUNNER_TEMP"])
     if root.is_symlink():
@@ -117,9 +120,14 @@ def control(env, build, *, profile="dxmt"):
                     "session_quiesced": True, "restart": restart, "live": live,
                     "operational_ready": True, "solidworks_compatibility": "NOT_DEMONSTRATED"}
                 result = render(wine, prefix, folder / "webview2_render_probe.exe", runtime,
-                    evidence, profile=profile, native_capture=build / "metal_window_capture")
+                    evidence, profile=profile, native_capture=build / "metal_window_capture",
+                    visibility_trial=visibility_trial)
                 report["rendering"] = result.get("stage9_native_compositor", "NOT_VERIFIED")
                 report["native_window_pixels"] = result.get("native_window_pixels", "NOT_VERIFIED")
+                if visibility_trial:
+                    report["visibility_lifecycle"] = result.get("visibility_lifecycle")
+                    report["restored_native_window_pixels"] = result.get("restored_native_window_pixels","NOT_VERIFIED")
+                    report["late_native_window_pixels"] = result.get("late_native_window_pixels","NOT_VERIFIED")
     finally:
         report["cleanup"] = "PREFIX_REAPED" if quiesce_pinned_clr_prefix(wine, prefix) else "UNVERIFIED"
     return report
@@ -133,6 +141,7 @@ def main(argv=None):
                           help="Isolated x86 software Canvas, with GPU composition retained")
     profiles.add_argument("--cpu-canvas-no-dcomp", action="store_true",
                           help="Isolated x86 CPU Canvas and DirectComposition differential")
+    parser.add_argument("--visibility-lifecycle", action="store_true")
     args = parser.parse_args(argv)
     try:
         require_scope(os.environ, sys.platform)
@@ -143,11 +152,15 @@ def main(argv=None):
             return 0
         profile = ("dxmt_cpu_canvas_no_dcomp" if args.cpu_canvas_no_dcomp else
                    "dxmt_cpu_canvas" if args.cpu_canvas else "dxmt")
-        result = control(os.environ, build, profile=profile)
+        result = control(os.environ, build, profile=profile, visibility_trial=args.visibility_lifecycle)
         print("SWCOMPAT_X86_BROWSER " + json.dumps(result, sort_keys=True))
         return 0 if (result["controller"] == "PASS" and result["rendering"] == "PASS"
                      and result.get("native_window_pixels") == "VERIFIED"
-                     and result["cleanup"] == "PREFIX_REAPED") else 1
+                     and result["cleanup"] == "PREFIX_REAPED"
+                     and (not args.visibility_lifecycle or (
+                         (result.get("visibility_lifecycle") or {}).get("outcome")=="PASS"
+                         and result.get("late_native_window_pixels")=="VERIFIED"
+                         and result.get("restored_native_window_pixels")=="VERIFIED"))) else 1
     except (ValueError, OSError, KeyError):
         print("SWCOMPAT_X86_BROWSER=CONTROL_FAILED")
         return 1

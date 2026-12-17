@@ -58,6 +58,13 @@ class X86BrowserTests(unittest.TestCase):
                 control.control({},Path("build"))
             verify.assert_not_called()
 
+    def test_visibility_trial_rejects_active_branch_before_artifacts(self):
+        with patch.object(control,"require_scope"), patch.object(control,"verify_artifacts") as verify:
+            with self.assertRaisesRegex(ValueError,"restricted"):
+                control.control({"GITHUB_REF":control.REF,"GITHUB_EVENT_NAME":"push"},
+                                Path("build"),visibility_trial=True)
+            verify.assert_not_called()
+
     def test_real_control_requires_x86_ready_and_cleanup(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp).resolve()
