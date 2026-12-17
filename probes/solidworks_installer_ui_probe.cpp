@@ -1024,8 +1024,18 @@ static bool browser_child_class(HWND hwnd, bool &readable) {
         !std::wcscmp(name,L"Chrome_WidgetWin_1") ||
         !std::wcscmp(name,L"Chrome_RenderWidgetHostHWND"));
 }
+// GetWindowLongPtr can legitimately return zero; distinguish API failure.
+static bool child_visible_style(HWND child, bool &visible) {
+    SetLastError(ERROR_SUCCESS);
+    const LONG_PTR style=GetWindowLongPtrW(child,GWL_STYLE);
+    if (!style && GetLastError()!=ERROR_SUCCESS) return false;
+    visible=(style & WS_VISIBLE)!=0;
+    return true;
+}
 static const char *browser_host_window(HANDLE root, HWND window, HANDLE owner,
-                                       const wchar_t *family = L"msedgewebview2.exe") {
+                                       const wchar_t *family = L"msedgewebview2.exe",
+                                       const char **hidden_reason = nullptr) {
+    if (hidden_reason) *hidden_reason="UNAVAILABLE";
     ChainNode anchor={}, held={};
     DWORD pid=0;
     if (!read_chain_node(root,anchor) || !read_chain_node(owner,held) ||
@@ -1034,6 +1044,7 @@ static const char *browser_host_window(HANDLE root, HWND window, HANDLE owner,
     EnumChildWindows(window,collect_browser_children,reinterpret_cast<LPARAM>(&scan));
     if (scan.capped) return "UNAVAILABLE";
     bool visible=false, hidden=false, uncertain=false;
+    bool self_hidden=false, ancestor_hidden=false, reason_uncertain=false;
     unsigned candidates=0;
     for (HWND child:scan.windows) {
         bool readable=false;
@@ -1051,18 +1062,38 @@ static const char *browser_host_window(HANDLE root, HWND window, HANDLE owner,
             uncertain=true; continue;
         }
         const bool shown=IsWindowVisible(child)!=FALSE;
+        bool style=false, final_style=false;
+        const bool style_ok=child_visible_style(child,style);
         bool rechecked=false;
         if (!browser_child_class(child,rechecked) || !IsChild(window,child) ||
             !GetWindowThreadProcessId(child,&check_pid) || check_pid!=child_pid) {
             uncertain=true; continue;
         }
-        if (shown) visible=true; else hidden=true;
+        if (shown!=(IsWindowVisible(child)!=FALSE)) {
+            uncertain=true; continue;
+        }
+        if (shown) visible=true;
+        else {
+            hidden=true;
+            if (!style_ok || !child_visible_style(child,final_style) || style!=final_style)
+                reason_uncertain=true;
+            else if (style) ancestor_hidden=true;
+            else self_hidden=true;
+        }
     }
     ChainNode final_root={}, final_owner={};
     if (!read_chain_node(root,final_root) || final_root.pid!=anchor.pid ||
         final_root.created!=anchor.created || !read_chain_node(owner,final_owner) ||
         final_owner.pid!=held.pid || final_owner.created!=held.created ||
         !GetWindowThreadProcessId(window,&pid) || pid!=held.pid) return "UNAVAILABLE";
+    if (hidden_reason) {
+        if (visible) *hidden_reason="NOT_APPLICABLE";
+        else if (uncertain || reason_uncertain) *hidden_reason="UNAVAILABLE";
+        else if (!hidden) *hidden_reason="NOT_APPLICABLE";
+        else if (self_hidden && ancestor_hidden) *hidden_reason="MIXED";
+        else if (self_hidden) *hidden_reason="SELF_STYLE_UNSET";
+        else if (ancestor_hidden) *hidden_reason="ANCESTOR_VISIBILITY";
+    }
     return visible?"VISIBLE_CLASS":uncertain?"UNAVAILABLE":hidden?"HIDDEN_CLASS":"NOT_OBSERVED";
 }
 // Only self-authored processes use this cross-process fixture. The supplied
@@ -1156,12 +1187,25 @@ static int browser_host_window_control() {
     ShowWindow(parent,SW_SHOWNOACTIVATE);
     ShowWindow(decoy,SW_SHOWNOACTIVATE);
     HANDLE self=GetCurrentProcess();
-    bool ok=!std::strcmp(browser_host_window(self,parent,self),"NOT_OBSERVED");
+    const char *reason="UNAVAILABLE";
+    auto check=[&](const char *status,const char *expected) {
+        const char *actual=browser_host_window(self,parent,self,L"msedgewebview2.exe",&reason);
+        return !std::strcmp(actual,status)&&!std::strcmp(reason,expected);
+    };
+    bool ok=check("NOT_OBSERVED","NOT_APPLICABLE");
     HWND child=CreateWindowW(wc.lpszClassName,L"",WS_CHILD,5,5,100,100,
         parent,nullptr,wc.hInstance,nullptr);
-    ok=ok&&child&&!std::strcmp(browser_host_window(self,parent,self),"HIDDEN_CLASS");
+    ok=ok&&child&&check("HIDDEN_CLASS","SELF_STYLE_UNSET");
     if (child) ShowWindow(child,SW_SHOWNOACTIVATE);
-    ok=ok&&!std::strcmp(browser_host_window(self,parent,self),"VISIBLE_CLASS");
+    ok=ok&&check("VISIBLE_CLASS","NOT_APPLICABLE");
+    ShowWindow(parent,SW_HIDE);
+    ok=ok&&check("HIDDEN_CLASS","ANCESTOR_VISIBILITY");
+    HWND hidden_child=CreateWindowW(wc.lpszClassName,L"",WS_CHILD,10,10,100,100,
+        parent,nullptr,wc.hInstance,nullptr);
+    ok=ok&&hidden_child&&check("HIDDEN_CLASS","MIXED");
+    if (hidden_child) DestroyWindow(hidden_child);
+    ShowWindow(parent,SW_SHOWNOACTIVATE);
+    ok=ok&&check("VISIBLE_CLASS","NOT_APPLICABLE");
     if (child) DestroyWindow(child);
     ok=ok&&!std::strcmp(browser_host_window(self,parent,self),"NOT_OBSERVED");
     ok=ok&&cross_process_browser_host_control(parent);
@@ -1344,13 +1388,15 @@ static int private_root_launch(int control) {
             unsigned modules = 0;
             const char *browser = "UNAVAILABLE";
             const char *browser_window = "UNAVAILABLE";
+            const char *hidden_reason = "UNAVAILABLE";
             if (census_requested) {
                 const DWORD owner = before.identity.nodes[before.identity.count - 1].pid;
                 census = msaa_readonly_census(before.window, owner);
                 if (module_requested) {
                     modules = owner_module_families(owner, module_complete);
                     browser = browser_descendant_snapshot(root.hProcess,L"msedgewebview2.exe");
-                    browser_window = browser_host_window(root.hProcess,before.window,before.handles.back());
+                    browser_window = browser_host_window(root.hProcess,before.window,before.handles.back(),
+                                                         L"msedgewebview2.exe",&hidden_reason);
                 }
             }
             // Do not release evidence until the host fences the event stream
@@ -1369,8 +1415,8 @@ static int private_root_launch(int control) {
                         census.examined, census.mapped, census.pushbuttons, census.enabled);
                 else puts("SWCOMPAT_PRIVATE_CENSUS=UNAVAILABLE");
                 if (module_requested) {
-                    if (module_complete) std::printf("SWCOMPAT_PRIVATE_MODULES=%u,ROOT_BROWSER=%s,BROWSER_WINDOW=%s\n", modules,browser,browser_window);
-                    else std::printf("SWCOMPAT_PRIVATE_MODULES=UNAVAILABLE,ROOT_BROWSER=%s,BROWSER_WINDOW=%s\n",browser,browser_window);
+                    if (module_complete) std::printf("SWCOMPAT_PRIVATE_MODULES=%u,ROOT_BROWSER=%s,BROWSER_WINDOW=%s,HIDDEN_REASON=%s\n", modules,browser,browser_window,hidden_reason);
+                    else std::printf("SWCOMPAT_PRIVATE_MODULES=UNAVAILABLE,ROOT_BROWSER=%s,BROWSER_WINDOW=%s,HIDDEN_REASON=%s\n",browser,browser_window,hidden_reason);
                 }
                 std::fflush(stdout);
             }

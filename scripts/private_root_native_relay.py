@@ -100,7 +100,7 @@ def parse_census(packet: bytes):
             "pushbuttons": pushbuttons, "enabled": enabled}
 
 def parse_modules(packet: bytes):
-    match = re.fullmatch(rb"SWCOMPAT_PRIVATE_MODULES=(UNAVAILABLE|0|[1-9][0-9]?)(?:,ROOT_BROWSER=(OBSERVED|NOT_OBSERVED|UNAVAILABLE)(?:,BROWSER_WINDOW=(VISIBLE_CLASS|HIDDEN_CLASS|NOT_OBSERVED|UNAVAILABLE))?)?", packet)
+    match = re.fullmatch(rb"SWCOMPAT_PRIVATE_MODULES=(UNAVAILABLE|0|[1-9][0-9]?)(?:,ROOT_BROWSER=(OBSERVED|NOT_OBSERVED|UNAVAILABLE)(?:,BROWSER_WINDOW=(VISIBLE_CLASS|HIDDEN_CLASS|NOT_OBSERVED|UNAVAILABLE)(?:,HIDDEN_REASON=(SELF_STYLE_UNSET|ANCESTOR_VISIBILITY|MIXED|NOT_APPLICABLE|UNAVAILABLE))?)?)?", packet)
     if not match or (match[1] != b"UNAVAILABLE" and int(match[1]) > 31):
         raise ValueError("Invalid module family packet")
     if match[1] == b"UNAVAILABLE":
@@ -114,6 +114,16 @@ def parse_modules(packet: bytes):
         result["live_root_browser_descendant"] = match[2].decode("ascii")
     if match[3]:
         result["browser_host_window"] = match[3].decode("ascii")
+    if match[4]:
+        allowed = {
+            b"HIDDEN_CLASS": {b"SELF_STYLE_UNSET", b"ANCESTOR_VISIBILITY", b"MIXED", b"UNAVAILABLE"},
+            b"VISIBLE_CLASS": {b"NOT_APPLICABLE"},
+            b"NOT_OBSERVED": {b"NOT_APPLICABLE"},
+            b"UNAVAILABLE": {b"UNAVAILABLE"},
+        }
+        if match[4] not in allowed[match[3]]:
+            raise ValueError("Inconsistent browser visibility packet")
+        result["browser_hidden_reason"] = match[4].decode("ascii")
     return result
 
 

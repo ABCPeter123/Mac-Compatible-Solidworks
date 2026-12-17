@@ -301,3 +301,25 @@ class BrowserHostWindowPacketTests(unittest.TestCase):
                 parse_modules(base + b",BROWSER_WINDOW=" + invalid)
         with self.assertRaises(ValueError):
             parse_modules(b"SWCOMPAT_PRIVATE_MODULES=1,BROWSER_WINDOW=VISIBLE_CLASS")
+
+
+class BrowserHiddenReasonPacketTests(unittest.TestCase):
+    def test_visibility_reason_consistency(self):
+        from scripts.private_root_native_relay import parse_modules
+        base = b"SWCOMPAT_PRIVATE_MODULES=1,ROOT_BROWSER=OBSERVED,BROWSER_WINDOW="
+        allowed = {
+            b"HIDDEN_CLASS": (b"SELF_STYLE_UNSET", b"ANCESTOR_VISIBILITY", b"MIXED", b"UNAVAILABLE"),
+            b"VISIBLE_CLASS": (b"NOT_APPLICABLE",),
+            b"NOT_OBSERVED": (b"NOT_APPLICABLE",),
+            b"UNAVAILABLE": (b"UNAVAILABLE",),
+        }
+        reasons = {r for group in allowed.values() for r in group} | {b"PID=123", b""}
+        for status, valid in allowed.items():
+            self.assertNotIn("browser_hidden_reason", parse_modules(base + status))
+            for reason in reasons:
+                packet = base + status + b",HIDDEN_REASON=" + reason
+                if reason in valid:
+                    self.assertEqual(parse_modules(packet)["browser_hidden_reason"], reason.decode())
+                else:
+                    with self.assertRaises(ValueError):
+                        parse_modules(packet)
