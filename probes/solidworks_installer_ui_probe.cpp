@@ -1139,8 +1139,9 @@ static const char *browser_host_window(HANDLE root, HWND window, HANDLE owner,
         else if (self_hidden) *hidden_reason="SELF_STYLE_UNSET";
         else if (ancestor_hidden) *hidden_reason="ANCESTOR_VISIBILITY";
     }
-    if (ancestor_location && !uncertain && !reason_uncertain && !location_uncertain) {
-        if (visible || !ancestor_hidden) *ancestor_location="NOT_APPLICABLE";
+    if (ancestor_location && visible) *ancestor_location="NOT_APPLICABLE";
+    else if (ancestor_location && !uncertain && !reason_uncertain && !location_uncertain) {
+        if (!ancestor_hidden) *ancestor_location="NOT_APPLICABLE";
         else if (root_block && intermediate_block) *ancestor_location="BOUND_AND_INTERMEDIATE";
         else if (root_block) *ancestor_location="BOUND_ROOT";
         else if (intermediate_block) *ancestor_location="INTERMEDIATE";
@@ -1446,11 +1447,12 @@ static int private_root_launch(int control) {
         if (!native) { discovery = "NATIVE_MAPPING"; break; }
         const char *initial_browser_window="UNAVAILABLE";
         const char *initial_hidden_reason="UNAVAILABLE";
+        const char *initial_ancestor_location="UNAVAILABLE";
         // Sample before the native observer starts; retain evidence only if
         // the same held identity survives all existing capture fences.
         if (bound_mode && module_requested) {
             initial_browser_window=browser_host_window(root.hProcess,before.window,before.handles.back(),
-                                                       L"msedgewebview2.exe",&initial_hidden_reason);
+                                                       L"msedgewebview2.exe",&initial_hidden_reason,&initial_ancestor_location);
             if (!recheck_retained_window(before,native,false)) break;
         }
         owner_sent = true;
@@ -1474,6 +1476,7 @@ static int private_root_launch(int control) {
             const char *browser = "UNAVAILABLE";
             const char *browser_window = "UNAVAILABLE";
             const char *hidden_reason = "UNAVAILABLE";
+            const char *ancestor_location = "UNAVAILABLE";
             if (census_requested) {
                 const DWORD owner = before.identity.nodes[before.identity.count - 1].pid;
                 census = msaa_readonly_census(before.window, owner);
@@ -1481,7 +1484,7 @@ static int private_root_launch(int control) {
                     modules = owner_module_families(owner, module_complete);
                     browser = browser_descendant_snapshot(root.hProcess,L"msedgewebview2.exe");
                     browser_window = browser_host_window(root.hProcess,before.window,before.handles.back(),
-                                                         L"msedgewebview2.exe",&hidden_reason);
+                                                         L"msedgewebview2.exe",&hidden_reason,&ancestor_location);
                 }
             }
             // Do not release evidence until the host fences the event stream
@@ -1503,6 +1506,7 @@ static int private_root_launch(int control) {
                     if (module_complete) std::printf("SWCOMPAT_PRIVATE_MODULES=%u,ROOT_BROWSER=%s,BROWSER_WINDOW=%s,HIDDEN_REASON=%s\n", modules,browser,browser_window,hidden_reason);
                     else std::printf("SWCOMPAT_PRIVATE_MODULES=UNAVAILABLE,ROOT_BROWSER=%s,BROWSER_WINDOW=%s,HIDDEN_REASON=%s\n",browser,browser_window,hidden_reason);
                     std::printf("SWCOMPAT_PRIVATE_INITIAL_BROWSER=%s,%s\n",initial_browser_window,initial_hidden_reason);
+                    std::printf("SWCOMPAT_PRIVATE_BROWSER_ANCESTORS=%s,%s\n",initial_ancestor_location,ancestor_location);
                 }
                 std::fflush(stdout);
             }

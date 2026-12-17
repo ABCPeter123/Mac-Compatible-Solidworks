@@ -244,6 +244,26 @@ class BoundRelayTests(unittest.TestCase):
             self.assertEqual(result["identity"],"NOT_VERIFIED")
             self.assertNotIn("owner_module_families",result)
 
+    def test_browser_ancestor_evidence_requires_bound_pair_and_fences(self):
+        late=b"SWCOMPAT_PRIVATE_MODULES=1,ROOT_BROWSER=OBSERVED,BROWSER_WINDOW=HIDDEN_CLASS,HIDDEN_REASON=MIXED\n"
+        early=b"SWCOMPAT_PRIVATE_INITIAL_BROWSER=HIDDEN_CLASS,SELF_STYLE_UNSET\n"
+        ancestors=b"SWCOMPAT_PRIVATE_BROWSER_ANCESTORS=NOT_APPLICABLE,INTERMEDIATE\n"
+        result,_=self.trial(modules=late+early+ancestors)
+        self.assertEqual(result["identity"],"PASS")
+        self.assertEqual(result["owner_module_families"]["initial_browser_ancestor_location"],"NOT_APPLICABLE")
+        self.assertEqual(result["owner_module_families"]["browser_ancestor_location"],"INTERMEDIATE")
+        for packet in (late+ancestors, late+early+ancestors+ancestors,
+                       late+early+ancestors.replace(b"INTERMEDIATE",b"PID=123"),
+                       late+early+ancestors.replace(b"NOT_APPLICABLE",b"BOUND_ROOT"),
+                       late+early+ancestors.replace(b"INTERMEDIATE",b"NOT_APPLICABLE")):
+            result,_=self.trial(modules=packet)
+            self.assertEqual(result["identity"],"NOT_VERIFIED")
+            self.assertNotIn("owner_module_families",result)
+        for options in (dict(clean=False),dict(finished=False),dict(revalidated=False)):
+            result,_=self.trial(modules=late+early+ancestors,**options)
+            self.assertEqual(result["identity"],"NOT_VERIFIED")
+            self.assertNotIn("owner_module_families",result)
+
     def test_unrequested_or_invalid_held_identity_never_captures(self):
         for options in (dict(binding=False),dict(resolved=None),
                         dict(packet=b"SWCOMPAT_SYNTHETIC_HELD_WINDOW=321,18446744073709551616")):
@@ -341,3 +361,28 @@ class BrowserHiddenReasonPacketTests(unittest.TestCase):
                 else:
                     with self.assertRaises(ValueError):
                         parse_modules(packet)
+
+
+class BrowserAncestorPacketTests(unittest.TestCase):
+    def test_ancestor_location_consistency(self):
+        from scripts.private_root_native_relay import parse_browser_ancestors
+        allowed = {
+            "SELF_STYLE_UNSET": ("NOT_APPLICABLE",),
+            "NOT_APPLICABLE": ("NOT_APPLICABLE",),
+            "UNAVAILABLE": ("UNAVAILABLE",),
+            "MIXED": ("BOUND_ROOT","INTERMEDIATE","BOUND_AND_INTERMEDIATE","UNAVAILABLE"),
+            "ANCESTOR_VISIBILITY": ("BOUND_ROOT","INTERMEDIATE","BOUND_AND_INTERMEDIATE","UNAVAILABLE"),
+        }
+        locations = {v for values in allowed.values() for v in values} | {"PID=123", ""}
+        for reason, valid in allowed.items():
+            modules = {"initial_browser_hidden_reason": reason, "browser_hidden_reason": reason}
+            for location in locations:
+                packet = ("SWCOMPAT_PRIVATE_BROWSER_ANCESTORS=" + location + "," + location).encode()
+                if location in valid:
+                    self.assertEqual(parse_browser_ancestors(packet, modules),
+                        {"initial_browser_ancestor_location": location, "browser_ancestor_location": location})
+                else:
+                    with self.assertRaises(ValueError):
+                        parse_browser_ancestors(packet, modules)
+        with self.assertRaises(ValueError):
+            parse_browser_ancestors(b"SWCOMPAT_PRIVATE_BROWSER_ANCESTORS=NOT_APPLICABLE,NOT_APPLICABLE", {})

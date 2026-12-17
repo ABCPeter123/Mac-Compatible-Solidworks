@@ -138,6 +138,26 @@ def parse_initial_browser(packet: bytes) -> dict:
             "initial_browser_hidden_reason": parsed["browser_hidden_reason"]}
 
 
+def parse_browser_ancestors(packet: bytes, modules: dict) -> dict:
+    match = re.fullmatch(rb"SWCOMPAT_PRIVATE_BROWSER_ANCESTORS=(BOUND_ROOT|INTERMEDIATE|BOUND_AND_INTERMEDIATE|NOT_APPLICABLE|UNAVAILABLE),(BOUND_ROOT|INTERMEDIATE|BOUND_AND_INTERMEDIATE|NOT_APPLICABLE|UNAVAILABLE)", packet)
+    if not match:
+        raise ValueError("Invalid browser ancestor packet")
+    allowed = {
+        "SELF_STYLE_UNSET": {"NOT_APPLICABLE"},
+        "NOT_APPLICABLE": {"NOT_APPLICABLE"},
+        "UNAVAILABLE": {"UNAVAILABLE"},
+        "ANCESTOR_VISIBILITY": {"BOUND_ROOT", "INTERMEDIATE", "BOUND_AND_INTERMEDIATE", "UNAVAILABLE"},
+        "MIXED": {"BOUND_ROOT", "INTERMEDIATE", "BOUND_AND_INTERMEDIATE", "UNAVAILABLE"},
+    }
+    result = {}
+    for prefix, value in zip(("initial_", ""), match.groups()):
+        location = value.decode("ascii")
+        if location not in allowed.get(modules.get(prefix + "browser_hidden_reason"), set()):
+            raise ValueError("Inconsistent browser ancestor packet")
+        result[prefix + "browser_ancestor_location"] = location
+    return result
+
+
 ROOT_EXITS = frozenset({"ZERO", "NONZERO", "TIMEOUT", "UNKNOWN"})
 DISCOVERY_REASONS = frozenset({"ROOT_LINK", "SNAPSHOT", "CHAIN_DEPTH", "WINDOW_ENUM",
     "NO_WINDOW", "AMBIGUOUS_WINDOW", "UNRESPONSIVE_WINDOW", "CHAIN_RECHECK",
@@ -281,6 +301,9 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
                     return failure("UNEXPECTED_OUTPUT")
                 modules.update(parse_initial_browser(packet))
                 packet = read_line(fd, deadline)
+                if packet.startswith(b"SWCOMPAT_PRIVATE_BROWSER_ANCESTORS="):
+                    modules.update(parse_browser_ancestors(packet, modules))
+                    packet = read_line(fd, deadline)
         if packet != b"SWCOMPAT_PRIVATE_IDENTITY=PASS":
             return failure("IDENTITY_RECHECK_FAILED")
         packet = read_line(fd, deadline)
