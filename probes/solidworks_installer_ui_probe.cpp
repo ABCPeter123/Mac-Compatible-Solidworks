@@ -1032,10 +1032,44 @@ static bool child_visible_style(HWND child, bool &visible) {
     visible=(style & WS_VISIBLE)!=0;
     return true;
 }
+// Classify hidden ancestors within the bound HWND hierarchy, without exposing
+// handles, titles or changing visibility. Recheck the complete bounded chain.
+static const char *browser_hidden_ancestor_location(HWND child, HWND bound) {
+    struct ParentSample { HWND window; bool visible; };
+    std::vector<ParentSample> chain;
+    HWND current=child;
+    bool intermediate=false, root_hidden=false;
+    for (unsigned depth=0;depth<32;++depth) {
+        HWND parent=GetAncestor(current,GA_PARENT);
+        bool visible=false;
+        if (!parent || parent==current || !child_visible_style(parent,visible))
+            return "UNAVAILABLE";
+        for (const auto &node:chain) if (node.window==parent) return "UNAVAILABLE";
+        chain.push_back({parent,visible});
+        if (parent==bound) { root_hidden=!visible; break; }
+        if (!visible) intermediate=true;
+        current=parent;
+    }
+    if (chain.empty() || chain.back().window!=bound) return "UNAVAILABLE";
+    current=child;
+    for (const auto &node:chain) {
+        bool visible=false;
+        if (GetAncestor(current,GA_PARENT)!=node.window ||
+            !child_visible_style(node.window,visible) || visible!=node.visible)
+            return "UNAVAILABLE";
+        current=node.window;
+    }
+    bool child_style=false;
+    if (!child_visible_style(child,child_style) || !child_style || IsWindowVisible(child))
+        return "UNAVAILABLE";
+    return root_hidden?(intermediate?"BOUND_AND_INTERMEDIATE":"BOUND_ROOT"):
+        intermediate?"INTERMEDIATE":"UNAVAILABLE";
+}
 static const char *browser_host_window(HANDLE root, HWND window, HANDLE owner,
                                        const wchar_t *family = L"msedgewebview2.exe",
-                                       const char **hidden_reason = nullptr) {
+                                       const char **hidden_reason = nullptr, const char **ancestor_location = nullptr) {
     if (hidden_reason) *hidden_reason="UNAVAILABLE";
+    if (ancestor_location) *ancestor_location="UNAVAILABLE";
     ChainNode anchor={}, held={};
     DWORD pid=0;
     if (!read_chain_node(root,anchor) || !read_chain_node(owner,held) ||
@@ -1045,6 +1079,7 @@ static const char *browser_host_window(HANDLE root, HWND window, HANDLE owner,
     if (scan.capped) return "UNAVAILABLE";
     bool visible=false, hidden=false, uncertain=false;
     bool self_hidden=false, ancestor_hidden=false, reason_uncertain=false;
+    bool root_block=false, intermediate_block=false, location_uncertain=false;
     unsigned candidates=0;
     for (HWND child:scan.windows) {
         bool readable=false;
@@ -1077,7 +1112,17 @@ static const char *browser_host_window(HANDLE root, HWND window, HANDLE owner,
             hidden=true;
             if (!style_ok || !child_visible_style(child,final_style) || style!=final_style)
                 reason_uncertain=true;
-            else if (style) ancestor_hidden=true;
+            else if (style) {
+                ancestor_hidden=true;
+                if (ancestor_location) {
+                    const char *location=browser_hidden_ancestor_location(child,window);
+                    if (!std::strcmp(location,"BOUND_ROOT")) root_block=true;
+                    else if (!std::strcmp(location,"INTERMEDIATE")) intermediate_block=true;
+                    else if (!std::strcmp(location,"BOUND_AND_INTERMEDIATE"))
+                        root_block=intermediate_block=true;
+                    else location_uncertain=true;
+                }
+            }
             else self_hidden=true;
         }
     }
@@ -1093,6 +1138,12 @@ static const char *browser_host_window(HANDLE root, HWND window, HANDLE owner,
         else if (self_hidden && ancestor_hidden) *hidden_reason="MIXED";
         else if (self_hidden) *hidden_reason="SELF_STYLE_UNSET";
         else if (ancestor_hidden) *hidden_reason="ANCESTOR_VISIBILITY";
+    }
+    if (ancestor_location && !uncertain && !reason_uncertain && !location_uncertain) {
+        if (visible || !ancestor_hidden) *ancestor_location="NOT_APPLICABLE";
+        else if (root_block && intermediate_block) *ancestor_location="BOUND_AND_INTERMEDIATE";
+        else if (root_block) *ancestor_location="BOUND_ROOT";
+        else if (intermediate_block) *ancestor_location="INTERMEDIATE";
     }
     return visible?"VISIBLE_CLASS":uncertain?"UNAVAILABLE":hidden?"HIDDEN_CLASS":"NOT_OBSERVED";
 }
@@ -1208,6 +1259,31 @@ static int browser_host_window_control() {
     ok=ok&&check("VISIBLE_CLASS","NOT_APPLICABLE");
     if (child) DestroyWindow(child);
     ok=ok&&!std::strcmp(browser_host_window(self,parent,self),"NOT_OBSERVED");
+    // Same aggregate MIXED reason, different hidden ancestor positions.
+    HWND container=CreateWindowW(L"SWCompatBrowserHostFixture",L"",WS_CHILD|WS_VISIBLE,
+        5,5,200,180,parent,nullptr,wc.hInstance,nullptr);
+    HWND nested=container?CreateWindowW(wc.lpszClassName,L"",WS_CHILD|WS_VISIBLE,
+        5,5,100,100,container,nullptr,wc.hInstance,nullptr):nullptr;
+    HWND self_hidden_child=CreateWindowW(wc.lpszClassName,L"",WS_CHILD,
+        10,10,100,100,parent,nullptr,wc.hInstance,nullptr);
+    const char *location="UNAVAILABLE";
+    auto check_location=[&](const char *status,const char *why,const char *where) {
+        const char *actual=browser_host_window(self,parent,self,L"msedgewebview2.exe",&reason,&location);
+        return !std::strcmp(actual,status)&&!std::strcmp(reason,why)&&!std::strcmp(location,where);
+    };
+    ok=ok&&container&&nested&&self_hidden_child&&check_location("VISIBLE_CLASS","NOT_APPLICABLE","NOT_APPLICABLE");
+    if (container) ShowWindow(container,SW_HIDE);
+    ok=ok&&check_location("HIDDEN_CLASS","MIXED","INTERMEDIATE");
+    ShowWindow(parent,SW_HIDE);
+    ok=ok&&check_location("HIDDEN_CLASS","MIXED","BOUND_AND_INTERMEDIATE");
+    if (container) ShowWindow(container,SW_SHOWNOACTIVATE);
+    ok=ok&&check_location("HIDDEN_CLASS","MIXED","BOUND_ROOT");
+    ShowWindow(parent,SW_SHOWNOACTIVATE);
+    ok=ok&&check_location("VISIBLE_CLASS","NOT_APPLICABLE","NOT_APPLICABLE");
+    if (container) DestroyWindow(container);
+    if (self_hidden_child) DestroyWindow(self_hidden_child);
+    ok=ok&&check_location("NOT_OBSERVED","NOT_APPLICABLE","NOT_APPLICABLE");
+    if (ok) puts("SWCOMPAT_BROWSER_ANCESTOR_LOCATION_CONTROL=PASS");
     ok=ok&&cross_process_browser_host_control(parent);
     DestroyWindow(decoy);
     DestroyWindow(parent);
