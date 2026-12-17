@@ -123,6 +123,9 @@ jobs:
       - name: Require real native WebView2 HTML navigation DOM and screenshot pixels
         shell: pwsh
         run: |
+          if ($env:GITHUB_REF -eq "refs/heads/experiment/stage10-synthetic-visibility-comparison") {
+            $env:SWCOMPAT_SYNTHETIC_VISIBILITY_LIFECYCLE = "1"
+          }
           & .\build\webview2_render_probe.exe 2>&1 | Out-File build\windows-render.log -Encoding utf8
           $code = $LASTEXITCODE
           python -m scripts.webview2_render_report --input build/windows-render.log --exit-code $code --screenshot swcompat-webview2-preview.png --output build/windows-render.json
@@ -136,6 +139,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Native GDI readback diagnostic was incomplete" }
           Remove-Item -ErrorAction SilentlyContinue -LiteralPath swcompat-webview2-preview.png
           if ($validation -ne 0) { throw "Native WebView2 HTML render verification failed" }
+          if ($env:SWCOMPAT_SYNTHETIC_VISIBILITY_LIFECYCLE -eq "1") {
+            python -c "from pathlib import Path; import json; from scripts.netfx481_webview2_render import visibility_lifecycle; r=visibility_lifecycle(Path('build/windows-render.log').read_text(encoding='utf-8-sig')); print('SWCOMPAT_REFERENCE_VISIBILITY '+json.dumps(r,sort_keys=True)); raise SystemExit(0 if r and r['outcome']=='PASS' else 1)"
+            if ($LASTEXITCODE -ne 0) { throw "Synthetic visibility lifecycle not verified" }
+            Remove-Item Env:SWCOMPAT_SYNTHETIC_VISIBILITY_LIFECYCLE
+          }
       - name: Download official standalone x64 Evergreen Runtime installer
         shell: pwsh
         run: |

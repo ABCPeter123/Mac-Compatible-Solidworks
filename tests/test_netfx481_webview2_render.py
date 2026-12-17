@@ -82,6 +82,33 @@ class SamePrefixRenderTests(unittest.TestCase):
         incomplete = valid.replace(",0,0\n",",0,1\n")
         self.assertTrue(compositor_evidence(truncated+incomplete)["exact_browser_visibility"]["incomplete"])
 
+    def test_visibility_lifecycle_requires_order_and_consistent_states(self):
+        from scripts.netfx481_webview2_render import visibility_lifecycle
+        prefix = "SWCOMPAT_WV2_VISIBILITY_PHASE="
+        lines = [
+            prefix+"BASELINE,VISIBLE,VISIBLE,3,3,0,0,0,0",
+            prefix+"CONTROLLER_HIDDEN,VISIBLE,HIDDEN,3,0,1,2,0,0",
+            prefix+"CONTROLLER_RESTORED,VISIBLE,VISIBLE,3,3,0,0,0,0",
+            prefix+"PARENT_HIDDEN,HIDDEN,VISIBLE,3,0,0,3,0,0",
+            prefix+"PARENT_RESTORED,VISIBLE,VISIBLE,3,3,0,0,0,0",
+            "SWCOMPAT_WV2_VISIBILITY_RESTORED_DOM=PASS",
+            "SWCOMPAT_WV2_VISIBILITY_LIFECYCLE=PASS",
+        ]
+        log = "\n".join(lines)+"\n"
+        report = visibility_lifecycle(log)
+        self.assertEqual(report["outcome"],"PASS")
+        self.assertEqual(report["phases"]["CONTROLLER_HIDDEN"]["ancestor_visibility"],2)
+        for bad in (log.replace("BASELINE","PARENT_HIDDEN"), log+lines[0]+"\n",
+                    log.replace("3,3,0,0,0,0","129,129,0,0,0,0"),
+                    log.replace("PARENT_RESTORED,VISIBLE,VISIBLE","PARENT_RESTORED,HIDDEN,VISIBLE"),
+                    log.replace("RESTORED_DOM=PASS","RESTORED_DOM=FAIL"),
+                    log.replace("CONTROLLER_HIDDEN,VISIBLE,HIDDEN","CONTROLLER_HIDDEN,VISIBLE,UNKNOWN")):
+            self.assertIsNone(visibility_lifecycle(bad))
+        self.assertIsNone(visibility_lifecycle(""))
+        failed = log.replace("PARENT_RESTORED,VISIBLE,VISIBLE","PARENT_RESTORED,HIDDEN,VISIBLE").replace(
+            "LIFECYCLE=PASS","LIFECYCLE=FAIL")
+        self.assertEqual(visibility_lifecycle(failed)["outcome"],"FAIL")
+
     def test_native_readiness_and_observer_stages_are_exact(self):
         marker = b'SWCOMPAT_WV2_HOST_NATIVE_READY=YES\n'
         self.assertTrue(native_ready(marker))

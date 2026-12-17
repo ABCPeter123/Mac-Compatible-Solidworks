@@ -114,6 +114,46 @@ DXGI_EVENTS = ("FACTORY_ENTRY", "FACTORY_QI_UNSUPPORTED", "HWND_DEVICE_UNSUPPORT
                "SWAPCHAIN_PRESENT_OK", "SWAPCHAIN_PRESENT_FAILED", "SWAPCHAIN_DIRTY_PRESENT",
                "SWAPCHAIN_DIRTY_PRESENT_OK", "SWAPCHAIN_DIRTY_PRESENT_FAILED")
 
+VISIBILITY_PHASES = ("BASELINE", "CONTROLLER_HIDDEN", "CONTROLLER_RESTORED",
+                     "PARENT_HIDDEN", "PARENT_RESTORED")
+
+
+def visibility_lifecycle(log: str) -> dict | None:
+    """Bounded synthetic observations only; not proof of post-restore pixels."""
+    prefix = "SWCOMPAT_WV2_VISIBILITY_PHASE="
+    rows = [line for line in log.splitlines() if line.startswith(prefix)]
+    if len(rows) != len(VISIBILITY_PHASES):
+        return None
+    phases = {}
+    for expected, line in zip(VISIBILITY_PHASES, rows):
+        match = re.fullmatch(prefix + r"([A-Z_]+),(VISIBLE|HIDDEN),(VISIBLE|HIDDEN|UNKNOWN),"
+                             r"(\d{1,3}),(\d{1,3}),(\d{1,3}),(\d{1,3}),(\d{1,3}),([01])", line)
+        if not match or match[1] != expected:
+            return None
+        total, visible, self_hidden, ancestor_hidden, unknown, incomplete = map(int, match.groups()[3:])
+        if total > 128 or total != visible+self_hidden+ancestor_hidden+unknown:
+            return None
+        phases[expected] = dict(host=match[2], controller=match[3], total=total,
+                                visible=visible, self_style_unset=self_hidden,
+                                ancestor_visibility=ancestor_hidden, unknown=unknown,
+                                incomplete=bool(incomplete))
+    def status(key):
+        matches = [line.removeprefix(key) for line in log.splitlines() if line.startswith(key)]
+        return matches[0] if len(matches)==1 and matches[0] in {"PASS","FAIL"} else None
+    outcome = status("SWCOMPAT_WV2_VISIBILITY_LIFECYCLE=")
+    dom = status("SWCOMPAT_WV2_VISIBILITY_RESTORED_DOM=")
+    if outcome is None or dom is None:
+        return None
+    expected_states = (("VISIBLE","VISIBLE"),("VISIBLE","HIDDEN"),("VISIBLE","VISIBLE"),
+                       ("HIDDEN",None),("VISIBLE","VISIBLE"))
+    consistent = all(phases[name]["host"]==host and phases[name]["controller"]!="UNKNOWN"
+                     and (controller is None or phases[name]["controller"]==controller)
+                     for name,(host,controller) in zip(VISIBILITY_PHASES,expected_states))
+    if outcome=="PASS" and (not consistent or dom!="PASS"):
+        return None
+    return dict(phases=phases, restored_dom=dom, outcome=outcome)
+
+
 def compositor_evidence(log: str) -> dict:
     topology = None
     rows = re.findall(r"^SWCOMPAT_WV2_HOST_TOPOLOGY=(\d{1,3}),(\d{1,3}),(\d{1,3}),(\d{1,3}),(\d{1,3}),(\d{1,3}),([01])\r?$", log, re.M)
@@ -136,6 +176,7 @@ def compositor_evidence(log: str) -> dict:
     dxgi_observed = set(re.findall(r"SWCOMPAT_DXGI_API=([A-Z0-9_]+)\.", log))
     return {"window_topology": topology,
             "exact_browser_visibility": exact_visibility,
+            "visibility_lifecycle": visibility_lifecycle(log),
             "javascript_timers": timers[0] if len(timers)==1 else "UNKNOWN",
             "dcomp_calls": [key for key in DCOMP_EVENTS if key in observed],
             "dxgi_calls": [key for key in DXGI_EVENTS if key in dxgi_observed],

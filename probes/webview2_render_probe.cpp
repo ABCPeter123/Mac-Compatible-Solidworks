@@ -405,6 +405,48 @@ static void record_topology(HWND root) {
     fflush(stdout);
 }
 
+// Only the self-authored local browser host is mutated, after the ordinary
+// rendering/capture checks. This test never operates on a vendor HWND.
+static bool visibility_phase(const char *phase, HWND window,
+                             ICoreWebView2Controller *controller,
+                             bool expect_host, int expect_controller) {
+    pump_for(1000);
+    BOOL flag=FALSE;
+    HRESULT hr=controller->get_IsVisible(&flag);
+    const bool host=IsWindowVisible(window)!=FALSE && !IsIconic(window);
+    Topology t={}; t.root=window;
+    EnumChildWindows(window,topology_child,reinterpret_cast<LPARAM>(&t));
+    printf("SWCOMPAT_WV2_VISIBILITY_PHASE=%s,%s,%s,%u,%u,%u,%u,%u,%u\n",
+        phase,host?"VISIBLE":"HIDDEN",FAILED(hr)?"UNKNOWN":flag?"VISIBLE":"HIDDEN",
+        t.exact,t.exact_visible,t.exact_self_hidden,t.exact_ancestor_hidden,
+        t.exact_unknown,(t.truncated||t.class_unreadable)?1u:0u);
+    fflush(stdout);
+    return SUCCEEDED(hr) && host==expect_host &&
+        (expect_controller<0 || (flag!=FALSE)==(expect_controller!=0));
+}
+static bool synthetic_visibility_lifecycle(HWND window, Result *result) {
+    if(!window || !result || !result->controller || !result->webview) return false;
+    auto *controller=result->controller.Get();
+    bool ok=visibility_phase("BASELINE",window,controller,true,1);
+    const HRESULT hide=controller->put_IsVisible(FALSE);
+    ok=visibility_phase("CONTROLLER_HIDDEN",window,controller,true,0)&&SUCCEEDED(hide)&&ok;
+    const HRESULT show=controller->put_IsVisible(TRUE);
+    ok=visibility_phase("CONTROLLER_RESTORED",window,controller,true,1)&&SUCCEEDED(show)&&ok;
+    ShowWindow(window,SW_HIDE);
+    // Controller visibility on a hidden parent is an observation, not assumed.
+    ok=visibility_phase("PARENT_HIDDEN",window,controller,false,-1)&&ok;
+    ShowWindow(window,SW_SHOWNORMAL);
+    const HRESULT notify=controller->NotifyParentWindowPositionChanged();
+    // Do not set IsVisible again: observe whether restoring the parent suffices.
+    ok=visibility_phase("PARENT_RESTORED",window,controller,true,1)&&SUCCEEDED(notify)&&ok;
+    const bool dom=SUCCEEDED(verify_css_layout(result->webview.Get())) &&
+        SUCCEEDED(verify_script_result(result->webview.Get(),L"document.visibilityState",L"\"visible\""));
+    puts(dom?"SWCOMPAT_WV2_VISIBILITY_RESTORED_DOM=PASS":"SWCOMPAT_WV2_VISIBILITY_RESTORED_DOM=FAIL");
+    puts(ok&&dom?"SWCOMPAT_WV2_VISIBILITY_LIFECYCLE=PASS":"SWCOMPAT_WV2_VISIBILITY_LIFECYCLE=FAIL");
+    fflush(stdout);
+    return ok&&dom;
+}
+
 static HRESULT arm_animation_frames(ICoreWebView2 *webview) {
     const wchar_t *script =
         L"(() => {"
@@ -738,6 +780,10 @@ int main() {
         printf("SWCOMPAT_WV2_HOST_LATE_RAF=%s\n",sample_animation_frames(result->webview.Get()));
         fflush(stdout);
     }
+    wchar_t visibility_flag[4]={};
+    const bool visibility_trial=GetEnvironmentVariableW(
+        L"SWCOMPAT_SYNTHETIC_VISIBILITY_LIFECYCLE",visibility_flag,4)==1 && visibility_flag[0]==L'1';
+    if(visibility_trial) synthetic_visibility_lifecycle(window,result.get());
     puts("SWCOMPAT_WV2_RENDER_SCHEMA=1");
     puts("SWCOMPAT_WV2_RENDER_ENVIRONMENT=READY");
     puts("SWCOMPAT_WV2_RENDER_CONTROLLER=READY");
