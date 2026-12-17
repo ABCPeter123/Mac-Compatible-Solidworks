@@ -17,6 +17,7 @@
 #include <cwchar>
 #include <string>
 #include <vector>
+#include <memory>
 
 using Microsoft::WRL::Callback;
 using Microsoft::WRL::ComPtr;
@@ -246,19 +247,21 @@ static HRESULT verify_script_result(ICoreWebView2 *webview, LPCWSTR script,
         bool done = false;
         HRESULT status = E_UNEXPECTED;
         bool matched = false;
-    } state;
+    };
+    auto state = std::make_shared<Completion>();
+    std::wstring expected(expected_json);
     auto callback = Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
-        [&state, expected_json](HRESULT code, LPCWSTR json) -> HRESULT {
-            state.status = code;
-            state.matched = SUCCEEDED(code) && json && wcscmp(json, expected_json) == 0;
-            state.done = true;
+        [state, expected](HRESULT code, LPCWSTR json) -> HRESULT {
+            state->status = code;
+            state->matched = SUCCEEDED(code) && json && wcscmp(json, expected.c_str()) == 0;
+            state->done = true;
             return S_OK;
         });
     HRESULT request = webview->ExecuteScript(script, callback.Get());
     if (FAILED(request)) return request;
-    if (!wait_for(state.done, 20000)) return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
-    if (FAILED(state.status)) return state.status;
-    return state.matched ? S_OK : E_FAIL;
+    if (!wait_for(state->done, 20000)) return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
+    if (FAILED(state->status)) return state->status;
+    return state->matched ? S_OK : E_FAIL;
 }
 
 static HRESULT verify_canvas_2d(ICoreWebView2 *webview) {
@@ -353,22 +356,23 @@ static const char *sample_animation_frames(ICoreWebView2 *webview) {
         HRESULT hr = E_UNEXPECTED;
         bool ticked = false;
         bool stalled = false;
-    } state;
+    };
+    auto state = std::make_shared<Sample>();
     auto callback = Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
-        [&state](HRESULT hr, LPCWSTR value) -> HRESULT {
-            state.hr = hr;
+        [state](HRESULT hr, LPCWSTR value) -> HRESULT {
+            state->hr = hr;
             if (SUCCEEDED(hr) && value) {
-                state.ticked = wcscmp(value, L"\"SWCOMPAT_RAF_TICKED\"") == 0;
-                state.stalled = wcscmp(value, L"\"SWCOMPAT_RAF_STALLED\"") == 0;
+                state->ticked = wcscmp(value, L"\"SWCOMPAT_RAF_TICKED\"") == 0;
+                state->stalled = wcscmp(value, L"\"SWCOMPAT_RAF_STALLED\"") == 0;
             }
-            state.done = true;
+            state->done = true;
             return S_OK;
         });
     HRESULT request = webview->ExecuteScript(script, callback.Get());
-    if (FAILED(request) || !wait_for(state.done, 20000) || FAILED(state.hr)) {
+    if (FAILED(request) || !wait_for(state->done, 20000) || FAILED(state->hr)) {
         return "SCRIPT_FAILED";
     }
-    return state.ticked ? "TICKED" : (state.stalled ? "STALLED" : "SCRIPT_FAILED");
+    return state->ticked ? "TICKED" : (state->stalled ? "STALLED" : "SCRIPT_FAILED");
 }
 
 int main() {
@@ -399,53 +403,53 @@ int main() {
     profile += L"swcompat-webview2-html-";
     profile += std::to_wstring(GetCurrentProcessId());
 
-    Result result;
+    auto result = std::make_shared<Result>();
     auto environment_cb = Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
-        [&result](HRESULT code, ICoreWebView2Environment *env) -> HRESULT {
-            result.environment_done = true;
-            result.environment_hr = code;
-            if (SUCCEEDED(code) && env) result.environment = env;
-            else if (SUCCEEDED(code)) result.environment_hr = E_POINTER;
+        [result](HRESULT code, ICoreWebView2Environment *env) -> HRESULT {
+            result->environment_done = true;
+            result->environment_hr = code;
+            if (SUCCEEDED(code) && env) result->environment = env;
+            else if (SUCCEEDED(code)) result->environment_hr = E_POINTER;
             return S_OK;
         });
     HRESULT request = create(nullptr, profile.c_str(), nullptr, environment_cb.Get());
     if (FAILED(request)) return fail("ENVIRONMENT_REQUEST", request);
-    if (!wait_for(result.environment_done, 30000)) return fail("ENVIRONMENT_TIMEOUT", HRESULT_FROM_WIN32(ERROR_TIMEOUT));
-    if (FAILED(result.environment_hr) || !result.environment)
-        return fail("ENVIRONMENT_CALLBACK", result.environment_hr);
+    if (!wait_for(result->environment_done, 30000)) return fail("ENVIRONMENT_TIMEOUT", HRESULT_FROM_WIN32(ERROR_TIMEOUT));
+    if (FAILED(result->environment_hr) || !result->environment)
+        return fail("ENVIRONMENT_CALLBACK", result->environment_hr);
 
     auto controller_cb = Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
-        [&result](HRESULT code, ICoreWebView2Controller *controller) -> HRESULT {
-            result.controller_done = true;
-            result.controller_hr = code;
-            if (SUCCEEDED(code) && controller) result.controller = controller;
-            else if (SUCCEEDED(code)) result.controller_hr = E_POINTER;
+        [result](HRESULT code, ICoreWebView2Controller *controller) -> HRESULT {
+            result->controller_done = true;
+            result->controller_hr = code;
+            if (SUCCEEDED(code) && controller) result->controller = controller;
+            else if (SUCCEEDED(code)) result->controller_hr = E_POINTER;
             return S_OK;
         });
-    request = result.environment->CreateCoreWebView2Controller(window, controller_cb.Get());
+    request = result->environment->CreateCoreWebView2Controller(window, controller_cb.Get());
     if (FAILED(request)) return fail("CONTROLLER_REQUEST", request);
-    if (!wait_for(result.controller_done, 30000)) return fail("CONTROLLER_TIMEOUT", HRESULT_FROM_WIN32(ERROR_TIMEOUT));
-    if (FAILED(result.controller_hr) || !result.controller)
-        return fail("CONTROLLER_CALLBACK", result.controller_hr);
+    if (!wait_for(result->controller_done, 30000)) return fail("CONTROLLER_TIMEOUT", HRESULT_FROM_WIN32(ERROR_TIMEOUT));
+    if (FAILED(result->controller_hr) || !result->controller)
+        return fail("CONTROLLER_CALLBACK", result->controller_hr);
 
-    HRESULT hr = result.controller->get_CoreWebView2(&result.webview);
-    if (FAILED(hr) || !result.webview) return fail("WEBVIEW_INTERFACE", FAILED(hr) ? hr : E_POINTER);
+    HRESULT hr = result->controller->get_CoreWebView2(&result->webview);
+    if (FAILED(hr) || !result->webview) return fail("WEBVIEW_INTERFACE", FAILED(hr) ? hr : E_POINTER);
     RECT bounds = {0, 0, 480, 320};
-    hr = result.controller->put_Bounds(bounds);
+    hr = result->controller->put_Bounds(bounds);
     if (FAILED(hr)) return fail("CONTROLLER_BOUNDS", hr);
-    hr = result.controller->put_IsVisible(TRUE);
+    hr = result->controller->put_IsVisible(TRUE);
     if (FAILED(hr)) return fail("CONTROLLER_VISIBLE", hr);
 
     auto navigation_cb = Callback<ICoreWebView2NavigationCompletedEventHandler>(
-        [&result](ICoreWebView2 *, ICoreWebView2NavigationCompletedEventArgs *args) -> HRESULT {
+        [result](ICoreWebView2 *, ICoreWebView2NavigationCompletedEventArgs *args) -> HRESULT {
             BOOL success = FALSE;
             HRESULT code = args ? args->get_IsSuccess(&success) : E_POINTER;
-            result.navigation_hr = FAILED(code) ? code : (success ? S_OK : E_FAIL);
-            result.navigation_done = true;
+            result->navigation_hr = FAILED(code) ? code : (success ? S_OK : E_FAIL);
+            result->navigation_done = true;
             return S_OK;
         });
     EventRegistrationToken navigation_token = {};
-    hr = result.webview->add_NavigationCompleted(navigation_cb.Get(), &navigation_token);
+    hr = result->webview->add_NavigationCompleted(navigation_cb.Get(), &navigation_token);
     if (FAILED(hr)) return fail("NAVIGATION_HANDLER", hr);
     const wchar_t *html =
         L"<!doctype html><html data-swcompat='ready'><head><meta charset='utf-8'>"
@@ -455,19 +459,19 @@ int main() {
         L"#swcompat-marker{position:absolute;left:25%;top:25%;width:50%;height:50%;"
         L"background:rgb(29,205,91)}</style></head>"
         L"<body><div id='swcompat-marker'>render-test</div></body></html>";
-    hr = result.webview->NavigateToString(html);
+    hr = result->webview->NavigateToString(html);
     if (FAILED(hr)) return fail("NAVIGATION_REQUEST", hr);
-    if (!wait_for(result.navigation_done, 30000))
+    if (!wait_for(result->navigation_done, 30000))
         return fail("NAVIGATION_TIMEOUT", HRESULT_FROM_WIN32(ERROR_TIMEOUT));
-    if (FAILED(result.navigation_hr)) return fail("NAVIGATION_CALLBACK", result.navigation_hr);
-    result.webview->remove_NavigationCompleted(navigation_token);
+    if (FAILED(result->navigation_hr)) return fail("NAVIGATION_CALLBACK", result->navigation_hr);
+    result->webview->remove_NavigationCompleted(navigation_token);
 
     auto script_cb = Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
-        [&result](HRESULT code, LPCWSTR json) -> HRESULT {
-            result.script_hr = code;
-            result.dom_ok = SUCCEEDED(code) && json &&
+        [result](HRESULT code, LPCWSTR json) -> HRESULT {
+            result->script_hr = code;
+            result->dom_ok = SUCCEEDED(code) && json &&
                             wcscmp(json, L"\"SWCOMPAT_DOM_OK\"") == 0;
-            result.script_done = true;
+            result->script_done = true;
             return S_OK;
         });
     const wchar_t *javascript =
@@ -476,33 +480,58 @@ int main() {
         L"document.documentElement.dataset.swcompat === 'ready' &&"
         L"getComputedStyle(e).backgroundColor === 'rgb(29, 205, 91)'"
         L" ? 'SWCOMPAT_DOM_OK' : 'SWCOMPAT_DOM_BAD'; })()";
-    hr = result.webview->ExecuteScript(javascript, script_cb.Get());
+    hr = result->webview->ExecuteScript(javascript, script_cb.Get());
     if (FAILED(hr)) return fail("SCRIPT_REQUEST", hr);
-    if (!wait_for(result.script_done, 30000))
+    if (!wait_for(result->script_done, 30000))
         return fail("SCRIPT_TIMEOUT", HRESULT_FROM_WIN32(ERROR_TIMEOUT));
-    if (FAILED(result.script_hr) || !result.dom_ok)
-        return fail("SCRIPT_DOM", FAILED(result.script_hr) ? result.script_hr : E_FAIL);
+    if (FAILED(result->script_hr) || !result->dom_ok)
+        return fail("SCRIPT_DOM", FAILED(result->script_hr) ? result->script_hr : E_FAIL);
 
     // These checks deliberately precede *all* screenshot or GDI readbacks.
-    hr = verify_canvas_2d(result.webview.Get());
+    hr = verify_canvas_2d(result->webview.Get());
     if (FAILED(hr)) return fail("CANVAS_2D", hr);
     puts("SWCOMPAT_WV2_CANVAS_2D=PASS");
     std::fflush(stdout);
-    hr = verify_canvas_png_encoding(result.webview.Get());
+    hr = verify_canvas_png_encoding(result->webview.Get());
     if (FAILED(hr)) return fail("CANVAS_PNG", hr);
     puts("SWCOMPAT_WV2_CANVAS_PNG=PASS");
     puts("SWCOMPAT_WV2_CANVAS_PROBE=COMPLETE");
     std::fflush(stdout);
 
+    // Only this self-authored local page is eligible for the activation trial.
+    wchar_t focus_flag[4]={};
+    bool focus_trial=GetEnvironmentVariableW(L"SWCOMPAT_SYNTHETIC_FOCUS",focus_flag,4)==1
+        && focus_flag[0]==L'1';
+    if(focus_trial){
+        ShowWindow(window,SW_RESTORE);
+        SetForegroundWindow(window);
+        SetActiveWindow(window);
+        RedrawWindow(window,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_UPDATENOW);
+        HRESULT position=result->controller->NotifyParentWindowPositionChanged();
+        HRESULT focus=result->controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+        printf("SWCOMPAT_WV2_HOST_POSITION=%s\n",SUCCEEDED(position)?"PASS":"FAIL");
+        printf("SWCOMPAT_WV2_HOST_FOCUS=%s\n",SUCCEEDED(focus)?"PASS":"FAIL");
+        pump_for(500);
+    }
+    BOOL visible=FALSE;
+    HRESULT visible_hr=result->controller->get_IsVisible(&visible);
+    printf("SWCOMPAT_WV2_HOST_HWND=%s\n",IsWindowVisible(window)&&!IsIconic(window)?"VISIBLE":"HIDDEN");
+    printf("SWCOMPAT_WV2_HOST_FOREGROUND=%s\n",GetForegroundWindow()==window?"YES":"NO");
+    printf("SWCOMPAT_WV2_HOST_CONTROLLER=%s\n",FAILED(visible_hr)?"UNKNOWN":visible?"VISIBLE":"HIDDEN");
+    HRESULT page=verify_script_result(result->webview.Get(),
+        L"document.visibilityState",L"\"visible\"");
+    printf("SWCOMPAT_WV2_HOST_PAGE=%s\n",SUCCEEDED(page)?"VISIBLE":"NOT_VERIFIED");
+    fflush(stdout);
+
     // CSS layout and compositor scheduling are separate from Canvas backing store.
-    hr = verify_css_layout(result.webview.Get());
+    hr = verify_css_layout(result->webview.Get());
     if (FAILED(hr)) return fail("CSS_LAYOUT", hr);
     puts("SWCOMPAT_WV2_LAYOUT_CSS=PASS");
     std::fflush(stdout);
-    hr = arm_animation_frames(result.webview.Get());
+    hr = arm_animation_frames(result->webview.Get());
     if (FAILED(hr)) return fail("RAF_ARM", hr);
     pump_for(1800);
-    const char *raf = sample_animation_frames(result.webview.Get());
+    const char *raf = sample_animation_frames(result->webview.Get());
     std::printf("SWCOMPAT_WV2_LAYOUT_RAF=%s\n", raf);
     puts("SWCOMPAT_WV2_LAYOUT_PROBE=COMPLETE");
     std::fflush(stdout);
@@ -513,21 +542,21 @@ int main() {
     hr = CreateStreamOnHGlobal(nullptr, TRUE, &png);
     if (FAILED(hr) || !png) return fail("PREVIEW_STREAM", FAILED(hr) ? hr : E_POINTER);
     auto preview_cb = Callback<ICoreWebView2CapturePreviewCompletedHandler>(
-        [&result](HRESULT code) -> HRESULT {
-            result.preview_hr = code;
-            result.preview_done = true;
+        [result](HRESULT code) -> HRESULT {
+            result->preview_hr = code;
+            result->preview_done = true;
             return S_OK;
         });
     const char *capture_status = "PASS";
     const char *method = "CAPTURE_PREVIEW";
-    hr = result.webview->CapturePreview(
+    hr = result->webview->CapturePreview(
         COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG, png.Get(), preview_cb.Get());
     bool native_capture_ok = false;
     if (FAILED(hr)) {
         capture_status = "REQUEST_FAILED";
-    } else if (!wait_for(result.preview_done, 15000)) {
+    } else if (!wait_for(result->preview_done, 15000)) {
         capture_status = "TIMEOUT";
-    } else if (FAILED(result.preview_hr)) {
+    } else if (FAILED(result->preview_hr)) {
         capture_status = "CALLBACK_FAILED";
     } else if (!save_preview(png.Get())) {
         capture_status = "WRITE_FAILED";
@@ -538,20 +567,20 @@ int main() {
     if (!native_capture_ok) {
         method = "CDP_FALLBACK";
         auto cdp_cb = Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>(
-            [&result](HRESULT code, LPCWSTR reply) -> HRESULT {
-                result.cdp_done = true;
-                result.cdp_hr = code;
-                if (SUCCEEDED(code) && reply) result.cdp_reply = reply;
+            [result](HRESULT code, LPCWSTR reply) -> HRESULT {
+                result->cdp_done = true;
+                result->cdp_hr = code;
+                if (SUCCEEDED(code) && reply) result->cdp_reply = reply;
                 return S_OK;
             });
-        hr = result.webview->CallDevToolsProtocolMethod(
+        hr = result->webview->CallDevToolsProtocolMethod(
             L"Page.captureScreenshot", L"{\"format\":\"png\",\"captureBeyondViewport\":false}",
             cdp_cb.Get());
         if (FAILED(hr)) return fail("CDP_REQUEST", hr);
-        if (!wait_for(result.cdp_done, 30000))
+        if (!wait_for(result->cdp_done, 30000))
             return fail("CDP_TIMEOUT", HRESULT_FROM_WIN32(ERROR_TIMEOUT));
-        if (FAILED(result.cdp_hr)) return fail("CDP_CALLBACK", result.cdp_hr);
-        if (!save_cdp_preview(result.cdp_reply)) return fail("CDP_DECODE", E_FAIL);
+        if (FAILED(result->cdp_hr)) return fail("CDP_CALLBACK", result->cdp_hr);
+        if (!save_cdp_preview(result->cdp_reply)) return fail("CDP_DECODE", E_FAIL);
     }
 
     puts("SWCOMPAT_WV2_RENDER_SCHEMA=1");
@@ -563,9 +592,9 @@ int main() {
     std::printf("SWCOMPAT_WV2_RENDER_PREVIEW=%s\n", method);
     puts("SWCOMPAT_WV2_RENDER_PROBE=PASS");
     std::fflush(stdout);
-    result.webview.Reset();
-    result.controller.Reset();
-    result.environment.Reset();
+    result->webview.Reset();
+    result->controller.Reset();
+    result->environment.Reset();
     png.Reset();
     DestroyWindow(window);
     UnregisterClassW(klass.lpszClassName, klass.hInstance);
