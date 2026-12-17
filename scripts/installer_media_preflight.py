@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import struct
+import stat
 
 MAX_FILES = 50000
 MAX_DEPTH = 16
@@ -201,6 +202,26 @@ def package_header(path: Path, extension: str) -> str:
         return "UNREADABLE"
 
 
+def _entry_kind(path: Path) -> str:
+    """Classify one stable filesystem entry without following links.
+    
+    Windows reparse points are conservatively excluded, including junctions.
+    OSError deliberately propagates so an inaccessible entry is not mistaken
+    for an absent package. This is not protection against concurrent changes.
+    """
+    info = path.lstat()
+    if stat.S_ISLNK(info.st_mode) or (
+        getattr(info, "st_file_attributes", 0) &
+        getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+    ):
+        return "link_or_reparse"
+    if stat.S_ISDIR(info.st_mode):
+        return "directory"
+    if stat.S_ISREG(info.st_mode):
+        return "regular"
+    return "special_file"
+
+
 def inventory(media: Path, *, max_files: int = MAX_FILES, max_entries: int = MAX_ENTRIES) -> dict:
     """Inventory a local installer executable or extracted directory without following symlinks."""
     if max_files < 1:
@@ -208,52 +229,59 @@ def inventory(media: Path, *, max_files: int = MAX_FILES, max_entries: int = MAX
     if not 1 <= max_entries <= MAX_ENTRIES:
         raise ValueError("max_entries outside bounded scan range")
     media = media.expanduser()
-    if media.is_symlink() or getattr(media, "is_junction", lambda: False)():
-        raise ValueError("Media root must not be a symlink or junction")
+    root_kind = _entry_kind(media)
+    if root_kind not in {"regular", "directory"}:
+        raise ValueError("Media root must be a regular file or directory, not a link or reparse point")
     media = media.resolve(strict=True)
-    if not media.is_file() and not media.is_dir():
-        raise ValueError("Media must be a regular file or directory")
     count, skipped_symlinks = 0, 0
+    omissions: Counter[str] = Counter()
     public_names_found: set[str] = set()
     public_names = {name for names in PACKAGE_GROUPS.values() for name in names}
     headers = {name:Counter() for name in public_names}
     kinds: Counter[str] = Counter()
-    root_setup = nested_setup = bootstrapper = incomplete = False
+    root_setup = nested_setup = bootstrapper = False
     setup_file: Path | None = None
     setup_rank = 0
     entrypoint_counts = Counter({1: 0, 2: 0, 3: 0})
     entries_examined = 0
     entries_queued = 1
-    one_file = media.is_file()
+    one_file = root_kind == "regular"
     queue = [(media, 0)]
     while queue:
         current, depth = queue.pop()
         entries_examined += 1
-        if current.is_symlink() or getattr(current, "is_junction", lambda: False)():
-            skipped_symlinks += 1
+        try:
+            kind = _entry_kind(current)
+        except OSError:
+            omissions["metadata_error"] += 1
             continue
-        if current.is_dir():
+        if kind == "link_or_reparse":
+            skipped_symlinks += 1
+            omissions["link_or_reparse"] += 1
+            continue
+        if kind == "directory":
             if depth >= MAX_DEPTH:
-                incomplete = True
+                omissions["depth_limit"] += 1
                 continue
             try:
                 children = []
                 with os.scandir(current) as items:
                     for item in items:
                         if entries_queued >= max_entries:
-                            incomplete = True
+                            omissions["entry_limit"] += 1
                             break
                         children.append(Path(item.path))
                         entries_queued += 1
             except OSError:
-                incomplete = True
+                omissions["directory_error"] += 1
             queue.extend((child, depth + 1) for child in sorted(
                 children, key=lambda p: (p.name.casefold(), p.name), reverse=True))
             continue
-        if not current.is_file():
+        if kind != "regular":
+            omissions["special_file"] += 1
             continue
         if count >= max_files:
-            incomplete = True
+            omissions["file_limit"] += 1
             break
         count += 1
         extension = current.suffix.casefold()
@@ -281,6 +309,7 @@ def inventory(media: Path, *, max_files: int = MAX_FILES, max_entries: int = MAX
             setup_rank, setup_file = rank, current
         elif rank and rank == setup_rank:
             setup_file = None
+    incomplete = bool(omissions)
     return {
         "schema": 1,
         "reference_product": "SOLIDWORKS Design 2026",
@@ -298,6 +327,9 @@ def inventory(media: Path, *, max_files: int = MAX_FILES, max_entries: int = MAX
                               "root_setup": entrypoint_counts[3]},
         "extension_counts": dict(sorted(kinds.items())),
         "scan_incomplete": incomplete,
+        "scan_omissions": {reason: omissions[reason] for reason in (
+            "metadata_error", "directory_error", "link_or_reparse",
+            "special_file", "depth_limit", "entry_limit", "file_limit")},
         "symlinks_skipped": skipped_symlinks,
         "entrypoints": {
             "root_setup_observed": root_setup,
@@ -324,6 +356,8 @@ def inventory(media: Path, *, max_files: int = MAX_FILES, max_entries: int = MAX
         "interpretation": [
             "Read-only local media inventory; no SOLIDWORKS installation or compatibility test.",
             "Unobserved files might be downloaded later or omitted from partial media.",
+            "Skipped links, special entries, enumeration errors and scan limits make selection incomplete.",
+            "Omission counts describe scan events, not the number of files omitted.",
             "Package header matches are format hints only, not authenticity, validity or completeness.",
             "Use SOLIDWORKS Installation Manager; do not manually install component MSI files.",
             "PE imports are limited static indicators, not complete Windows API requirements.",
@@ -341,8 +375,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         source = args.media.expanduser()
-        if source.is_symlink() or getattr(source, "is_junction", lambda: False)():
-            parser.error("Media root must not be a symlink or junction")
+        source_kind = _entry_kind(source)
+        if source_kind not in {"regular", "directory"}:
+            parser.error("Media root must be a regular file or directory, not a link or reparse point")
         source = source.resolve(strict=True)
         output = args.output.expanduser().resolve(strict=False)
         if source.is_dir() and (output == source or source in output.parents):

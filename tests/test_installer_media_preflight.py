@@ -93,6 +93,9 @@ class InstallerMediaPreflightTests(unittest.TestCase):
             result = inventory(root)
             self.assertFalse(result["package_indicators"]["vcredist_x64"]["observed"])
             self.assertEqual(result["symlinks_skipped"], 1)
+            self.assertTrue(result["scan_incomplete"])
+            self.assertEqual(result["scan_omissions"]["link_or_reparse"], 1)
+            self.assertEqual(result["entrypoint_selection_status"], "INCOMPLETE_SCAN")
 
     def test_refuses_to_write_report_into_media(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -138,6 +141,7 @@ class InstallerMediaPreflightTests(unittest.TestCase):
             result = inventory(root, max_entries=3)
             self.assertEqual(result["entries_examined"], 3)
             self.assertFalse(result["scan_incomplete"])
+            self.assertTrue(all(value == 0 for value in result["scan_omissions"].values()))
 
     def test_nested_setup_precedes_bootstrapper(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -249,6 +253,56 @@ class InstallerMediaPreflightTests(unittest.TestCase):
             self.assertEqual(result["entrypoint_selection_status"], "INCOMPLETE_SCAN")
             self.assertEqual(result["entrypoint_counts"]["root_setup"], 1)
             self.assertEqual(result["entrypoint_pe"], {"format": "incomplete_scan"})
+
+    def test_metadata_error_is_not_silent_absence(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            synthetic_pe(root / "setup.exe")
+            private = root / "private-package.msi"
+            private.write_bytes(b"data")
+            original = Path.lstat
+            def checked(path):
+                if path == private:
+                    raise PermissionError("private package metadata")
+                return original(path)
+            with patch.object(Path, "lstat", checked):
+                result = inventory(root)
+            self.assertTrue(result["scan_incomplete"])
+            self.assertEqual(result["scan_omissions"]["metadata_error"], 1)
+            self.assertEqual(result["entrypoint_pe"], {"format": "incomplete_scan"})
+            self.assertNotIn("private-package", json.dumps(result))
+
+    def test_reparse_attributes_are_excluded_even_for_directory_modes(self):
+        import stat
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from scripts.installer_media_preflight import _entry_kind
+        attrs = SimpleNamespace(st_mode=stat.S_IFDIR, st_file_attributes=0x400)
+        with patch.object(Path, "lstat", return_value=attrs):
+            self.assertEqual(_entry_kind(Path("private")), "link_or_reparse")
+            with self.assertRaises(ValueError):
+                inventory(Path("private"))
+
+    def test_special_entry_is_not_opened_or_counted_as_package(self):
+        import stat
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            private = root / "vba71.msi"
+            private.write_bytes(b"data")
+            original = Path.lstat
+            def checked(path):
+                if path == private:
+                    return SimpleNamespace(st_mode=stat.S_IFIFO)
+                return original(path)
+            with patch.object(Path, "lstat", checked):
+                result = inventory(root)
+            self.assertTrue(result["scan_incomplete"])
+            self.assertEqual(result["scan_omissions"]["special_file"], 1)
+            self.assertFalse(result["package_indicators"]["vba71"]["observed"])
+            self.assertEqual(result["files_examined"], 0)
 
     def test_import_directory_requires_terminator_and_bounded_names(self):
         with tempfile.TemporaryDirectory() as temp:
