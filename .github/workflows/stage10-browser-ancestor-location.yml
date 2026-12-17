@@ -29,8 +29,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Fixture failed" }
           & build/installer-ui/Release/solidworks_installer_ui_probe.exe --browser-descendant-control
           if ($LASTEXITCODE -ne 0) { throw "Descendant control failed" }
-          & build/installer-ui/Release/solidworks_installer_ui_probe.exe --browser-host-window-control
-          if ($LASTEXITCODE -ne 0) { throw "Browser host window control failed" }
+          $result = & build/installer-ui/Release/solidworks_installer_ui_probe.exe --browser-host-window-control
+          $result | Write-Output
+          if ($LASTEXITCODE -ne 0 -or $result -notcontains "SWCOMPAT_BROWSER_HOST_WINDOW_CONTROL=PASS" -or $result -notcontains "SWCOMPAT_BROWSER_ANCESTOR_LOCATION_CONTROL=PASS") { throw "Browser host window or ancestor location control failed" }
       - uses: actions/upload-artifact@v4
         with:
           name: browser-descendant-probe
