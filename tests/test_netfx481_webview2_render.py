@@ -110,19 +110,26 @@ class SamePrefixRenderTests(unittest.TestCase):
         self.assertEqual(visibility_lifecycle(failed)["outcome"],"FAIL")
 
     def test_restored_capture_requires_complete_lifecycle_and_order(self):
-        from scripts.netfx481_webview2_render import restored_capture_ready, VISIBILITY_PHASES
-        rows=[b"SWCOMPAT_WV2_HOST_NATIVE_READY=YES", b"SWCOMPAT_WV2_HOST_NATIVE_LATE_READY=YES"]
+        from scripts.netfx481_webview2_render import (restored_capture_ready,
+            VISIBILITY_PHASES, PRESENT_PHASES, VISIBILITY_BEGIN, RESTORED_READY)
+        rows=[marker for _, marker in PRESENT_PHASES]+[VISIBILITY_BEGIN]
         for phase, state in zip(VISIBILITY_PHASES, ("VISIBLE,VISIBLE","VISIBLE,HIDDEN",
                               "VISIBLE,VISIBLE","HIDDEN,VISIBLE","VISIBLE,VISIBLE")):
             rows.append(("SWCOMPAT_WV2_VISIBILITY_PHASE="+phase+","+state+",0,0,0,0,0,0").encode())
         rows += [b"SWCOMPAT_WV2_VISIBILITY_RESTORED_DOM=PASS",b"SWCOMPAT_WV2_VISIBILITY_LIFECYCLE=PASS",
-                 b"SWCOMPAT_WV2_HOST_NATIVE_RESTORED_READY=YES"]
+                 RESTORED_READY]
         raw=b"\n".join(rows)
         self.assertTrue(restored_capture_ready(raw))
-        self.assertFalse(restored_capture_ready(raw+b"\n"+rows[-1]))
-        self.assertFalse(restored_capture_ready(b"\n".join(rows[:-2]+[rows[-1],rows[-2]])))
+        for index in range(len(rows)):
+            self.assertFalse(restored_capture_ready(b"\n".join(rows[:index]+rows[index+1:])))
+            self.assertFalse(restored_capture_ready(raw+b"\n"+rows[index]))
+        for index in range(len(rows)-1):
+            swapped=rows.copy()
+            swapped[index],swapped[index+1]=swapped[index+1],swapped[index]
+            self.assertFalse(restored_capture_ready(b"\n".join(swapped)))
         self.assertFalse(restored_capture_ready(raw.replace(b"RESTORED_DOM=PASS",b"RESTORED_DOM=FAIL")))
-        self.assertFalse(restored_capture_ready(raw.replace(b"CONTROLLER_HIDDEN",b"BASELINE")))
+        self.assertFalse(restored_capture_ready(raw+b"\nSWCOMPAT_WV2_VISIBILITY_BEGIN=NO"))
+
 
     def test_native_readiness_and_observer_stages_are_exact(self):
         marker = b'SWCOMPAT_WV2_HOST_NATIVE_READY=YES\n'

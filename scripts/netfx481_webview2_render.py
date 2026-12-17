@@ -198,6 +198,7 @@ def native_late_ready(raw: bytes) -> bool:
     return lines.count(late) == 1 and lines.index(NATIVE_READY) < lines.index(late)
 
 RESTORED_READY = b"SWCOMPAT_WV2_HOST_NATIVE_RESTORED_READY=YES"
+VISIBILITY_BEGIN = b"SWCOMPAT_WV2_VISIBILITY_BEGIN=YES"
 
 PRESENT_PHASES = (
     ("early", NATIVE_READY),
@@ -222,15 +223,21 @@ def presentation_phase_ready(raw: bytes, phase: str) -> bool:
     return False
 
 def restored_capture_ready(raw: bytes) -> bool:
-    if not native_late_ready(raw):
+    if len(raw) > render.MAX_LOG_BYTES:
         return False
     lines = raw.splitlines()
-    marker = RESTORED_READY
-    late = b"SWCOMPAT_WV2_HOST_NATIVE_LATE_READY=YES"
-    passed = b"SWCOMPAT_WV2_VISIBILITY_LIFECYCLE=PASS"
-    if lines.count(marker)!=1 or lines.count(passed)!=1:
+    rows = [line for line in lines if line.startswith(b"SWCOMPAT_WV2_VISIBILITY_PHASE=")]
+    if len(rows) != len(VISIBILITY_PHASES):
         return False
-    if not lines.index(late)<lines.index(passed)<lines.index(marker):
+    ordered = [marker for _, marker in PRESENT_PHASES] + [
+        VISIBILITY_BEGIN, *rows, b"SWCOMPAT_WV2_VISIBILITY_RESTORED_DOM=PASS",
+        b"SWCOMPAT_WV2_VISIBILITY_LIFECYCLE=PASS", RESTORED_READY]
+    if any(lines.count(marker)!=1 for marker in ordered):
+        return False
+    positions = [lines.index(marker) for marker in ordered]
+    if positions != sorted(positions):
+        return False
+    if sum(line.startswith(b"SWCOMPAT_WV2_VISIBILITY_BEGIN=") for line in lines)!=1:
         return False
     report = visibility_lifecycle(raw.decode("utf-8",errors="replace"))
     return report is not None and report["outcome"]=="PASS"
@@ -379,7 +386,7 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
                                 if phase_trial:
                                     lines = partial.splitlines()
                                     for index, (phase, marker) in enumerate(PRESENT_PHASES):
-                                        if any(m in lines for _, m in PRESENT_PHASES[index+1:]) or (visibility_trial and RESTORED_READY in lines):
+                                        if any(m in lines for _, m in PRESENT_PHASES[index+1:]) or (visibility_trial and (VISIBILITY_BEGIN in lines or RESTORED_READY in lines)):
                                             if statuses[phase] == "READY_NOT_OBSERVED":
                                                 statuses[phase] = "PHASE_MISSED"
                                             elif statuses[phase] == "STARTED" and observers[phase].poll() is None:
@@ -390,7 +397,7 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
                                     ready = (restored_capture_ready(partial) if phase == "restored" else
                                              presentation_phase_ready(partial, phase) if phase_trial else
                                              (native_ready(partial) if phase == "early" else native_late_ready(partial)))
-                                    if phase != "restored" and visibility_trial and RESTORED_READY in partial.splitlines():
+                                    if phase != "restored" and visibility_trial and (VISIBILITY_BEGIN in lines or RESTORED_READY in lines):
                                         ready = False
                                     if statuses[phase] == "READY_NOT_OBSERVED" and ready:
                                         try:
