@@ -1197,7 +1197,7 @@ static bool cross_process_browser_host_control(HWND parent) {
         return false;
     CloseHandle(child.hThread);
     HANDLE self=GetCurrentProcess();
-    bool observed=false, rejected=false;
+    bool observed=false, rejected=false, census_rejected=false;
     const ULONGLONG deadline=GetTickCount64()+8000;
     while (GetTickCount64()<deadline && WaitForSingleObject(child.hProcess,0)==WAIT_TIMEOUT) {
         pump_browser_fixture_messages();
@@ -1205,6 +1205,10 @@ static bool cross_process_browser_host_control(HWND parent) {
             observed=true;
             rejected=!std::strcmp(browser_host_window(self,parent,self,L"SWCompatWrongFamily.exe"),"UNAVAILABLE")
                 && !std::strcmp(browser_host_window(self,parent,child.hProcess,family),"UNAVAILABLE");
+            const MsaaCensus census=msaa_readonly_census(parent,GetCurrentProcessId());
+            census_rejected=!census.complete && census.failure &&
+                !std::strcmp(census.failure,"OWNER_MISMATCH") &&
+                !census.examined && !census.mapped && !census.pushbuttons && !census.enabled;
         }
         Sleep(20);
     }
@@ -1219,9 +1223,11 @@ static bool cross_process_browser_host_control(HWND parent) {
     CloseHandle(child.hProcess);
     pump_browser_fixture_messages();
     const bool absent=!std::strcmp(browser_host_window(self,parent,self,family),"NOT_OBSERVED");
-    if (observed&&rejected&&stopped&&code==0&&absent)
+    if (observed&&rejected&&census_rejected&&stopped&&code==0&&absent) {
         puts("SWCOMPAT_BROWSER_HOST_CROSS_PROCESS_CONTROL=PASS");
-    return observed&&rejected&&stopped&&code==0&&absent;
+        puts("SWCOMPAT_MSAA_CROSS_PROCESS_REJECTION_CONTROL=PASS");
+    }
+    return observed&&rejected&&census_rejected&&stopped&&code==0&&absent;
 }
 static int browser_host_window_control() {
     WNDCLASSW wc={};
@@ -1501,7 +1507,10 @@ static int private_root_launch(int control) {
                 if (census.complete)
                     std::printf("SWCOMPAT_PRIVATE_CENSUS=%u,%u,%u,%u\n",
                         census.examined, census.mapped, census.pushbuttons, census.enabled);
-                else puts("SWCOMPAT_PRIVATE_CENSUS=UNAVAILABLE");
+                else {
+                    puts("SWCOMPAT_PRIVATE_CENSUS=UNAVAILABLE");
+                    std::printf("SWCOMPAT_PRIVATE_CENSUS_FAILURE=%s\n",census.failure);
+                }
                 if (module_requested) {
                     if (module_complete) std::printf("SWCOMPAT_PRIVATE_MODULES=%u,ROOT_BROWSER=%s,BROWSER_WINDOW=%s,HIDDEN_REASON=%s\n", modules,browser,browser_window,hidden_reason);
                     else std::printf("SWCOMPAT_PRIVATE_MODULES=UNAVAILABLE,ROOT_BROWSER=%s,BROWSER_WINDOW=%s,HIDDEN_REASON=%s\n",browser,browser_window,hidden_reason);
