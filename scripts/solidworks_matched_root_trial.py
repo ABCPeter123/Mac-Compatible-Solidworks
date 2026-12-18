@@ -68,6 +68,8 @@ def require_scope(env, platform):
     for gate in ("GRAPHICS", "MANAGED", "ACCELERATED", "CPU", "ROOT", "FINAL"):
         if env.get("SWCOMPAT_" + gate + "_OUTCOME") != "success":
             raise ValueError("Live prerequisite gate not satisfied")
+    if env.get("SWCOMPAT_ROOT_DELEGATED_BOUND") == "1" and env.get("SWCOMPAT_ROOT_BOUND_WINDOW") != "1":
+        raise ValueError("Delegated observation requires bound windows")
     root_render_profile(env)
 
 
@@ -179,6 +181,9 @@ def run(env):
             launch_env.pop(key)
     launch_env.update(SWCOMPAT_SYNTHETIC_PID_MAP="1", SWCOMPAT_PRIVATE_ROOT_LAUNCH="1",
                       SWCOMPAT_ROOT_MSAA_CENSUS="1", SWCOMPAT_ROOT_MANAGER="1", SWCOMPAT_ROOT_MODULE_CENSUS="1")
+    delegated = env.get("SWCOMPAT_ROOT_DELEGATED_BOUND") == "1"
+    if delegated:
+        launch_env.update(SWCOMPAT_DELEGATED_PID_MAP="1", SWCOMPAT_PRIVATE_DELEGATED_BOUND="1")
     launch_env["WINEDLLOVERRIDES"] += ";oleacc=b"
     bound = env.get("SWCOMPAT_ROOT_BOUND_WINDOW") == "1"
     # Strip inherited diagnostic configuration. Only a new private launch
@@ -205,7 +210,8 @@ def run(env):
         session=binding_session(launch_env,observer.resolve()) if bound else nullcontext((launch_env,None))
         with phase("RELAY"), session as (scoped,binding):
             with phase("LAUNCH_START"):
-                p = subprocess.Popen([str(wine), str(launcher.resolve()), "--owner-private-staged-launch"],
+                mode = "--owner-private-staged-delegated" if delegated else "--owner-private-staged-launch"
+                p = subprocess.Popen([str(wine), str(launcher.resolve()), mode],
                     cwd=prefix, env=scoped, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL, start_new_session=True, bufsize=0)
             report = observe_and_finish(p, observer.resolve(), wine, prefix, scoped, timeout=120,
@@ -232,7 +238,8 @@ def run(env):
         except OSError:
             pass
     report.update(schema=3, media_verification="SHA256_VERIFIED",
-        launch_target="AUTHENTICATED_DOCUMENTED_SLDIM_ENGINE",
+        launch_target=("AUTHENTICATED_DOCUMENTED_SETUP_DELEGATED_SLDIM" if delegated
+                       else "AUTHENTICATED_DOCUMENTED_SLDIM_ENGINE"),
         manager_media_verification="WINDOWS_PUBLISHER_AND_CROSS_HOST_SHA256_VERIFIED",
         extraction=extraction,
         msaa_census_status="OBSERVED" if report.get("census") is not None else "NOT_VERIFIED",
