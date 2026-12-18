@@ -66,6 +66,10 @@ jobs:
           result = subprocess.run([os.environ["SWCOMPAT_WINE"], str(Path("build/job_descendant_probe.exe").resolve())], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60)
           expected = (b"SWCOMPAT_JOB_DELEGATED_CONTROL=PASS", b"SWCOMPAT_JOB_AMBIGUITY_CONTROL=PASS", b"SWCOMPAT_JOB_CLOSE_CLEANUP_CONTROL=PASS")
           if result.returncode or not all(line in result.stdout.splitlines() for line in expected):
+              import re
+              for line in result.stdout.splitlines():
+                  if re.fullmatch(rb"SWCOMPAT_JOB_FAILURE=[A-Z_]{1,40}", line):
+                      print(line.decode("ascii"))
               raise SystemExit("Pinned Wine job control failed")
           print("SWCOMPAT_NATIVE_JOB_DESCENDANT_CONTROL=PASS")
           PY
