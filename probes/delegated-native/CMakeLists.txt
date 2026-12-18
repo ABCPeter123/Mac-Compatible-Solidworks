@@ -1,0 +1,4 @@
+cmake_minimum_required(VERSION 3.20)
+project(swcompat_delegated_native LANGUAGES CXX)
+add_executable(delegated_native_control delegated_native_control.cpp)
+target_compile_features(delegated_native_control PRIVATE cxx_std_17)
