@@ -20,6 +20,7 @@
 #include <unordered_set>
 #include <algorithm>
 #include <cstdint>
+#include "delegated_native_job.h"
 
 struct ProcessRow {
     DWORD pid;
@@ -752,11 +753,13 @@ struct HeldChain {
     HeldChain &operator=(const HeldChain &) = delete;
 };
 
-static bool discover_root_window(HANDLE root, HeldChain &held, const char **reason = nullptr) {
+static bool discover_root_window(HANDLE root, HeldChain &held, const char **reason = nullptr,
+                                 const DelegatedLaunch *delegation = nullptr) {
     auto fail = [reason](const char *category) { if (reason) *reason = category; return false; };
     ChainNode root_node = {};
     if (!read_chain_node(root, root_node) ||
-        !child_parent_link(root_node.pid, GetCurrentProcessId())) return fail("ROOT_LINK");
+        !(delegation ? delegation->verify(root) : child_parent_link(root_node.pid, GetCurrentProcessId())))
+        return fail("ROOT_LINK");
     HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snapshot == INVALID_HANDLE_VALUE) return fail("SNAPSHOT");
     std::vector<ProcessRow> rows;
@@ -809,13 +812,13 @@ static bool discover_root_window(HANDLE root, HeldChain &held, const char **reas
     }
     std::reverse(reverse_path.begin(), reverse_path.end());
     for (DWORD id : reverse_path) {
-        HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, id);
+        HANDLE h = OpenProcess((delegation ? PROCESS_QUERY_INFORMATION : PROCESS_QUERY_LIMITED_INFORMATION) | SYNCHRONIZE, FALSE, id);
         if (!h) return fail("CHAIN_RECHECK");
         held.handles.push_back(h);
         const unsigned index = held.identity.count;
         ChainNode &node = held.identity.nodes[index];
         if (!read_chain_node(h, node) || node.pid != id ||
-            !child_parent_link(id, index ? held.identity.nodes[index-1].pid : GetCurrentProcessId()) ||
+            ((index || !delegation) && !child_parent_link(id, index ? held.identity.nodes[index-1].pid : GetCurrentProcessId())) ||
             (index && node.created < held.identity.nodes[index-1].created))
             return fail("CHAIN_RECHECK");
         ++held.identity.count;
@@ -830,14 +833,24 @@ static bool discover_root_window(HANDLE root, HeldChain &held, const char **reas
     return true;
 }
 
-static LONG resolve_held_chain(const HeldChain &held) {
+static LONG resolve_held_chain(const HeldChain &held, const DelegatedLaunch *delegation = nullptr) {
     using Query = LONG (WINAPI *)(ULONG, PVOID, ULONG, PULONG);
     auto query = reinterpret_cast<Query>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"),
                                                         "NtQuerySystemInformation"));
     ChainIdentity value = held.identity;
     ULONG length = 0;
-    if (!query || !value.count || value.count > 8 ||
-        query(0x53574302u, &value, sizeof(value), &length) != 0 ||
+    if (!query || !value.count || value.count > 8) return 0;
+    if (delegation) {
+        struct JobIdentity { ChainIdentity chain; ULONGLONG job, root, terminal; };
+        static_assert(sizeof(JobIdentity) == 160, "Delegated query layout");
+        auto handle_value = [](HANDLE h) { return static_cast<ULONGLONG>(reinterpret_cast<uintptr_t>(h)); };
+        JobIdentity request = {value, handle_value(delegation->job), handle_value(held.handles.front()),
+                               handle_value(held.handles.back())};
+        if (query(0x53574303u, &request, sizeof(request), &length) != 0 ||
+            length != sizeof(request) || request.chain.native_pid <= 1) return 0;
+        return request.chain.native_pid;
+    }
+    if (query(0x53574302u, &value, sizeof(value), &length) != 0 ||
         length != sizeof(value) || value.native_pid <= 1) return 0;
     return value.native_pid;
 }
@@ -1363,21 +1376,23 @@ static int browser_descendant_control() {
 
 // Synthetic retained-window recheck: a second top-level window is
 // expected. The original HWND must still belong to the same live chain.
-static bool recheck_retained_window(const HeldChain &held, LONG native, bool require_competitor) {
+static bool recheck_retained_window(const HeldChain &held, LONG native, bool require_competitor,
+                                    const DelegatedLaunch *delegation = nullptr) {
     if (!held.window || !held.identity.count || !IsWindow(held.window) ||
         !IsWindowVisible(held.window) || !responds_to_null(held.window)) return false;
+    if (delegation && !delegation->verify(held.handles[0])) return false;
     for (unsigned i = 0; i < held.identity.count; ++i) {
         ChainNode live = {};
         const auto &node = held.identity.nodes[i];
         if (!read_chain_node(held.handles[i], live) ||
             live.pid != node.pid || live.created != node.created ||
-            !child_parent_link(node.pid, i ? held.identity.nodes[i-1].pid : GetCurrentProcessId()))
+            ((i || !delegation) && !child_parent_link(node.pid, i ? held.identity.nodes[i-1].pid : GetCurrentProcessId())))
             return false;
     }
     DWORD owner = 0;
     const DWORD expected = held.identity.nodes[held.identity.count-1].pid;
     if (!GetWindowThreadProcessId(held.window, &owner) || owner != expected ||
-        resolve_held_chain(held) != native) return false;
+        resolve_held_chain(held, delegation) != native) return false;
     RootWindowDiscovery census;
     census.pids.insert(expected);
     if (!EnumWindows(find_root_window, reinterpret_cast<LPARAM>(&census))) return false;
@@ -1397,19 +1412,26 @@ static int private_root_launch(int control) {
     wchar_t bound_flag[4] = {};
     const bool bound_requested = GetEnvironmentVariableW(L"SWCOMPAT_ROOT_BOUND_WINDOW",
         bound_flag, 4) == 1 && bound_flag[0] == L'1';
+    const bool delegated = control == 13 || control == 14;
+    wchar_t delegated_flag[4] = {};
+    if (delegated && (!manager_requested ||
+        GetEnvironmentVariableW(control == 13 ? L"SWCOMPAT_SYNTHETIC_HWND_BINDING" :
+            L"SWCOMPAT_PRIVATE_DELEGATED_BOUND", delegated_flag, 4) != 1 || delegated_flag[0] != L'1' ||
+        (control == 14 && !bound_requested))) return 2;
+    DelegatedLaunch delegated_job;
+    const DelegatedLaunch *delegation = delegated ? &delegated_job : nullptr;
     // Ordinary launches retain their strict legacy protocol unless the
     // authorized host explicitly requests the bound manager transaction.
     if (bound_requested && !manager_requested && control != 10 && control != 11 && control != 12)
         return 2;
-    const bool bound_mode = control == 10 || control == 11 || control == 12 ||
+    const bool bound_mode = delegated || control == 10 || control == 11 || control == 12 ||
         (!control && manager_requested && bound_requested);
     const bool require_competitor = control == 10 || control == 11;
-    const wchar_t *directory = manager_requested
-        ? L"C:\\swcompat-private-launch\\sldim"
-        : L"C:\\swcompat-private-launch";
-    const wchar_t *executable = manager_requested
-        ? L"C:\\swcompat-private-launch\\sldim\\sldim.exe"
-        : L"C:\\swcompat-private-launch\\SolidworksSetup.exe";
+    const wchar_t *directory = delegated ? L"C:\\swcompat-private-launch" : manager_requested
+        ? L"C:\\swcompat-private-launch\\sldim" : L"C:\\swcompat-private-launch";
+    const wchar_t *executable = delegated ? L"C:\\swcompat-private-launch\\setup.exe" : manager_requested
+        ? L"C:\\swcompat-private-launch\\sldim\\sldim.exe" : L"C:\\swcompat-private-launch\\SolidworksSetup.exe";
+    if (delegated && !delegated_job.prepare(L"C:\\swcompat-private-launch\\sldim\\sldim.exe")) return 2;
     DWORD attrs = GetFileAttributesW(executable);
     if (attrs == INVALID_FILE_ATTRIBUTES ||
         (attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) return 2;
@@ -1453,14 +1475,26 @@ static int private_root_launch(int control) {
     if (control == 8) command += L" --owner-transient-secondary-fixture";
     if (control == 9 || control == 10 || control == 11) command += L" --owner-persistent-secondary-fixture";
     if (control == 12) command += L" --owner-late-fixture";
+    if (control == 13) command += L" --owner-delegated-fixture-root";
     PROCESS_INFORMATION root = {};
     BOOL launched = CreateProcessW(executable, &command[0], nullptr, nullptr, TRUE,
-        EXTENDED_STARTUPINFO_PRESENT, nullptr, directory, &startup.StartupInfo, &root);
+        EXTENDED_STARTUPINFO_PRESENT | (delegated ? CREATE_SUSPENDED : 0), nullptr, directory, &startup.StartupInfo, &root);
     DeleteProcThreadAttributeList(list);
     CloseHandle(sink);
     if (!launched) {
         puts("SWCOMPAT_PRIVATE_ROOT=START_FAILED");
         return 1;
+    }
+    if (delegated) {
+        HANDLE manager = nullptr;
+        DWORD pid = 0;
+        if (!delegated_job.attach(root, manager, pid)) {
+            CloseHandle(root.hThread);
+            puts("SWCOMPAT_PRIVATE_ROOT=START_FAILED");
+            return 1;
+        }
+        root.hProcess = manager;
+        root.dwProcessId = pid;
     }
     CloseHandle(root.hThread);
     puts("SWCOMPAT_PRIVATE_ROOT=STARTED");
@@ -1476,13 +1510,13 @@ static int private_root_launch(int control) {
     bool ok = false;
     const char *discovery = "NO_WINDOW";
     bool owner_sent = false;
-    const ULONGLONG deadline = GetTickCount64() + (control ? 6000 : 60000);
+    const ULONGLONG deadline = GetTickCount64() + (control && control != 14 ? 6000 : 60000);
     while (GetTickCount64() < deadline && WaitForSingleObject(root.hProcess, 0) == WAIT_TIMEOUT) {
         HeldChain before;
-        if (!discover_root_window(root.hProcess, before, &discovery)) { Sleep(100); continue; }
+        if (!discover_root_window(root.hProcess, before, &discovery, delegation)) { Sleep(100); continue; }
         if ((control == 1 || control == 2) &&
             before.identity.count != static_cast<unsigned>(control)) break;
-        LONG native = resolve_held_chain(before);
+        LONG native = resolve_held_chain(before, delegation);
         if (!native) { discovery = "NATIVE_MAPPING"; break; }
         const char *initial_browser_window="UNAVAILABLE";
         const char *initial_hidden_reason="UNAVAILABLE";
@@ -1492,7 +1526,7 @@ static int private_root_launch(int control) {
         if (bound_mode && module_requested) {
             initial_browser_window=browser_host_window(root.hProcess,before.window,before.handles.back(),
                                                        L"msedgewebview2.exe",&initial_hidden_reason,&initial_ancestor_location);
-            if (!recheck_retained_window(before,native,false)) break;
+            if (!recheck_retained_window(before,native,false,delegation)) break;
         }
         owner_sent = true;
         if (bound_mode)
@@ -1508,7 +1542,7 @@ static int private_root_launch(int control) {
         // Bound transactions retain the original HWND, even if a secondary
         // window appears. The host must verify exact native identity and fence.
         if (bound_mode) {
-            if (!recheck_retained_window(before, native, require_competitor)) break;
+            if (!recheck_retained_window(before, native, require_competitor, delegation)) break;
             MsaaCensus census = {};
             bool verified_browser_census = false;
             bool module_complete = false;
@@ -1535,14 +1569,14 @@ static int private_root_launch(int control) {
             }
             // Do not release evidence until the host fences the event stream
             // after the census, and the held chain is revalidated again.
-            if (!recheck_retained_window(before, native, require_competitor)) break;
+            if (!recheck_retained_window(before, native, require_competitor, delegation)) break;
             puts("SWCOMPAT_SYNTHETIC_HELD_RECHECK=PASS");
             std::fflush(stdout);
             char final_ack = 0;
             DWORD final_bytes = 0;
             if (!ReadFile(GetStdHandle(STD_INPUT_HANDLE), &final_ack, 1, &final_bytes, nullptr) ||
                 final_bytes != 1 || final_ack != 'B') break;
-            ok = recheck_retained_window(before, native, require_competitor);
+            ok = recheck_retained_window(before, native, require_competitor, delegation);
             if (ok && census_requested) {
                 if (census.complete) {
                     std::printf("SWCOMPAT_PRIVATE_CENSUS=%u,%u,%u,%u\n",
@@ -1591,7 +1625,7 @@ static int private_root_launch(int control) {
         break;
     }
     // Failure-only diagnostic packet; existing success protocol is unchanged.
-    if (!ok && manager_requested && (!control || control == 5 || control == 6) && !owner_sent) {
+    if (!ok && manager_requested && (!control || control == 5 || control == 6 || control == 14) && !owner_sent) {
         DWORD early_code = 0;
         const char *status = "RUNNING";
         if (WaitForSingleObject(root.hProcess, 0) == WAIT_OBJECT_0) {
@@ -1615,7 +1649,7 @@ static int private_root_launch(int control) {
     // A successful observation is not an installation result. The host must
     // quiesce the disposable prefix, including detached children, after trial.
     DWORD code = 1;
-    const DWORD waited = WaitForSingleObject(root.hProcess, control && control != 11 ? 35000 : 15000);
+    const DWORD waited = WaitForSingleObject(root.hProcess, control && control != 11 && control != 14 ? 35000 : 15000);
     if (waited == WAIT_OBJECT_0 && GetExitCodeProcess(root.hProcess, &code))
         puts(code == 0 ? "SWCOMPAT_PRIVATE_ROOT_EXIT=ZERO" : "SWCOMPAT_PRIVATE_ROOT_EXIT=NONZERO");
     else if (waited == WAIT_TIMEOUT)
@@ -1624,11 +1658,30 @@ static int private_root_launch(int control) {
         puts("SWCOMPAT_PRIVATE_ROOT_EXIT=UNKNOWN");
     CloseHandle(root.hProcess);
     return ok && (control == 11 ? waited == WAIT_TIMEOUT :
-        control ? waited == WAIT_OBJECT_0 && code == 0 :
+        control && control != 14 ? waited == WAIT_OBJECT_0 && code == 0 :
         waited == WAIT_OBJECT_0 || waited == WAIT_TIMEOUT) ? 0 : 1;
 }
 
+static int delegated_fixture_root() {
+    const wchar_t *path = L"C:\\swcompat-private-launch\\sldim\\sldim.exe";
+    std::wstring command = L"\"" + std::wstring(path) + L"\" --owner-late-fixture";
+    STARTUPINFOW startup = {};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION child = {};
+    if (!CreateProcessW(path, &command[0], nullptr, nullptr, FALSE, 0, nullptr,
+                        nullptr, &startup, &child)) return 1;
+    CloseHandle(child.hThread);
+    CloseHandle(child.hProcess);
+    return 0;
+}
+
 int wmain(int argc, wchar_t **argv) {
+    if (argc == 2 && std::wcscmp(argv[1], L"--owner-delegated-fixture-root") == 0)
+        return delegated_fixture_root();
+    if (argc == 2 && std::wcscmp(argv[1], L"--owner-private-staged-delegated-control") == 0)
+        return private_root_launch(13);
+    if (argc == 2 && std::wcscmp(argv[1], L"--owner-private-staged-delegated") == 0)
+        return private_root_launch(14);
     if (argc == 3 && std::wcscmp(argv[1],L"--browser-host-child-fixture")==0)
         return browser_host_child_fixture(argv[2]);
     if (argc == 2 && std::wcscmp(argv[1],L"--browser-host-window-control")==0)
