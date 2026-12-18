@@ -99,6 +99,13 @@ def parse_census(packet: bytes):
     return {"examined": examined, "mapped": mapped,
             "pushbuttons": pushbuttons, "enabled": enabled}
 
+def parse_census_failure(packet: bytes) -> str:
+    match = re.fullmatch(rb"SWCOMPAT_PRIVATE_CENSUS_FAILURE=(ROOT_INVALID|WINDOW_LIMIT|WINDOW_CHANGED|OWNER_MISMATCH|COM_INIT_FAILED|TREE_CHANGED)", packet)
+    if not match:
+        raise ValueError("Invalid census failure category")
+    return match[1].decode("ascii")
+
+
 def parse_modules(packet: bytes):
     match = re.fullmatch(rb"SWCOMPAT_PRIVATE_MODULES=(UNAVAILABLE|0|[1-9][0-9]?)(?:,ROOT_BROWSER=(OBSERVED|NOT_OBSERVED|UNAVAILABLE)(?:,BROWSER_WINDOW=(VISIBLE_CLASS|HIDDEN_CLASS|NOT_OBSERVED|UNAVAILABLE)(?:,HIDDEN_REASON=(SELF_STYLE_UNSET|ANCESTOR_VISIBILITY|MIXED|NOT_APPLICABLE|UNAVAILABLE))?)?)?", packet)
     if not match or (match[1] != b"UNAVAILABLE" and int(match[1]) > 31):
@@ -289,10 +296,16 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
         if packet == b"SWCOMPAT_PRIVATE_IDENTITY=FAIL":
             return failure("IDENTITY_RECHECK_FAILED")
         census = None
+        census_failure = None
         modules = None
         if require_census:
             census = parse_census(packet)
             packet = read_line(fd, deadline)
+            if binding is not None and packet.startswith(b"SWCOMPAT_PRIVATE_CENSUS_FAILURE="):
+                if census is not None:
+                    return failure("UNEXPECTED_OUTPUT")
+                census_failure = parse_census_failure(packet)
+                packet = read_line(fd, deadline)
         if require_modules:
             modules = parse_modules(packet)
             packet = read_line(fd, deadline)
@@ -330,6 +343,8 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
             report["late_uniqueness"] = uniqueness
         if require_census:
             report["census"] = census
+            if census_failure is not None:
+                report["census_failure"] = census_failure
         if require_modules:
             report["owner_module_families"] = modules
         return report
@@ -391,6 +406,7 @@ def observe_and_finish(process: subprocess.Popen, observer: Path, wine: Path,
         report["identity"] = "NOT_VERIFIED"
         report["observation"] = "CLEANUP_FAILED"
         report.pop("census", None)
+        report.pop("census_failure", None)
         report.pop("discovery_reason", None)
         report.pop("early_exit", None)
         report.pop("initial_observation", None)
