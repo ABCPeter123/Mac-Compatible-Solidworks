@@ -119,6 +119,9 @@ class MatchedRootTrialTests(unittest.TestCase):
         self.assertIn("Get-AuthenticodeSignature", body)
         self.assertLess(launch.index('test "$SWCOMPAT_X86_CPU_OUTCOME" = success'),
                         launch.index("scripts.solidworks_private_media_fetch"))
+        self.assertIn("&& 'dxmt_cpu_canvas' || 'dxmt'", launch)
+        self.assertIn('test "$SWCOMPAT_ROOT_RENDER_PROFILE" = dxmt_cpu_canvas', launch)
+        self.assertNotIn('test "$SWCOMPAT_ROOT_RENDER_PROFILE" = dxmt_cpu_canvas_no_dcomp', launch)
         self.assertIn("steps.integrated_x86_cpu.outcome",launch)
         self.assertIn("steps.integrated_x86_no_dcomp.outcome",launch)
         self.assertLess(launch.index('test "$SWCOMPAT_X86_NO_DCOMP_OUTCOME" = success'),
