@@ -100,7 +100,7 @@ def parse_census(packet: bytes):
             "pushbuttons": pushbuttons, "enabled": enabled}
 
 def parse_census_failure(packet: bytes) -> str:
-    match = re.fullmatch(rb"SWCOMPAT_PRIVATE_CENSUS_FAILURE=(ROOT_INVALID|WINDOW_LIMIT|WINDOW_CHANGED|OWNER_MISMATCH|COM_INIT_FAILED|TREE_CHANGED)", packet)
+    match = re.fullmatch(rb"SWCOMPAT_PRIVATE_CENSUS_FAILURE=(ROOT_INVALID|WINDOW_LIMIT|WINDOW_CHANGED|OWNER_MISMATCH|COM_INIT_FAILED|TREE_CHANGED|NO_FOREIGN_CHILD|PROCESS_CHANGED|WINDOW_SET_CHANGED|ANCESTRY_CHANGED)", packet)
     if not match:
         raise ValueError("Invalid census failure category")
     return match[1].decode("ascii")
