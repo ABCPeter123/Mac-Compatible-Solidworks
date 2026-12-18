@@ -195,7 +195,8 @@ class PrivateRelayTests(unittest.TestCase):
 
 class BoundRelayTests(unittest.TestCase):
     def trial(self, *, binding=True, resolved=654, revalidated=True, finished=True,
-              clean=True, modules=None, packet=b"SWCOMPAT_SYNTHETIC_HELD_WINDOW=321,42",
+              clean=True, modules=None, census_packet=b"SWCOMPAT_PRIVATE_CENSUS=2,2,1,1\n",
+              packet=b"SWCOMPAT_SYNTHETIC_HELD_WINDOW=321,42",
               first=b"SWCOMPAT_SYNTHETIC_HELD_RECHECK=PASS",
               capture=b"SWCOMPAT_OWNER_LATE_CAPTURE=INTERIOR_VARIATION,INTERIOR_VARIATION,FRAME_CHANGED,BOUND_WINDOW\n"):
         from unittest.mock import Mock
@@ -205,7 +206,7 @@ class BoundRelayTests(unittest.TestCase):
             adapter.revalidate.return_value=revalidated
             adapter.finish.return_value=finished
         prefix=b"SWCOMPAT_PRIVATE_ROOT=STARTED\n"+packet+b"\n"
-        tail=b"SWCOMPAT_PRIVATE_CENSUS=2,2,1,1\n"+(modules if modules is not None else b"")+b"SWCOMPAT_PRIVATE_IDENTITY=PASS\nSWCOMPAT_PRIVATE_ROOT_EXIT=ZERO\n"
+        tail=census_packet+(modules if modules is not None else b"")+b"SWCOMPAT_PRIVATE_IDENTITY=PASS\nSWCOMPAT_PRIVATE_ROOT_EXIT=ZERO\n"
         code=("import sys\nout=sys.stdout.buffer\nout.write("+repr(prefix)+");out.flush()\n"
               "if sys.stdin.buffer.read(1)!=b'A':sys.exit(3)\n"
               "out.write("+repr(first+b"\n")+");out.flush()\n"
@@ -226,6 +227,25 @@ class BoundRelayTests(unittest.TestCase):
         self.assertEqual(result["identity"],"PASS")
         self.assertEqual(result["native_window_binding"],"VERIFIED")
         self.assertEqual(result["census"]["enabled"],1)
+    def test_census_failure_is_categorical_and_bound(self):
+        unavailable=b"SWCOMPAT_PRIVATE_CENSUS=UNAVAILABLE\n"
+        for reason in (b"ROOT_INVALID",b"WINDOW_LIMIT",b"WINDOW_CHANGED",
+                       b"OWNER_MISMATCH",b"COM_INIT_FAILED",b"TREE_CHANGED"):
+            packet=b"SWCOMPAT_PRIVATE_CENSUS_FAILURE="+reason+b"\n"
+            result,_=self.trial(census_packet=unavailable+packet)
+            self.assertEqual(result["identity"],"PASS")
+            self.assertIsNone(result["census"])
+            self.assertEqual(result["census_failure"],reason.decode("ascii"))
+            for options in (dict(clean=False),dict(finished=False),dict(revalidated=False)):
+                result,_=self.trial(census_packet=unavailable+packet,**options)
+                self.assertNotIn("census_failure",result)
+        for packet in (b"SWCOMPAT_PRIVATE_CENSUS=2,2,1,1\nSWCOMPAT_PRIVATE_CENSUS_FAILURE=OWNER_MISMATCH\n",
+                       unavailable+b"SWCOMPAT_PRIVATE_CENSUS_FAILURE=PRIVATE_NAME\n",
+                       unavailable+b"SWCOMPAT_PRIVATE_CENSUS_FAILURE=OWNER_MISMATCH\n"*2):
+            result,_=self.trial(census_packet=packet)
+            self.assertEqual(result["identity"],"NOT_VERIFIED")
+            self.assertNotIn("census_failure",result)
+
     def test_initial_browser_evidence_is_bound_and_categorical(self):
         late=b"SWCOMPAT_PRIVATE_MODULES=1,ROOT_BROWSER=OBSERVED,BROWSER_WINDOW=VISIBLE_CLASS,HIDDEN_REASON=NOT_APPLICABLE\n"
         early=b"SWCOMPAT_PRIVATE_INITIAL_BROWSER=HIDDEN_CLASS,MIXED\n"
