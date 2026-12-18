@@ -379,7 +379,7 @@ jobs:
           test "${{ inputs.wine_baseline }}" = wiage-11.13
           test "${{ inputs.use_macos26_runner }}" = true
           case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
-            push:refs/heads/experiment/stage10-bound-matched-integration|push:refs/heads/experiment/stage10-matched-msaa-integration)
+            push:refs/heads/experiment/stage10-bound-matched-integration|push:refs/heads/experiment/stage10-delegated-window-binding|push:refs/heads/experiment/stage10-matched-msaa-integration)
               test "${{ inputs.try_matched_root_identity }}" = true
               test "${{ inputs.try_solidworks_after_ipd }}" = false
               test "${{ inputs.observe_installer_native_pixels }}" = false
@@ -433,7 +433,7 @@ jobs:
                 test "${{ inputs.observe_installer_native_pixels }}" = true
               elif [ "${{ inputs.try_matched_root_identity }}" = true ]; then
                 case "$GITHUB_REF" in
-                  refs/heads/experiment/stage10-matched-root-integration|refs/heads/experiment/stage10-matched-msaa-integration|refs/heads/experiment/stage10-bound-matched-integration) ;;
+                  refs/heads/experiment/stage10-matched-root-integration|refs/heads/experiment/stage10-matched-msaa-integration|refs/heads/experiment/stage10-bound-matched-integration|refs/heads/experiment/stage10-delegated-window-binding) ;;
                   *) exit 1 ;;
                 esac
                 test "${{ inputs.start_without_msync }}" = true
@@ -469,7 +469,7 @@ jobs:
           test "${{ inputs.try_matched_graphics_after_ipd }}" = true
           test "${{ inputs.start_without_msync }}" = true
           case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
-            push:refs/heads/experiment/stage10-bound-matched-integration|push:refs/heads/experiment/stage10-matched-msaa-integration)
+            push:refs/heads/experiment/stage10-bound-matched-integration|push:refs/heads/experiment/stage10-delegated-window-binding|push:refs/heads/experiment/stage10-matched-msaa-integration)
               test "${{ inputs.try_matched_root_identity }}" = true
               test "${{ inputs.try_solidworks_after_ipd }}" = false
               test "${{ inputs.observe_installer_native_pixels }}" = false
@@ -1115,7 +1115,7 @@ jobs:
           Copy-Item build/webview2-msvc/Release/webview2_controller_probe.exe build/webview2_controller_probe.exe
           Copy-Item build/webview2-msvc/Release/webview2_render_probe.exe build/webview2_render_probe.exe
       - name: Build architecture-matched x86 WebView2 controls from pinned SDK
-        if: inputs.try_matched_root_identity && github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && (github.ref == 'refs/heads/experiment/stage10-authentic-integrated' || (github.event_name == 'push' && github.ref == 'refs/heads/experiment/stage10-bound-matched-integration'))
+        if: inputs.try_matched_root_identity && github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && (github.ref == 'refs/heads/experiment/stage10-authentic-integrated' || (github.event_name == 'push' && (github.ref == 'refs/heads/experiment/stage10-bound-matched-integration' || github.ref == 'refs/heads/experiment/stage10-delegated-window-binding')))
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -1726,7 +1726,7 @@ jobs:
           unzip -p build/ipd-webview-sdk.zip runtimes/win-x64/native/WebView2Loader.dll > build/WebView2Loader.dll
           printf '%s  %s\n' d3fce90bdeecb08596e377dea6a316354dd8949e32ff09b89d51be00c14e21b6 build/WebView2Loader.dll | shasum -a 256 -c -
       - name: Extract verified x86 loader from same authenticated SDK privately
-        if: inputs.try_matched_root_identity && github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && (github.ref == 'refs/heads/experiment/stage10-authentic-integrated' || (github.event_name == 'push' && github.ref == 'refs/heads/experiment/stage10-bound-matched-integration'))
+        if: inputs.try_matched_root_identity && github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && (github.ref == 'refs/heads/experiment/stage10-authentic-integrated' || (github.event_name == 'push' && (github.ref == 'refs/heads/experiment/stage10-bound-matched-integration' || github.ref == 'refs/heads/experiment/stage10-delegated-window-binding')))
         shell: bash
         run: |
           set -euo pipefail
@@ -2648,8 +2648,9 @@ jobs:
           SWCOMPAT_BUILD_CHILD_TRANSFER: '1'
           SWCOMPAT_PRESERVE_FREETYPE: '1'
           SWCOMPAT_BUILD_ROOT_IDENTITY: ${{ inputs.try_matched_root_identity && '1' || '0' }}
-          SWCOMPAT_BUILD_MSAA_CENSUS: ${{ inputs.try_matched_root_identity && (github.ref == 'refs/heads/experiment/stage10-matched-msaa-integration' || github.ref == 'refs/heads/experiment/stage10-authentic-integrated' || github.ref == 'refs/heads/experiment/stage10-bound-matched-integration') && '1' || '0' }}
-          SWCOMPAT_BUILD_BOUND_WINDOW: ${{ inputs.try_matched_root_identity && (github.ref == 'refs/heads/experiment/stage10-authentic-integrated' || github.ref == 'refs/heads/experiment/stage10-bound-matched-integration') && '1' || '0' }}
+          SWCOMPAT_BUILD_MSAA_CENSUS: ${{ inputs.try_matched_root_identity && (github.ref == 'refs/heads/experiment/stage10-matched-msaa-integration' || github.ref == 'refs/heads/experiment/stage10-authentic-integrated' || github.ref == 'refs/heads/experiment/stage10-bound-matched-integration' || github.ref == 'refs/heads/experiment/stage10-delegated-window-binding') && '1' || '0' }}
+          SWCOMPAT_BUILD_BOUND_WINDOW: ${{ inputs.try_matched_root_identity && (github.ref == 'refs/heads/experiment/stage10-authentic-integrated' || github.ref == 'refs/heads/experiment/stage10-bound-matched-integration' || github.ref == 'refs/heads/experiment/stage10-delegated-window-binding') && '1' || '0' }}
+          SWCOMPAT_BUILD_DELEGATED_NATIVE: ${{ inputs.try_matched_root_identity && (github.ref == 'refs/heads/experiment/stage10-authentic-integrated' || github.ref == 'refs/heads/experiment/stage10-delegated-window-binding') && '1' || '0' }}
         run: bash scripts/build_wiage_dxmt_bridge.sh
       - name: Verify all matched native components and existing prefix copy
         if: inputs.try_matched_graphics_after_ipd
@@ -2672,7 +2673,7 @@ jobs:
             cmp "$build/dlls/ntdll/ntdll.so" "$engine/lib/wine/x86_64-unix/ntdll.so"
             test -f "$engine/lib/wine/x86_64-unix/ntdll.so.swcompat-original"
           fi
-          if [[ "${{ inputs.try_matched_root_identity }}" == true && ( "$GITHUB_REF" == refs/heads/experiment/stage10-matched-msaa-integration || "$GITHUB_REF" == refs/heads/experiment/stage10-authentic-integrated || "$GITHUB_REF" == refs/heads/experiment/stage10-bound-matched-integration ) ]]; then
+          if [[ "${{ inputs.try_matched_root_identity }}" == true && ( "$GITHUB_REF" == refs/heads/experiment/stage10-matched-msaa-integration || "$GITHUB_REF" == refs/heads/experiment/stage10-authentic-integrated || "$GITHUB_REF" == refs/heads/experiment/stage10-bound-matched-integration || "$GITHUB_REF" == refs/heads/experiment/stage10-delegated-window-binding ) ]]; then
             test ! -L "$prefix/drive_c/windows/system32/oleacc.dll"
             cmp "$build/dlls/oleacc/x86_64-windows/oleacc.dll" "$engine/lib/wine/x86_64-windows/oleacc.dll"
             cmp "$build/dlls/oleacc/x86_64-windows/oleacc.dll" "$prefix/drive_c/windows/system32/oleacc.dll"
@@ -2784,11 +2785,11 @@ jobs:
             --restart build/ipd-matched-cpu-restart.json --output build/ipd-matched-cpu-render.json --synthetic-dxmt-profile dxmt_cpu_canvas --native-capture build/metal_window_capture
       - name: Diagnose architecture-matched WebView2 controller and rendering
         id: integrated_x86_browser
-        if: inputs.try_matched_root_identity && github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && (github.ref == 'refs/heads/experiment/stage10-authentic-integrated' || (github.event_name == 'push' && github.ref == 'refs/heads/experiment/stage10-bound-matched-integration'))
+        if: inputs.try_matched_root_identity && github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && (github.ref == 'refs/heads/experiment/stage10-authentic-integrated' || (github.event_name == 'push' && (github.ref == 'refs/heads/experiment/stage10-bound-matched-integration' || github.ref == 'refs/heads/experiment/stage10-delegated-window-binding')))
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_REF" == refs/heads/experiment/stage10-bound-matched-integration ]]; then
+          if [[ "$GITHUB_REF" == refs/heads/experiment/stage10-bound-matched-integration || "$GITHUB_REF" == refs/heads/experiment/stage10-delegated-window-binding ]]; then
             python3 -m scripts.webview2_x86_control --visibility-lifecycle
           else
             python3 -m scripts.webview2_x86_control
@@ -2815,8 +2816,11 @@ jobs:
           set -euo pipefail
           xcrun swiftc -parse-as-library probes/installer_owner_capture.swift -o build/installer_owner_capture
           xcrun swiftc -parse-as-library probes/synthetic_child_owner.swift -o build/synthetic_child_owner
-          if [[ "$GITHUB_REF" == refs/heads/experiment/stage10-authentic-integrated || "$GITHUB_REF" == refs/heads/experiment/stage10-bound-matched-integration ]]; then
+          if [[ "$GITHUB_REF" == refs/heads/experiment/stage10-authentic-integrated || "$GITHUB_REF" == refs/heads/experiment/stage10-bound-matched-integration || "$GITHUB_REF" == refs/heads/experiment/stage10-delegated-window-binding ]]; then
             xcrun swiftc -parse-as-library probes/synthetic_hwnd_binding.swift -o build/synthetic_hwnd_binding_oracle
+          fi
+          if [[ "$GITHUB_REF" == refs/heads/experiment/stage10-authentic-integrated || "$GITHUB_REF" == refs/heads/experiment/stage10-delegated-window-binding ]]; then
+            export SWCOMPAT_ROOT_DELEGATED_BOUND=1
           fi
           python3 -m scripts.matched_root_identity_control
           echo "SWCOMPAT_ROOT_LAUNCHER_SHA256=$(shasum -a 256 build/solidworks_installer_ui_probe.exe | cut -d ' ' -f 1)" >> "$GITHUB_ENV"
@@ -2853,7 +2857,7 @@ jobs:
             cmp "$native/dlls/ntdll/ntdll.so" "$engine/lib/wine/x86_64-unix/ntdll.so"
             test -f "$engine/lib/wine/x86_64-unix/ntdll.so.swcompat-original"
           fi
-          if [[ "${{ inputs.try_matched_root_identity }}" == true && ( "$GITHUB_REF" == refs/heads/experiment/stage10-matched-msaa-integration || "$GITHUB_REF" == refs/heads/experiment/stage10-authentic-integrated || "$GITHUB_REF" == refs/heads/experiment/stage10-bound-matched-integration ) ]]; then
+          if [[ "${{ inputs.try_matched_root_identity }}" == true && ( "$GITHUB_REF" == refs/heads/experiment/stage10-matched-msaa-integration || "$GITHUB_REF" == refs/heads/experiment/stage10-authentic-integrated || "$GITHUB_REF" == refs/heads/experiment/stage10-bound-matched-integration || "$GITHUB_REF" == refs/heads/experiment/stage10-delegated-window-binding ) ]]; then
             test ! -L "$PREFIX/drive_c/windows/system32/oleacc.dll"
             cmp "$native/dlls/oleacc/x86_64-windows/oleacc.dll" "$engine/lib/wine/x86_64-windows/oleacc.dll"
             cmp "$native/dlls/oleacc/x86_64-windows/oleacc.dll" "$PREFIX/drive_c/windows/system32/oleacc.dll"
@@ -2887,6 +2891,7 @@ jobs:
           SWCOMPAT_ROOT_MSAA_CENSUS: ${{ inputs.try_matched_root_identity && github.ref == 'refs/heads/experiment/stage10-authentic-integrated' && '1' || '0' }}
           SWCOMPAT_ROOT_MANAGER: ${{ inputs.try_matched_root_identity && github.ref == 'refs/heads/experiment/stage10-authentic-integrated' && '1' || '0' }}
           SWCOMPAT_ROOT_BOUND_WINDOW: ${{ inputs.try_matched_root_identity && github.ref == 'refs/heads/experiment/stage10-authentic-integrated' && '1' || '0' }}
+          SWCOMPAT_ROOT_DELEGATED_BOUND: '1'
           SWCOMPAT_ROOT_RENDER_PROFILE: ${{ inputs.try_matched_root_identity && github.ref == 'refs/heads/experiment/stage10-authentic-integrated' && 'dxmt_cpu_canvas' || 'dxmt' }}
           SWCOMPAT_X86_CPU_OUTCOME: ${{ steps.integrated_x86_cpu.outcome }}
           SWCOMPAT_X86_NO_DCOMP_OUTCOME: ${{ steps.integrated_x86_no_dcomp.outcome }}
@@ -2941,7 +2946,7 @@ jobs:
           if [[ "$SWCOMPAT_ROOT_IDENTITY" == true ]]; then
             test "$SWCOMPAT_NATIVE_OBSERVATION" = true
             if [[ "$GITHUB_REF" == refs/heads/experiment/stage10-authentic-integrated ]]; then
-              python3 -m scripts.solidworks_delegated_setup_trial
+              python3 -m scripts.solidworks_matched_root_trial
             else
               python3 -m scripts.solidworks_matched_root_trial
             fi
