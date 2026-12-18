@@ -246,7 +246,8 @@ class BoundRelayTests(unittest.TestCase):
     def test_census_failure_is_categorical_and_bound(self):
         unavailable=b"SWCOMPAT_PRIVATE_CENSUS=UNAVAILABLE\n"
         for reason in (b"ROOT_INVALID",b"WINDOW_LIMIT",b"WINDOW_CHANGED",
-                       b"OWNER_MISMATCH",b"COM_INIT_FAILED",b"TREE_CHANGED"):
+                       b"OWNER_MISMATCH",b"COM_INIT_FAILED",b"TREE_CHANGED",b"NO_FOREIGN_CHILD",
+                       b"PROCESS_CHANGED",b"WINDOW_SET_CHANGED",b"ANCESTRY_CHANGED"):
             packet=b"SWCOMPAT_PRIVATE_CENSUS_FAILURE="+reason+b"\n"
             result,_=self.trial(census_packet=unavailable+packet)
             self.assertEqual(result["identity"],"PASS")
