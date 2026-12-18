@@ -1718,7 +1718,7 @@ int wmain(int argc, wchar_t **argv) {
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-transient-secondary-fixture") == 0)
         return owner_capture_fixture(false, true, 1);
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-persistent-secondary-long-fixture") == 0)
-        return owner_capture_fixture(true, true, 2, true);
+        return owner_capture_fixture(false, true, 2, true);
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-persistent-secondary-fixture") == 0)
         return owner_capture_fixture(false, true, 2);
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-private-staged-transient-secondary") == 0)
