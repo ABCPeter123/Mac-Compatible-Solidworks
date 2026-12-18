@@ -2878,7 +2878,7 @@ jobs:
           SWCOMPAT_ROOT_MSAA_CENSUS: ${{ inputs.try_matched_root_identity && github.ref == 'refs/heads/experiment/stage10-authentic-integrated' && '1' || '0' }}
           SWCOMPAT_ROOT_MANAGER: ${{ inputs.try_matched_root_identity && github.ref == 'refs/heads/experiment/stage10-authentic-integrated' && '1' || '0' }}
           SWCOMPAT_ROOT_BOUND_WINDOW: ${{ inputs.try_matched_root_identity && github.ref == 'refs/heads/experiment/stage10-authentic-integrated' && '1' || '0' }}
-          SWCOMPAT_ROOT_RENDER_PROFILE: ${{ inputs.try_matched_root_identity && github.ref == 'refs/heads/experiment/stage10-authentic-integrated' && 'dxmt_cpu_canvas_no_dcomp' || 'dxmt' }}
+          SWCOMPAT_ROOT_RENDER_PROFILE: ${{ inputs.try_matched_root_identity && github.ref == 'refs/heads/experiment/stage10-authentic-integrated' && 'dxmt_cpu_canvas' || 'dxmt' }}
           SWCOMPAT_X86_CPU_OUTCOME: ${{ steps.integrated_x86_cpu.outcome }}
           SWCOMPAT_X86_NO_DCOMP_OUTCOME: ${{ steps.integrated_x86_no_dcomp.outcome }}
           SWCOMPAT_MANAGER_SHA256: ${{ needs.authentic-netfx40-windows.outputs.manager_sha256 }}
@@ -2914,7 +2914,7 @@ jobs:
             if [[ "$SWCOMPAT_ROOT_IDENTITY" == true ]]; then
               test "$SWCOMPAT_ROOT_OUTCOME" = success
               test "$SWCOMPAT_ROOT_BOUND_WINDOW" = 1
-              test "$SWCOMPAT_ROOT_RENDER_PROFILE" = dxmt_cpu_canvas_no_dcomp
+              test "$SWCOMPAT_ROOT_RENDER_PROFILE" = dxmt_cpu_canvas
               test "$SWCOMPAT_X86_CPU_OUTCOME" = success
               test "$SWCOMPAT_X86_NO_DCOMP_OUTCOME" = success
               test -n "$SWCOMPAT_ROOT_LAUNCHER_SHA256"
