@@ -17,7 +17,7 @@ static std::wstring self_image() {
 static bool spawn(const std::wstring &image, const wchar_t *args, DWORD flags,
                   PROCESS_INFORMATION &process) {
     if (image.empty()) return false;
-    std::wstring cmd = L"\\\"" + image + L"\\\" " + args;
+    std::wstring cmd = L"\"" + image + L"\" " + args;
     STARTUPINFOW startup = {};
     startup.cb = sizeof(startup);
     return CreateProcessW(image.c_str(), &cmd[0], nullptr, nullptr, FALSE, flags,
