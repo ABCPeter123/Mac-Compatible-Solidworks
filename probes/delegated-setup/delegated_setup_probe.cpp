@@ -2,6 +2,7 @@
 // The only executable paths accepted for a real trial are fixed staged paths.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <tlhelp32.h>
 #include <bcrypt.h>
 #include <array>
 #include <cstdio>
@@ -55,6 +56,28 @@ static std::wstring image_path(HANDLE process) {
 static std::wstring base_name(const std::wstring &path) {
     const auto i = path.find_last_of(L"\\/");
     return i == std::wstring::npos ? path : path.substr(i + 1);
+}
+// Used only to rule out unrelated job members when a live process does not
+// expose its image path. A matching name never establishes identity.
+static bool unrelated_process_name(HANDLE process, DWORD pid, const std::wstring &expected) {
+    if (GetProcessId(process) != pid || WaitForSingleObject(process, 0) != WAIT_TIMEOUT) return false;
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return false;
+    PROCESSENTRY32W entry = {};
+    entry.dwSize = sizeof(entry);
+    bool unrelated = false;
+    unsigned count = 0;
+    if (Process32FirstW(snapshot, &entry)) {
+        do {
+            if (++count > 8192) break;
+            if (entry.th32ProcessID == pid) {
+                unrelated = _wcsicmp(entry.szExeFile, expected.c_str()) != 0;
+                break;
+            }
+        } while (Process32NextW(snapshot, &entry));
+    }
+    CloseHandle(snapshot);
+    return unrelated && WaitForSingleObject(process, 0) == WAIT_TIMEOUT;
 }
 static std::wstring self_path() {
     wchar_t path[32768] = {};
@@ -156,8 +179,9 @@ static Observation observe(const std::wstring &root_path, const std::wstring &ro
             std::wstring path = image_path(process);
             if (path.empty()) {
                 bool ended = WaitForSingleObject(process, 0) == WAIT_OBJECT_0;
+                bool unrelated = !ended && unrelated_process_name(process, pid, expected_name);
                 CloseHandle(process);
-                if (!ended) out.failure = "PROCESS_IMAGE";
+                if (!ended && !unrelated) out.failure = "PROCESS_IMAGE";
                 continue;
             }
             if (_wcsicmp(base_name(path).c_str(), expected_name.c_str())) { CloseHandle(process); continue; }
