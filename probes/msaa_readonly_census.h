@@ -9,23 +9,34 @@
 struct MsaaCensus {
     unsigned examined = 0, mapped = 0, pushbuttons = 0, enabled = 0;
     bool complete = false;
+    const char *failure = "ROOT_INVALID";
 };
+
+static MsaaCensus msaa_census_failure(const char *reason) {
+    MsaaCensus out;
+    out.failure = reason;
+    return out;
+}
 
 struct MsaaWalk {
     HWND root;
     DWORD owner;
     std::vector<HWND> windows;
     bool rejected = false;
+    const char *failure = nullptr;
 };
 
 static BOOL CALLBACK msaa_census_child(HWND hwnd, LPARAM arg) {
     auto &walk = *reinterpret_cast<MsaaWalk *>(arg);
     DWORD owner = 0;
-    if (walk.windows.size() >= 64 ||
-        !GetWindowThreadProcessId(hwnd, &owner) || owner != walk.owner ||
-        !IsChild(walk.root, hwnd)) {
-        walk.rejected = true;
-        return FALSE;
+    if (walk.windows.size() >= 64) {
+        walk.rejected = true; walk.failure = "WINDOW_LIMIT"; return FALSE;
+    }
+    if (!GetWindowThreadProcessId(hwnd, &owner) || !IsChild(walk.root, hwnd)) {
+        walk.rejected = true; walk.failure = "WINDOW_CHANGED"; return FALSE;
+    }
+    if (owner != walk.owner) {
+        walk.rejected = true; walk.failure = "OWNER_MISMATCH"; return FALSE;
     }
     walk.windows.push_back(hwnd);
     return TRUE;
@@ -42,9 +53,9 @@ static MsaaCensus msaa_readonly_census(HWND root, DWORD owner) {
     if (!owner || !msaa_census_owner(root, root, owner)) return out;
     MsaaWalk walk{root, owner, {root}};
     EnumChildWindows(root, msaa_census_child, reinterpret_cast<LPARAM>(&walk));
-    if (walk.rejected) return out;
+    if (walk.rejected) return msaa_census_failure(walk.failure);
     HRESULT initialized = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    if (FAILED(initialized)) return out;
+    if (FAILED(initialized)) return msaa_census_failure("COM_INIT_FAILED");
     // The caller must impose a process-level timeout: COM providers may block.
     bool stable = true;
     for (HWND hwnd : walk.windows) {
@@ -75,8 +86,11 @@ static MsaaCensus msaa_readonly_census(HWND root, DWORD owner) {
     CoUninitialize();
     MsaaWalk after{root, owner, {root}};
     EnumChildWindows(root, msaa_census_child, reinterpret_cast<LPARAM>(&after));
-    if (stable && !after.rejected && walk.windows == after.windows &&
-        msaa_census_owner(root, root, owner)) out.complete = true;
     // Never expose a partially trusted result.
-    return out.complete ? out : MsaaCensus{};
+    if (!stable) return msaa_census_failure("WINDOW_CHANGED");
+    if (after.rejected || walk.windows != after.windows ||
+        !msaa_census_owner(root, root, owner)) return msaa_census_failure("TREE_CHANGED");
+    out.complete = true;
+    out.failure = nullptr;
+    return out;
 }
