@@ -212,6 +212,12 @@ static bool self_test(const std::wstring &self) {
     decoy_ok = decoy_ok && WaitForSingleObject(decoy.hProcess, 5000) == WAIT_OBJECT_0;
     CloseHandle(decoy.hProcess);
     CloseHandle(decoy.hThread);
+    if (one.failure) std::printf("SWCOMPAT_DELEGATED_CONTROL_FAILURE=%s\n", one.failure);
+    if (two.failure) std::printf("SWCOMPAT_DELEGATED_CONTROL_FAILURE=%s\n", two.failure);
+    if (!one.failure && !two.failure) {
+        std::printf("SWCOMPAT_DELEGATED_CONTROL_ONE=%s,%s,%s\n", one.manager, one.root_exit, one.cleanup);
+        std::printf("SWCOMPAT_DELEGATED_CONTROL_TWO=%s,%s,%s\n", two.manager, two.root_exit, two.cleanup);
+    }
     return decoy_ok && !one.failure && !two.failure &&
         !std::strcmp(one.manager, "OBSERVED") && !std::strcmp(two.manager, "AMBIGUOUS") &&
         !std::strcmp(one.root_exit, "ZERO") && !std::strcmp(two.root_exit, "ZERO") &&
