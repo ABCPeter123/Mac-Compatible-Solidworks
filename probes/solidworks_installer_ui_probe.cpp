@@ -1242,6 +1242,24 @@ static bool cross_process_browser_host_control(HWND parent) {
     }
     return observed&&rejected&&census_rejected&&verified_census&&stopped&&code==0&&absent;
 }
+static bool browser_census_topology_control(HWND root, HWND other) {
+    if (!root || !other || root == other) return false;
+    BrowserCensusWalk before{root, {{root, nullptr, 1}, {other, root, 2}}};
+    BrowserCensusWalk after = before;
+    std::swap(after.windows[0], after.windows[1]);
+    if (!browser_census_same_windows(before, after)) return false;
+    after.windows[0].pid = 3;
+    if (browser_census_same_windows(before, after)) return false;
+    after.windows[0].pid = 2;
+    after.windows[0].parent = other;
+    if (browser_census_same_windows(before, after)) return false;
+    after.windows[0].parent = root;
+    after.windows.pop_back();
+    if (browser_census_same_windows(before, after)) return false;
+    after = before;
+    after.rejected = true;
+    return !browser_census_same_windows(before, after);
+}
 static int browser_host_window_control() {
     WNDCLASSW wc={};
     wc.lpfnWndProc=DefWindowProcW;
@@ -1255,6 +1273,8 @@ static int browser_host_window_control() {
     HWND decoy=CreateWindowW(wc.lpszClassName,L"",WS_OVERLAPPEDWINDOW,
         400,10,320,240,nullptr,nullptr,wc.hInstance,nullptr);
     if (!parent || !decoy) return 1;
+    if (!browser_census_topology_control(parent, decoy)) return 1;
+    puts("SWCOMPAT_BROWSER_CENSUS_TOPOLOGY_CONTROL=PASS");
     ShowWindow(parent,SW_SHOWNOACTIVATE);
     ShowWindow(decoy,SW_SHOWNOACTIVATE);
     HANDLE self=GetCurrentProcess();
