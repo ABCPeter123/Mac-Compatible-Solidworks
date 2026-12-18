@@ -195,7 +195,7 @@ class PrivateRelayTests(unittest.TestCase):
 
 class BoundRelayTests(unittest.TestCase):
     def trial(self, *, binding=True, resolved=654, revalidated=True, finished=True,
-              clean=True, modules=None, census_packet=b"SWCOMPAT_PRIVATE_CENSUS=2,2,1,1\n",
+              clean=True, modules=None, reason="UNCLASSIFIED", census_packet=b"SWCOMPAT_PRIVATE_CENSUS=2,2,1,1\n",
               packet=b"SWCOMPAT_SYNTHETIC_HELD_WINDOW=321,42",
               first=b"SWCOMPAT_SYNTHETIC_HELD_RECHECK=PASS",
               capture=b"SWCOMPAT_OWNER_LATE_CAPTURE=INTERIOR_VARIATION,INTERIOR_VARIATION,FRAME_CHANGED,BOUND_WINDOW\n"):
@@ -205,6 +205,7 @@ class BoundRelayTests(unittest.TestCase):
             adapter.resolve.return_value=resolved
             adapter.revalidate.return_value=revalidated
             adapter.finish.return_value=finished
+            adapter.failure_reason=reason
         prefix=b"SWCOMPAT_PRIVATE_ROOT=STARTED\n"+packet+b"\n"
         tail=census_packet+(modules if modules is not None else b"")+b"SWCOMPAT_PRIVATE_IDENTITY=PASS\nSWCOMPAT_PRIVATE_ROOT_EXIT=ZERO\n"
         code=("import sys\nout=sys.stdout.buffer\nout.write("+repr(prefix)+");out.flush()\n"
@@ -227,6 +228,22 @@ class BoundRelayTests(unittest.TestCase):
         self.assertEqual(result["identity"],"PASS")
         self.assertEqual(result["native_window_binding"],"VERIFIED")
         self.assertEqual(result["census"]["enabled"],1)
+    def test_binding_failure_categories_are_bounded_and_discarded_on_cleanup_failure(self):
+        for options,phase in ((dict(resolved=None),"RESOLVE"),
+                              (dict(revalidated=False),"REVALIDATE"),
+                              (dict(finished=False),"FINISH")):
+            for reason,expected in (("FENCE_TIMEOUT","FENCE_TIMEOUT"),
+                                    ("PID=321,HWND=42","UNCLASSIFIED"),
+                                    (None,"UNCLASSIFIED")):
+                result,_=self.trial(reason=reason,**options)
+                self.assertEqual(result["observation"],"NATIVE_BINDING_FAILED")
+                self.assertEqual(result["native_binding_phase"],phase)
+                self.assertEqual(result["native_binding_failure"],expected)
+                self.assertEqual(result["identity"],"NOT_VERIFIED")
+                result,_=self.trial(reason=reason,clean=False,**options)
+                self.assertNotIn("native_binding_phase",result)
+                self.assertNotIn("native_binding_failure",result)
+
     def test_verified_browser_census_scope_is_bound(self):
         numeric=b"SWCOMPAT_PRIVATE_CENSUS=2,2,1,1\n"
         scope=b"SWCOMPAT_PRIVATE_CENSUS_SCOPE=VERIFIED_BROWSER_DESCENDANTS\n"
@@ -317,6 +334,60 @@ class BoundRelayTests(unittest.TestCase):
                 self.assertNotIn(field,result)
 
 class LaunchBindingTests(unittest.TestCase):
+    def adapter(self,events=None,errors=None):
+        import threading
+        from scripts.launch_native_window_binding import LaunchBinding
+        return LaunchBinding(events if events is not None else [],
+                             errors if errors is not None else [],{},threading.Lock(),{},Path("observer"))
+
+    def test_resolve_reports_only_fixed_failure_reasons(self):
+        import time
+        for events,state,reason in (
+            ([],"VISIBLE","NO_PEER_WINDOW_EVENT"),
+            ([(321,1,b"ADD",43,654)],"VISIBLE","NO_HELD_HWND_MAPPING"),
+            ([(321,1,b"ADD",42,654)],"ABSENT","NATIVE_NOT_VISIBLE"),
+            ([(321,1,b"ADD",42,654)],"MISMATCH","NATIVE_VISIBILITY_MISMATCH"),
+        ):
+            adapter=self.adapter(events)
+            with patch.object(adapter,"state",return_value=state),patch.object(adapter,"fence") as fence:
+                self.assertIsNone(adapter.resolve(321,42,time.monotonic()+.01))
+                self.assertEqual(adapter.failure_reason,reason)
+                fence.assert_not_called()
+        adapter=self.adapter(errors=[True])
+        self.assertIsNone(adapter.resolve(321,42,time.monotonic()+1))
+        self.assertEqual(adapter.failure_reason,"COLLECTOR_ERROR")
+
+    def test_fence_and_finish_fail_closed(self):
+        import time
+        events=[(321,1,b"ADD",42,654)]
+        adapter=self.adapter(events)
+        with patch.object(adapter,"state",return_value="VISIBLE"), \
+             patch("scripts.launch_native_window_binding.secrets.randbits",return_value=7), \
+             patch("scripts.launch_native_window_binding.time.sleep",
+                   side_effect=lambda _:events.append((321,2,b"FENCE",7,0))):
+            self.assertEqual(adapter.resolve(321,42,time.monotonic()+1),654)
+        self.assertTrue(adapter.identity==(321,42,654))
+        self.assertFalse(adapter.revalidate(322,42,654,time.monotonic()+1))
+        self.assertEqual(adapter.failure_reason,"IDENTITY_MISMATCH")
+        with patch.object(adapter,"state",return_value="VISIBLE"):
+            self.assertFalse(adapter.finish(321,42,654,"ZERO",time.monotonic()+1))
+            self.assertEqual(adapter.failure_reason,"WINDOW_STILL_VISIBLE")
+        with patch.object(adapter,"state",return_value="MISMATCH"):
+            self.assertFalse(adapter.finish(321,42,654,"ZERO",time.monotonic()+1))
+            self.assertEqual(adapter.failure_reason,"FINISH_VISIBILITY_MISMATCH")
+        with patch.object(adapter,"state",return_value="ABSENT"):
+            self.assertTrue(adapter.finish(321,42,654,"ZERO",time.monotonic()+1))
+        self.assertFalse(adapter.finish(321,42,654,"NONZERO",time.monotonic()+1))
+        self.assertEqual(adapter.failure_reason,"ROOT_EXIT_NOT_ACCEPTED")
+
+    def test_missing_fence_is_distinct_from_missing_mapping(self):
+        import time
+        adapter=self.adapter([(321,1,b"ADD",42,654)])
+        self.assertFalse(adapter.fence(321,42,654,time.monotonic()+.01))
+        self.assertEqual(adapter.failure_reason,"FENCE_TIMEOUT")
+        self.assertFalse(adapter.fence(321,42,655,time.monotonic()+1))
+        self.assertEqual(adapter.failure_reason,"MAPPING_CHANGED")
+
     def test_exact_mapping_rejects_native_collision_and_stale_handle(self):
         from scripts.launch_native_window_binding import exact_mapping
         rows=[(99,b"ADD",10,100),(99,b"ADD",20,200)]

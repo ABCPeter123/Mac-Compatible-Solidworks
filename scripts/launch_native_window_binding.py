@@ -50,13 +50,20 @@ class LaunchBinding:
         self.events,self.errors,self.pending,self.lock=events,errors,pending,lock
         self.env,self.observer=env,observer
         self.identity=None
+        self.failure_reason="UNCLASSIFIED"
+
+    def fail(self,reason):
+        self.failure_reason=reason
+        return False
 
     def state(self,pid,native,deadline):
         return visibility(self.observer,self.env,pid,native,deadline)
 
     def fence(self,pid,hwnd,native,deadline):
-        if self.errors or exact_mapping(peer_events(self.events[:],pid),pid,hwnd)!=native:
-            return False
+        if self.errors:
+            return self.fail("COLLECTOR_ERROR")
+        if exact_mapping(peer_events(self.events[:],pid),pid,hwnd)!=native:
+            return self.fail("MAPPING_CHANGED")
         after=max(seq for p,seq,k,h,n in self.events[:] if p==pid)
         nonce=secrets.randbits(64) or 1
         with self.lock:
@@ -66,43 +73,69 @@ class LaunchBinding:
             snapshot=self.events[:]
             fenced=fence_events(snapshot,pid,nonce,after)
             if fenced is not None:
-                if exact_mapping(fenced,pid,hwnd)!=native or self.state(pid,native,deadline)!="VISIBLE":
-                    return False
-                if exact_mapping(peer_events(self.events[:],pid),pid,hwnd)!=native or self.errors:
-                    return False
+                if exact_mapping(fenced,pid,hwnd)!=native:
+                    return self.fail("FENCE_MAPPING_CHANGED")
+                if self.state(pid,native,deadline)!="VISIBLE":
+                    return self.fail("FENCE_VISIBILITY_MISMATCH")
+                if self.errors:
+                    return self.fail("COLLECTOR_ERROR")
+                if exact_mapping(peer_events(self.events[:],pid),pid,hwnd)!=native:
+                    return self.fail("MAPPING_CHANGED")
                 i=next(i for i,e in enumerate(snapshot) if e[0]==pid and e[2]==b"FENCE" and e[3]==nonce)
                 if fence_events(snapshot,pid,nonce^1,after) is not None or fence_events(snapshot[:i],pid,nonce,after) is not None:
-                    return False
+                    return self.fail("FENCE_INVALID")
+                self.failure_reason="UNCLASSIFIED"
                 return True
             time.sleep(.05)
-        return False
+        return self.fail("COLLECTOR_ERROR" if self.errors else "FENCE_TIMEOUT")
 
     def resolve(self,pid,hwnd,deadline):
         if self.identity is not None:
             raise ValueError("Binding already consumed")
         deadline=min(deadline,time.monotonic()+10)
+        self.failure_reason="UNCLASSIFIED"
         while time.monotonic()<deadline and not self.errors:
-            native=exact_mapping(peer_events(self.events[:],pid),pid,hwnd)
-            if native and self.state(pid,native,deadline)=="VISIBLE":
-                if not self.fence(pid,hwnd,native,deadline):
-                    return None
-                self.identity=(pid,hwnd,native)
-                return native
+            selected=peer_events(self.events[:],pid)
+            native=exact_mapping(selected,pid,hwnd)
+            if native:
+                state=self.state(pid,native,deadline)
+                if state=="VISIBLE":
+                    if not self.fence(pid,hwnd,native,deadline):
+                        return None
+                    self.identity=(pid,hwnd,native)
+                    return native
+                self.failure_reason=("NATIVE_NOT_VISIBLE" if state=="ABSENT"
+                                     else "NATIVE_VISIBILITY_MISMATCH")
+            else:
+                self.failure_reason=("NO_HELD_HWND_MAPPING" if selected
+                                     else "NO_PEER_WINDOW_EVENT")
             time.sleep(.05)
+        if self.errors:
+            self.fail("COLLECTOR_ERROR")
         return None
 
     def revalidate(self,pid,hwnd,native,deadline):
-        return self.identity==(pid,hwnd,native) and self.fence(pid,hwnd,native,deadline)
+        if self.identity!=(pid,hwnd,native):
+            return self.fail("IDENTITY_MISMATCH")
+        return self.fence(pid,hwnd,native,deadline)
 
     def finish(self,pid,hwnd,native,root_exit,deadline):
-        if self.errors or self.identity!=(pid,hwnd,native):
-            return False
+        if self.errors:
+            return self.fail("COLLECTOR_ERROR")
+        if self.identity!=(pid,hwnd,native):
+            return self.fail("IDENTITY_MISMATCH")
         peer_events(self.events[:],pid)
         if root_exit=="TIMEOUT":
             return self.fence(pid,hwnd,native,deadline)
         if root_exit=="ZERO":
-            return self.state(pid,native,deadline)=="ABSENT" and not self.errors
-        return False
+            state=self.state(pid,native,deadline)
+            if self.errors:
+                return self.fail("COLLECTOR_ERROR")
+            if state=="ABSENT":
+                self.failure_reason="UNCLASSIFIED"
+                return True
+            return self.fail("WINDOW_STILL_VISIBLE" if state=="VISIBLE" else "FINISH_VISIBILITY_MISMATCH")
+        return self.fail("ROOT_EXIT_NOT_ACCEPTED")
 
 @contextmanager
 def binding_session(env,observer):

@@ -183,6 +183,16 @@ def parse_discovery(packet):
     return reason, status
 
 
+# Only fixed categories can enter a private trial report. Never include IDs,
+# titles, socket data, paths, or subprocess output.
+BINDING_FAILURE_REASONS = frozenset({
+    "UNCLASSIFIED", "COLLECTOR_ERROR", "MAPPING_CHANGED", "FENCE_MAPPING_CHANGED",
+    "FENCE_VISIBILITY_MISMATCH", "FENCE_INVALID", "FENCE_TIMEOUT",
+    "NATIVE_NOT_VISIBLE", "NATIVE_VISIBILITY_MISMATCH", "NO_HELD_HWND_MAPPING",
+    "NO_PEER_WINDOW_EVENT", "IDENTITY_MISMATCH", "WINDOW_STILL_VISIBLE",
+    "FINISH_VISIBILITY_MISMATCH", "ROOT_EXIT_NOT_ACCEPTED",
+})
+
 def observe(process: subprocess.Popen, observer: Path, env: dict,
             *, timeout: float = 90, synthetic_oracle=None, require_census=False, manager_diagnostics=False, late_capture=False, require_modules=False, binding=None) -> dict:
     """Consume a staged-root transaction. No PID or raw output is returned."""
@@ -200,6 +210,12 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
     def failure(state):
         report["observation"] = state
         return report
+    def binding_failure(phase):
+        reason = getattr(binding, "failure_reason", "UNCLASSIFIED")
+        report["native_binding_phase"] = phase
+        report["native_binding_failure"] = (reason if type(reason) is str and reason in BINDING_FAILURE_REASONS
+                                            else "UNCLASSIFIED")
+        return failure("NATIVE_BINDING_FAILED")
     try:
         fd = process.stdout.fileno()
         if process.poll() is not None:
@@ -245,7 +261,7 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
         if binding is not None:
             native = binding.resolve(pid, hwnd, deadline)
             if type(native) is not int or not 0 < native <= 2**32-1:
-                return failure("NATIVE_BINDING_FAILED")
+                return binding_failure("RESOLVE")
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return failure("OBSERVER_TIMEOUT")
@@ -283,7 +299,7 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
             if read_line(fd, deadline) != b"SWCOMPAT_SYNTHETIC_HELD_RECHECK=PASS":
                 return failure("IDENTITY_RECHECK_FAILED")
             if not binding.revalidate(pid, hwnd, native, deadline):
-                return failure("NATIVE_BINDING_FAILED")
+                return binding_failure("REVALIDATE")
             if process.poll() is not None:
                 return failure("PROCESS_EXITED")
             process.stdin.write(b"B")
@@ -339,7 +355,7 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
         if remaining <= 0 or not select.select([fd], [], [], remaining)[0] or os.read(fd, 1):
             return failure("UNEXPECTED_OUTPUT")
         if binding is not None and not binding.finish(pid, hwnd, native, root_exit, deadline):
-            return failure("NATIVE_BINDING_FAILED")
+            return binding_failure("FINISH")
         report.update(identity="PASS", observation=state, root_exit=root_exit)
         if binding is not None:
             report["native_window_binding"] = "VERIFIED"
@@ -424,5 +440,7 @@ def observe_and_finish(process: subprocess.Popen, observer: Path, wine: Path,
         report.pop("late_uniqueness", None)
         report.pop("owner_module_families", None)
         report.pop("native_window_binding", None)
+        report.pop("native_binding_phase", None)
+        report.pop("native_binding_failure", None)
         report["root_exit"] = "UNKNOWN"
     return report
