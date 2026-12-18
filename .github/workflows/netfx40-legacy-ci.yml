@@ -1157,6 +1157,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Win32 window census native smoke failed" }
           & .\build\installer-ui\Release\solidworks_installer_ui_probe.exe --self-test
           if ($LASTEXITCODE -ne 0) { throw "Synthetic Win32 HWND responsiveness or GDI surface test failed" }
+          cmake -S probes/delegated-setup -B build/delegated-setup -G "Visual Studio 18 2026" -A x64
+          if ($LASTEXITCODE -ne 0) { throw "Delegated setup configure failed" }
+          cmake --build build/delegated-setup --config Release
+          if ($LASTEXITCODE -ne 0) { throw "Delegated setup build failed" }
+          & build/delegated-setup/Release/delegated_setup_probe.exe --self-test
+          if ($LASTEXITCODE -ne 0) { throw "Delegated setup control failed" }
+          Copy-Item build/delegated-setup/Release/delegated_setup_probe.exe build/delegated_setup_probe.exe
           Copy-Item build/installer-ui/Release/solidworks_installer_ui_probe.exe build/solidworks_installer_ui_probe.exe
       - uses: actions/upload-artifact@v4
         if: inputs.try_481_ipd_apply_candidate && (inputs.try_webview2_after_ipd || (github.event_name == 'workflow_dispatch' && inputs.try_solidworks_after_ipd))
@@ -1171,6 +1178,7 @@ jobs:
             build/webview-x86/loader.sha256
             build/webview2_win32_launch.exe
             build/solidworks_installer_ui_probe.exe
+            build/delegated_setup_probe.exe
             build/netfx481_cad_prerequisites_x86.exe
             build/netfx481_cad_prerequisites_x64.exe
             build/netfx481-cad-windows-reference.json
@@ -2813,6 +2821,7 @@ jobs:
           python3 -m scripts.matched_root_identity_control
           echo "SWCOMPAT_ROOT_LAUNCHER_SHA256=$(shasum -a 256 build/solidworks_installer_ui_probe.exe | cut -d ' ' -f 1)" >> "$GITHUB_ENV"
           echo "SWCOMPAT_ROOT_OBSERVER_SHA256=$(shasum -a 256 build/installer_owner_capture | cut -d ' ' -f 1)" >> "$GITHUB_ENV"
+          echo "SWCOMPAT_DELEGATED_PROBE_SHA256=$(shasum -a 256 build/delegated_setup_probe.exe | cut -d ' ' -f 1)" >> "$GITHUB_ENV"
       - name: Reverify original CLR and component bytes after both browser trials
         id: integrated_final
         if: ${{ !cancelled() && inputs.try_matched_graphics_after_ipd && (steps.integrated_cpu.outcome == 'success' || steps.integrated_cpu.outcome == 'failure') }}
@@ -2931,7 +2940,11 @@ jobs:
           python3 -m scripts.solidworks_private_media_fetch --destination build/SolidworksSetup.exe --output build/solidworks-macos-fetch.json
           if [[ "$SWCOMPAT_ROOT_IDENTITY" == true ]]; then
             test "$SWCOMPAT_NATIVE_OBSERVATION" = true
-            python3 -m scripts.solidworks_matched_root_trial
+            if [[ "$GITHUB_REF" == refs/heads/experiment/stage10-authentic-integrated ]]; then
+              python3 -m scripts.solidworks_delegated_setup_trial
+            else
+              python3 -m scripts.solidworks_matched_root_trial
+            fi
           else
             python3 -m scripts.solidworks_bootstrap_trial --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" \
               --agree-disposable-prefix --installer build/SolidworksSetup.exe --sha256 "$SWCOMPAT_INSTALLER_SHA256" \
@@ -2954,6 +2967,7 @@ jobs:
             build/solidworks-macos-gdi-reference.json
             build/solidworks-macos-fetch.json
             build/solidworks-macos-trial.json
+            build/solidworks-delegated-setup.json
           if-no-files-found: warn
           retention-days: 3
       - name: Remove private original SOLIDWORKS and WebView2 media
