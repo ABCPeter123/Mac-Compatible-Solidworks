@@ -1660,7 +1660,9 @@ static int private_root_launch(int control) {
         break;
     }
     // Failure-only diagnostic packet; existing success protocol is unchanged.
-    if (!ok && manager_requested && (!control || control == 5 || control == 6 || control == 14) && !owner_sent) {
+    if (!ok && manager_requested &&
+        (!control || control == 5 || control == 6 || control == 11 || control == 13 ||
+         control == 14 || control == 15) && !owner_sent) {
         DWORD early_code = 0;
         const char *status = "RUNNING";
         if (WaitForSingleObject(root.hProcess, 0) == WAIT_OBJECT_0) {
@@ -1742,7 +1744,7 @@ int wmain(int argc, wchar_t **argv) {
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-transient-secondary-fixture") == 0)
         return owner_capture_fixture(false, true, 1);
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-persistent-secondary-long-fixture") == 0)
-        return owner_capture_fixture(true, true, 2, true);
+        return owner_capture_fixture(false, true, 2, true);
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-persistent-secondary-fixture") == 0)
         return owner_capture_fixture(false, true, 2);
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-private-staged-transient-secondary") == 0)

@@ -412,6 +412,12 @@ class LaunchBindingTests(unittest.TestCase):
         self.assertFalse(adapter.finish(321,42,654,"NONZERO",time.monotonic()+1))
         self.assertEqual(adapter.failure_reason,"ROOT_EXIT_NOT_ACCEPTED")
 
+    def test_timeout_fixture_starts_with_one_window(self):
+        source=(Path(__file__).resolve().parents[1]/"probes/solidworks_installer_ui_probe.cpp").read_text()
+        self.assertIn('L"--owner-persistent-secondary-long-fixture") == 0)\n'
+                      '        return owner_capture_fixture(false, true, 2, true);',source)
+        self.assertNotIn('return owner_capture_fixture(true, true, 2, true);',source)
+
     def test_final_fence_must_be_fresh_and_mapping_must_survive(self):
         import time
         events=[(321,1,b"ADD",42,654)]

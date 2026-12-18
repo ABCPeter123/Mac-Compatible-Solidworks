@@ -50,7 +50,7 @@ def bound_controls(wine,prefix,fixture,observer,env):
                 stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
                 start_new_session=True,bufsize=0)
             result=observe_and_finish(p,observer,wine,prefix,scoped,timeout=90,
-                cleanup_fn=quiesce_pinned_prefix,require_census=True,
+                cleanup_fn=quiesce_pinned_prefix,require_census=True,manager_diagnostics=True,
                 require_modules=timeout_root,late_capture=True,binding=binding)
             expected={"root_started":True,"identity":"PASS","native_window_binding":"VERIFIED",
                       "observation":"INTERIOR_VARIATION","initial_observation":"INTERIOR_VARIATION",
