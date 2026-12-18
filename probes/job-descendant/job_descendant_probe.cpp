@@ -53,66 +53,62 @@ struct JobProcessList {
     ULONG_PTR ids[32];
 };
 
-static bool run_control(const std::wstring &image, unsigned expected) {
+static const char *run_control(const std::wstring &image, unsigned expected) {
     HANDLE job = CreateJobObjectW(nullptr, nullptr);
-    if (!job) return false;
+    if (!job) return "CREATE_JOB";
+    const char *failure = nullptr;
+    auto fail = [&failure](const char *reason) { if (!failure) failure = reason; };
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {};
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    bool ok = SetInformationJobObject(job, JobObjectExtendedLimitInformation,
-                                      &limits, sizeof(limits)) != FALSE;
+    if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits)))
+        fail("LIMIT_CONFIG");
     PROCESS_INFORMATION decoy = {}, root = {};
     std::vector<HANDLE> leaves;
-    if (ok) ok = spawn(image, L"--leaf", 0, decoy);
-    if (ok) {
+    if (!failure && !spawn(image, L"--leaf", 0, decoy)) fail("SPAWN_DECOY");
+    if (!failure) {
         BOOL inside = TRUE;
-        ok = IsProcessInJob(decoy.hProcess, job, &inside) && !inside;
+        if (!IsProcessInJob(decoy.hProcess, job, &inside) || inside) fail("DECOY_MEMBERSHIP");
     }
-    if (ok) ok = spawn(image, expected == 1 ? L"--root-one" : L"--root-two",
-                       CREATE_SUSPENDED, root);
-    if (ok) ok = AssignProcessToJobObject(job, root.hProcess) != FALSE;
-    if (ok) ok = ResumeThread(root.hThread) != static_cast<DWORD>(-1);
-    if (ok) {
+    if (!failure && !spawn(image, expected == 1 ? L"--root-one" : L"--root-two",
+                            CREATE_SUSPENDED, root)) fail("SPAWN_ROOT");
+    if (!failure && !AssignProcessToJobObject(job, root.hProcess)) fail("ASSIGN_JOB");
+    if (!failure && ResumeThread(root.hThread) == static_cast<DWORD>(-1)) fail("RESUME_ROOT");
+    if (!failure) {
         DWORD code = 1;
-        ok = WaitForSingleObject(root.hProcess, 10000) == WAIT_OBJECT_0 &&
-             GetExitCodeProcess(root.hProcess, &code) && code == 0;
+        if (WaitForSingleObject(root.hProcess, 10000) != WAIT_OBJECT_0 ||
+            !GetExitCodeProcess(root.hProcess, &code) || code != 0) fail("ROOT_EXIT");
     }
-    // Poll only this unnamed job. The exited root may briefly remain listed.
     const ULONGLONG deadline = GetTickCount64() + 8000;
-    while (ok && leaves.empty() && GetTickCount64() < deadline) {
+    while (!failure && leaves.empty() && GetTickCount64() < deadline) {
         JobProcessList list = {};
-        if (!QueryInformationJobObject(job, JobObjectBasicProcessIdList,
-                                        &list, sizeof(list), nullptr) ||
-            list.listed > 32 || list.assigned != list.listed) {
-            ok = false;
-            break;
-        }
+        if (!QueryInformationJobObject(job, JobObjectBasicProcessIdList, &list, sizeof(list), nullptr) ||
+            list.listed > 32 || list.assigned != list.listed) { fail("QUERY_LIST"); break; }
         std::vector<HANDLE> found;
-        bool valid = true;
-        for (DWORD i = 0; i < list.listed; ++i) {
+        for (DWORD i = 0; !failure && i < list.listed; ++i) {
             if (list.ids[i] == root.dwProcessId) continue;
             if (!list.ids[i] || list.ids[i] > MAXDWORD || list.ids[i] == decoy.dwProcessId) {
-                valid = false; break;
+                fail("LIST_MEMBERSHIP"); break;
             }
             HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE |
                                    PROCESS_TERMINATE, FALSE, static_cast<DWORD>(list.ids[i]));
             BOOL inside = FALSE;
-            if (!p || !IsProcessInJob(p, job, &inside) || !inside || !same_live_image(p, image)) {
+            if (!p || !IsProcessInJob(p, job, &inside) || !inside) {
                 if (p) CloseHandle(p);
-                valid = false; break;
+                fail("LEAF_MEMBERSHIP"); break;
             }
+            if (!same_live_image(p, image)) { CloseHandle(p); fail("IMAGE_IDENTITY"); break; }
             found.push_back(p);
         }
-        if (!valid || found.size() > expected) ok = false;
-        if (ok && found.size() == expected) leaves.swap(found);
+        if (found.size() > expected) fail("EXCESS_LEAVES");
+        if (!failure && found.size() == expected) leaves.swap(found);
         for (HANDLE p : found) CloseHandle(p);
-        if (leaves.empty() && ok) Sleep(50);
+        if (leaves.empty() && !failure) Sleep(50);
     }
-    if (leaves.size() != expected) ok = false;
-    // Closing the private job should terminate its still-live fixture leaves.
+    if (leaves.size() != expected) fail("COUNT_TIMEOUT");
     CloseHandle(job);
     for (HANDLE p : leaves) {
         if (WaitForSingleObject(p, 5000) != WAIT_OBJECT_0) {
-            ok = false;
+            fail("CLOSE_CLEANUP");
             TerminateProcess(p, 1);
             WaitForSingleObject(p, 2000);
         }
@@ -120,7 +116,7 @@ static bool run_control(const std::wstring &image, unsigned expected) {
     }
     if (root.hProcess) {
         if (WaitForSingleObject(root.hProcess, 0) == WAIT_TIMEOUT) {
-            ok = false;
+            fail("ROOT_CLEANUP");
             TerminateProcess(root.hProcess, 1);
             WaitForSingleObject(root.hProcess, 2000);
         }
@@ -129,11 +125,11 @@ static bool run_control(const std::wstring &image, unsigned expected) {
     if (root.hThread) CloseHandle(root.hThread);
     if (decoy.hProcess) {
         if (!TerminateProcess(decoy.hProcess, 1) ||
-            WaitForSingleObject(decoy.hProcess, 5000) != WAIT_OBJECT_0) ok = false;
+            WaitForSingleObject(decoy.hProcess, 5000) != WAIT_OBJECT_0) fail("DECOY_CLEANUP");
         CloseHandle(decoy.hProcess);
     }
     if (decoy.hThread) CloseHandle(decoy.hThread);
-    return ok;
+    return failure;
 }
 
 int wmain(int argc, wchar_t **argv) {
@@ -142,8 +138,12 @@ int wmain(int argc, wchar_t **argv) {
     if (argc == 2 && !std::wcscmp(argv[1], L"--root-one")) return fixture_root(image, 1);
     if (argc == 2 && !std::wcscmp(argv[1], L"--root-two")) return fixture_root(image, 2);
     if (argc != 1 || image.empty()) return 2;
-    if (!run_control(image, 1)) { puts("SWCOMPAT_JOB_DELEGATED_CONTROL=FAIL"); return 1; }
-    if (!run_control(image, 2)) { puts("SWCOMPAT_JOB_AMBIGUITY_CONTROL=FAIL"); return 1; }
+    if (const char *failure = run_control(image, 1)) {
+        std::printf("SWCOMPAT_JOB_FAILURE=%s\n", failure); return 1;
+    }
+    if (const char *failure = run_control(image, 2)) {
+        std::printf("SWCOMPAT_JOB_FAILURE=%s\n", failure); return 1;
+    }
     puts("SWCOMPAT_JOB_DELEGATED_CONTROL=PASS");
     puts("SWCOMPAT_JOB_AMBIGUITY_CONTROL=PASS");
     puts("SWCOMPAT_JOB_CLOSE_CLEANUP_CONTROL=PASS");
