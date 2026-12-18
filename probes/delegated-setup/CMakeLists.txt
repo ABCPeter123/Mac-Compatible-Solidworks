@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.20)
+project(swcompat_delegated_setup LANGUAGES CXX)
+add_executable(delegated_setup_probe delegated_setup_probe.cpp)
+target_compile_features(delegated_setup_probe PRIVATE cxx_std_17)
+target_link_libraries(delegated_setup_probe PRIVATE bcrypt)
