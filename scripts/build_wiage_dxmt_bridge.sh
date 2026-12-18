@@ -38,6 +38,9 @@ if [ "${SWCOMPAT_BUILD_ROOT_IDENTITY:-0}" = 1 ]; then
   test "${SWCOMPAT_BUILD_CHILD_TRANSFER:-0}" = 1
   test "${SWCOMPAT_BUILD_DCOMP_SURFACE:-0}" = 1
   python3 scripts/patch_wiage_synthetic_child_identity.py "$src"
+  if [ "${SWCOMPAT_BUILD_DELEGATED_NATIVE:-0}" = 1 ]; then
+    python3 scripts/patch_wiage_delegated_identity.py "$src"
+  fi
 fi
 if [ "${SWCOMPAT_BUILD_MSAA_CENSUS:-0}" = 1 ]; then
   test "${SWCOMPAT_BUILD_ROOT_IDENTITY:-0}" = 1
