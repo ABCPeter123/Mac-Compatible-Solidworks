@@ -227,6 +227,22 @@ class BoundRelayTests(unittest.TestCase):
         self.assertEqual(result["identity"],"PASS")
         self.assertEqual(result["native_window_binding"],"VERIFIED")
         self.assertEqual(result["census"]["enabled"],1)
+    def test_verified_browser_census_scope_is_bound(self):
+        numeric=b"SWCOMPAT_PRIVATE_CENSUS=2,2,1,1\n"
+        scope=b"SWCOMPAT_PRIVATE_CENSUS_SCOPE=VERIFIED_BROWSER_DESCENDANTS\n"
+        result,_=self.trial(census_packet=numeric+scope)
+        self.assertEqual(result["identity"],"PASS")
+        self.assertEqual(result["census_scope"],"VERIFIED_BROWSER_DESCENDANTS")
+        for options in (dict(clean=False),dict(finished=False),dict(revalidated=False)):
+            result,_=self.trial(census_packet=numeric+scope,**options)
+            self.assertNotIn("census_scope",result)
+        for packet in (numeric+scope+scope,
+                       numeric+b"SWCOMPAT_PRIVATE_CENSUS_SCOPE=OTHER\n",
+                       b"SWCOMPAT_PRIVATE_CENSUS=UNAVAILABLE\n"+scope):
+            result,_=self.trial(census_packet=packet)
+            self.assertEqual(result["identity"],"NOT_VERIFIED")
+            self.assertNotIn("census_scope",result)
+
     def test_census_failure_is_categorical_and_bound(self):
         unavailable=b"SWCOMPAT_PRIVATE_CENSUS=UNAVAILABLE\n"
         for reason in (b"ROOT_INVALID",b"WINDOW_LIMIT",b"WINDOW_CHANGED",
