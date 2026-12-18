@@ -5,6 +5,12 @@ on:
 permissions:
   contents: read
 jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s tests -p 'test_solidworks_delegated_setup_trial.py' -v
   windows:
     runs-on: windows-2025
     timeout-minutes: 8
@@ -26,7 +32,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
   native:
-    needs: [windows]
+    needs: [source, windows]
     runs-on: macos-26
     timeout-minutes: 15
     steps:
