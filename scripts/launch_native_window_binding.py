@@ -50,6 +50,7 @@ class LaunchBinding:
         self.events,self.errors,self.pending,self.lock=events,errors,pending,lock
         self.env,self.observer=env,observer
         self.identity=None
+        self.final_fenced=None
         self.failure_reason="UNCLASSIFIED"
 
     def fail(self,reason):
@@ -119,6 +120,15 @@ class LaunchBinding:
             return self.fail("IDENTITY_MISMATCH")
         return self.fence(pid,hwnd,native,deadline)
 
+    def prepare_finish(self,pid,hwnd,native,deadline):
+        self.final_fenced=None
+        if self.identity!=(pid,hwnd,native):
+            return self.fail("IDENTITY_MISMATCH")
+        if not self.fence(pid,hwnd,native,deadline):
+            return False
+        self.final_fenced=(pid,hwnd,native)
+        return True
+
     def finish(self,pid,hwnd,native,root_exit,deadline):
         if self.errors:
             return self.fail("COLLECTOR_ERROR")
@@ -126,7 +136,19 @@ class LaunchBinding:
             return self.fail("IDENTITY_MISMATCH")
         peer_events(self.events[:],pid)
         if root_exit=="TIMEOUT":
-            return self.fence(pid,hwnd,native,deadline)
+            # The final challenge ran while the launcher retained the chain.
+            # After its exit, require the same authenticated mapping and a
+            # fresh native visibility check without depending on a new tick.
+            if self.final_fenced!=(pid,hwnd,native):
+                return self.fail("FINAL_FENCE_MISSING")
+            if exact_mapping(peer_events(self.events[:],pid),pid,hwnd)!=native:
+                return self.fail("MAPPING_CHANGED")
+            if self.state(pid,native,deadline)!="VISIBLE":
+                return self.fail("FINAL_WINDOW_NOT_VISIBLE")
+            if self.errors:
+                return self.fail("COLLECTOR_ERROR")
+            self.failure_reason="UNCLASSIFIED"
+            return True
         if root_exit=="ZERO":
             state=self.state(pid,native,deadline)
             if self.errors:

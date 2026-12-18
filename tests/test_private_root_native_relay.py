@@ -195,6 +195,7 @@ class PrivateRelayTests(unittest.TestCase):
 
 class BoundRelayTests(unittest.TestCase):
     def trial(self, *, binding=True, resolved=654, revalidated=True, finished=True,
+              prepared=True, final_held=False, exit_kind=b"ZERO",
               clean=True, modules=None, reason="UNCLASSIFIED", census_packet=b"SWCOMPAT_PRIVATE_CENSUS=2,2,1,1\n",
               packet=b"SWCOMPAT_SYNTHETIC_HELD_WINDOW=321,42",
               first=b"SWCOMPAT_SYNTHETIC_HELD_RECHECK=PASS",
@@ -205,13 +206,18 @@ class BoundRelayTests(unittest.TestCase):
             adapter.resolve.return_value=resolved
             adapter.revalidate.return_value=revalidated
             adapter.finish.return_value=finished
+            adapter.prepare_finish.return_value=prepared
             adapter.failure_reason=reason
         prefix=b"SWCOMPAT_PRIVATE_ROOT=STARTED\n"+packet+b"\n"
-        tail=census_packet+(modules if modules is not None else b"")+b"SWCOMPAT_PRIVATE_IDENTITY=PASS\nSWCOMPAT_PRIVATE_ROOT_EXIT=ZERO\n"
+        evidence=census_packet+(modules if modules is not None else b"")
+        tail=b"SWCOMPAT_PRIVATE_IDENTITY=PASS\nSWCOMPAT_PRIVATE_ROOT_EXIT="+exit_kind+b"\n"
         code=("import sys\nout=sys.stdout.buffer\nout.write("+repr(prefix)+");out.flush()\n"
               "if sys.stdin.buffer.read(1)!=b'A':sys.exit(3)\n"
               "out.write("+repr(first+b"\n")+");out.flush()\n"
               "if sys.stdin.buffer.read(1)!=b'B':sys.exit(4)\n"
+              "out.write("+repr(evidence)+");out.flush()\n"+
+              ("out.write(b'SWCOMPAT_SYNTHETIC_FINAL_HELD=READY\\n');out.flush()\n"
+               "if sys.stdin.buffer.read(1)!=b'C':sys.exit(5)\n" if final_held else "")+
               "out.write("+repr(tail)+");out.flush()\n")
         with subprocess.Popen([sys.executable,"-c",code],stdin=subprocess.PIPE,stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL) as p, \
@@ -228,6 +234,19 @@ class BoundRelayTests(unittest.TestCase):
         self.assertEqual(result["identity"],"PASS")
         self.assertEqual(result["native_window_binding"],"VERIFIED")
         self.assertEqual(result["census"]["enabled"],1)
+    def test_final_held_handshake_is_required_for_timeout(self):
+        result,_=self.trial(final_held=True,exit_kind=b"TIMEOUT")
+        self.assertEqual(result["identity"],"PASS")
+        self.assertEqual(result["root_exit"],"TIMEOUT")
+        result,_=self.trial(final_held=True,exit_kind=b"TIMEOUT",prepared=False,reason="FENCE_TIMEOUT")
+        self.assertEqual(result["observation"],"NATIVE_BINDING_FAILED")
+        self.assertEqual(result["native_binding_phase"],"PREPARE_FINISH")
+        self.assertEqual(result["native_binding_failure"],"FENCE_TIMEOUT")
+        for options in (dict(exit_kind=b"TIMEOUT"),
+                        dict(final_held=True,exit_kind=b"ZERO")):
+            result,_=self.trial(**options)
+            self.assertEqual(result["identity"],"NOT_VERIFIED")
+
     def test_binding_failure_categories_are_bounded_and_discarded_on_cleanup_failure(self):
         for options,phase in ((dict(resolved=None),"RESOLVE"),
                               (dict(revalidated=False),"REVALIDATE"),
@@ -380,6 +399,27 @@ class LaunchBindingTests(unittest.TestCase):
         self.assertFalse(adapter.finish(321,42,654,"NONZERO",time.monotonic()+1))
         self.assertEqual(adapter.failure_reason,"ROOT_EXIT_NOT_ACCEPTED")
 
+    def test_final_fence_must_be_fresh_and_mapping_must_survive(self):
+        import time
+        events=[(321,1,b"ADD",42,654)]
+        adapter=self.adapter(events)
+        adapter.identity=(321,42,654)
+        deadline=time.monotonic()+3
+        with patch.object(adapter,"fence",return_value=True),patch.object(adapter,"state",return_value="VISIBLE"):
+            self.assertTrue(adapter.prepare_finish(321,42,654,deadline))
+            self.assertTrue(adapter.finish(321,42,654,"TIMEOUT",deadline))
+            events.append((321,2,b"ADD",43,655))
+            self.assertTrue(adapter.finish(321,42,654,"TIMEOUT",deadline))
+        with patch.object(adapter,"fence",return_value=False):
+            self.assertFalse(adapter.prepare_finish(321,42,654,deadline))
+        self.assertFalse(adapter.finish(321,42,654,"TIMEOUT",deadline))
+        self.assertEqual(adapter.failure_reason,"FINAL_FENCE_MISSING")
+        adapter.final_fenced=(321,42,654)
+        events[0]=(321,1,b"ADD",43,654)
+        events[1]=(321,2,b"ADD",44,655)
+        self.assertFalse(adapter.finish(321,42,654,"TIMEOUT",deadline))
+        self.assertEqual(adapter.failure_reason,"MAPPING_CHANGED")
+
     def test_missing_fence_is_distinct_from_missing_mapping(self):
         import time
         adapter=self.adapter([(321,1,b"ADD",42,654)])
@@ -409,11 +449,17 @@ class LaunchBindingTests(unittest.TestCase):
     def test_finish_requires_valid_root_exit(self):
         import threading,time
         from scripts.launch_native_window_binding import LaunchBinding
-        adapter=LaunchBinding([],[],{},threading.Lock(),{},Path("observer"))
+        adapter=LaunchBinding([(321,1,b"ADD",42,654)],[],{},threading.Lock(),{},Path("observer"))
         adapter.identity=(321,42,654)
         with patch.object(adapter,"state",return_value="ABSENT"),patch.object(adapter,"fence",return_value=True):
             self.assertTrue(adapter.finish(321,42,654,"ZERO",time.monotonic()+3))
-            self.assertTrue(adapter.finish(321,42,654,"TIMEOUT",time.monotonic()+3))
+            self.assertFalse(adapter.finish(321,42,654,"TIMEOUT",time.monotonic()+3))
+            self.assertEqual(adapter.failure_reason,"FINAL_FENCE_MISSING")
+            self.assertTrue(adapter.prepare_finish(321,42,654,time.monotonic()+3))
+            self.assertFalse(adapter.finish(321,42,654,"TIMEOUT",time.monotonic()+3))
+            self.assertEqual(adapter.failure_reason,"FINAL_WINDOW_NOT_VISIBLE")
+            with patch.object(adapter,"state",return_value="VISIBLE"):
+                self.assertTrue(adapter.finish(321,42,654,"TIMEOUT",time.monotonic()+3))
             self.assertFalse(adapter.finish(321,42,654,"NONZERO",time.monotonic()+3))
             self.assertFalse(adapter.finish(322,42,654,"TIMEOUT",time.monotonic()+3))
 

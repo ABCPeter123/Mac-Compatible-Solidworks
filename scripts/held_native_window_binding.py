@@ -105,6 +105,11 @@ class FixtureBinding:
     def __init__(self, adapter, env, timeout_root=False, single=False):
         self.adapter,self.env=adapter,env
         self.timeout_root,self.single=timeout_root,single
+    @property
+    def failure_reason(self):
+        return self.adapter.failure_reason
+    def prepare_finish(self,pid,hwnd,native,deadline):
+        return self.adapter.prepare_finish(pid,hwnd,native,deadline)
     def resolve(self,pid,hwnd,deadline):
         native=self.adapter.resolve(pid,hwnd,deadline)
         if native and oracle(self.env)==(pid,native,0):

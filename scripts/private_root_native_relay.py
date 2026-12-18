@@ -191,6 +191,7 @@ BINDING_FAILURE_REASONS = frozenset({
     "NATIVE_NOT_VISIBLE", "NATIVE_VISIBILITY_MISMATCH", "NO_HELD_HWND_MAPPING",
     "NO_PEER_WINDOW_EVENT", "IDENTITY_MISMATCH", "WINDOW_STILL_VISIBLE",
     "FINISH_VISIBILITY_MISMATCH", "ROOT_EXIT_NOT_ACCEPTED",
+    "FINAL_FENCE_MISSING", "FINAL_WINDOW_NOT_VISIBLE",
 })
 
 def observe(process: subprocess.Popen, observer: Path, env: dict,
@@ -304,7 +305,8 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
                 return failure("PROCESS_EXITED")
             process.stdin.write(b"B")
             process.stdin.flush()
-        process.stdin.close()
+        if binding is None:
+            process.stdin.close()
         packet = read_line(fd, deadline)
         # The launcher emits no census or modules when its held HWND/chain
         # recheck fails. Recognize that exact negative packet before parsing
@@ -339,6 +341,20 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
                 if packet.startswith(b"SWCOMPAT_PRIVATE_BROWSER_ANCESTORS="):
                     modules.update(parse_browser_ancestors(packet, modules))
                     packet = read_line(fd, deadline)
+        final_held = False
+        if packet == b"SWCOMPAT_SYNTHETIC_FINAL_HELD=READY":
+            if binding is None:
+                return failure("UNEXPECTED_OUTPUT")
+            if not binding.prepare_finish(pid, hwnd, native, deadline):
+                return binding_failure("PREPARE_FINISH")
+            if process.poll() is not None:
+                return failure("PROCESS_EXITED")
+            process.stdin.write(b"C")
+            process.stdin.flush()
+            final_held = True
+            packet = read_line(fd, deadline)
+        if not process.stdin.closed:
+            process.stdin.close()
         if packet != b"SWCOMPAT_PRIVATE_IDENTITY=PASS":
             return failure("IDENTITY_RECHECK_FAILED")
         packet = read_line(fd, deadline)
@@ -346,6 +362,8 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
         if not match or match[1].decode("ascii") not in ROOT_EXITS:
             return failure("UNEXPECTED_OUTPUT")
         root_exit = match[1].decode("ascii")
+        if binding is not None and final_held != (root_exit == "TIMEOUT"):
+            return failure("UNEXPECTED_OUTPUT")
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return failure("OBSERVER_TIMEOUT")

@@ -288,7 +288,8 @@ static int self_test() {
 }
 
 // Self-authored native observer fixture only; never modifies vendor windows.
-static int owner_capture_fixture(bool ambiguous = false, bool late = false, int late_secondary = 0) {
+static int owner_capture_fixture(bool ambiguous = false, bool late = false, int late_secondary = 0,
+                                 bool long_lived = false) {
     WNDCLASSW wc = {};
     wc.lpfnWndProc = test_wndproc;
     wc.hInstance = GetModuleHandleW(nullptr);
@@ -324,7 +325,7 @@ static int owner_capture_fixture(bool ambiguous = false, bool late = false, int 
     puts("SWCOMPAT_OWNER_FIXTURE=READY");
     std::fflush(stdout);
     const ULONGLONG started = GetTickCount64();
-    const ULONGLONG deadline = started + (late_secondary ? 45000 : late ? 35000 : 20000);
+    const ULONGLONG deadline = started + (long_lived ? 75000 : late_secondary ? 45000 : late ? 35000 : 20000);
     bool resized = false;
     bool secondary_created = false;
     while (GetTickCount64() < deadline && IsWindow(hwnd)) {
@@ -1473,7 +1474,8 @@ static int private_root_launch(int control) {
     if (control == 6) command += L" --owner-exit-loader-fixture";
     if (control == 7) command += L" --owner-late-fixture";
     if (control == 8) command += L" --owner-transient-secondary-fixture";
-    if (control == 9 || control == 10 || control == 11) command += L" --owner-persistent-secondary-fixture";
+    if (control == 9 || control == 10) command += L" --owner-persistent-secondary-fixture";
+    if (control == 11) command += L" --owner-persistent-secondary-long-fixture";
     if (control == 12) command += L" --owner-late-fixture";
     if (control == 13) command += L" --owner-delegated-fixture-root";
     PROCESS_INFORMATION root = {};
@@ -1508,6 +1510,8 @@ static int private_root_launch(int control) {
         GetEnvironmentVariableW(L"SWCOMPAT_ROOT_MODULE_CENSUS", module_flag, 4) == 1 &&
         module_flag[0] == L'1';
     bool ok = false;
+    DWORD root_wait_result = WAIT_FAILED;
+    bool waited_for_root = false;
     const char *discovery = "NO_WINDOW";
     bool owner_sent = false;
     const ULONGLONG deadline = GetTickCount64() + (control && control != 14 ? 6000 : 60000);
@@ -1595,6 +1599,24 @@ static int private_root_launch(int control) {
                 }
                 std::fflush(stdout);
             }
+            if (ok) {
+                // Keep the launcher and the original held chain alive through
+                // the final native fence. Recheck Win32 identity after the
+                // host acknowledges that fence.
+                root_wait_result = WaitForSingleObject(root.hProcess,
+                    control && control != 11 && control != 14 ? 35000 : 15000);
+                waited_for_root = true;
+                if (root_wait_result == WAIT_TIMEOUT) {
+                    puts("SWCOMPAT_SYNTHETIC_FINAL_HELD=READY");
+                    std::fflush(stdout);
+                    char final_fence_ack = 0;
+                    DWORD final_fence_bytes = 0;
+                    ok = ReadFile(GetStdHandle(STD_INPUT_HANDLE), &final_fence_ack, 1,
+                                  &final_fence_bytes, nullptr) && final_fence_bytes == 1 &&
+                         final_fence_ack == 'C' &&
+                         recheck_retained_window(before, native, require_competitor, delegation);
+                }
+            }
             break;
         }
         HeldChain after;
@@ -1649,7 +1671,8 @@ static int private_root_launch(int control) {
     // A successful observation is not an installation result. The host must
     // quiesce the disposable prefix, including detached children, after trial.
     DWORD code = 1;
-    const DWORD waited = WaitForSingleObject(root.hProcess, control && control != 11 && control != 14 ? 35000 : 15000);
+    const DWORD waited = waited_for_root ? root_wait_result :
+        WaitForSingleObject(root.hProcess, control && control != 11 && control != 14 ? 35000 : 15000);
     if (waited == WAIT_OBJECT_0 && GetExitCodeProcess(root.hProcess, &code))
         puts(code == 0 ? "SWCOMPAT_PRIVATE_ROOT_EXIT=ZERO" : "SWCOMPAT_PRIVATE_ROOT_EXIT=NONZERO");
     else if (waited == WAIT_TIMEOUT)
@@ -1694,6 +1717,8 @@ int wmain(int argc, wchar_t **argv) {
         return private_root_launch(7);
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-transient-secondary-fixture") == 0)
         return owner_capture_fixture(false, true, 1);
+    if (argc == 2 && std::wcscmp(argv[1], L"--owner-persistent-secondary-long-fixture") == 0)
+        return owner_capture_fixture(true, true, 2, true);
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-persistent-secondary-fixture") == 0)
         return owner_capture_fixture(false, true, 2);
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-private-staged-transient-secondary") == 0)
