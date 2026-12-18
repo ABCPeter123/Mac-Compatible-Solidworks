@@ -71,6 +71,7 @@ def require_recovery_scope(env, wine, prefix, runner):
                 ("push", "refs/heads/experiment/stage10-matched-root-integration"),
                 ("push", "refs/heads/experiment/stage10-matched-msaa-integration"),
                 ("push", "refs/heads/experiment/stage10-bound-matched-integration"),
+                ("push", "refs/heads/experiment/stage10-delegated-window-binding"),
             }
             or env.get("WINEMSYNC") != "0"
             or wine != runner / "msxml3-wine-build/wiage/bin/wine"

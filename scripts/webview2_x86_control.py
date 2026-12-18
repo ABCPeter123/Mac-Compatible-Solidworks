@@ -56,7 +56,8 @@ def require_scope(env, platform):
     if (platform != "darwin" or env.get("GITHUB_ACTIONS") != "true"
             or env.get("GITHUB_REPOSITORY") != REPO
             or (env.get("GITHUB_EVENT_NAME"),env.get("GITHUB_REF")) not in {
-                ("push",REF),("workflow_dispatch",REF),("push","refs/heads/experiment/stage10-bound-matched-integration")}):
+                ("push",REF),("workflow_dispatch",REF),("push","refs/heads/experiment/stage10-bound-matched-integration"),
+                ("push","refs/heads/experiment/stage10-delegated-window-binding")}):
         raise ValueError("Unexpected x86 control scope")
 
 
@@ -83,7 +84,9 @@ def control(env, build, *, profile="dxmt", visibility_trial=False):
     require_scope(env, sys.platform)
     if profile not in {"dxmt", "dxmt_cpu_canvas", "dxmt_cpu_canvas_no_dcomp"}:
         raise ValueError("Unexpected x86 render profile")
-    if visibility_trial and (env.get("GITHUB_REF")!="refs/heads/experiment/stage10-bound-matched-integration"
+    if visibility_trial and (env.get("GITHUB_REF") not in {
+                                 "refs/heads/experiment/stage10-bound-matched-integration",
+                                 "refs/heads/experiment/stage10-delegated-window-binding"}
                              or env.get("GITHUB_EVENT_NAME")!="push" or profile!="dxmt"):
         raise ValueError("Visibility lifecycle restricted to matched public DXMT control")
     folder = verify_artifacts(build).resolve(strict=True)

@@ -218,6 +218,10 @@ def run(env):
                                         cleanup_fn=_terminate_private_setup_wineserver, require_census=True,
                                         manager_diagnostics=True, late_capture=True, require_modules=True,
                                         binding=binding)
+            if delegated:
+                with phase("POST_LAUNCH_DIGEST"):
+                    verified_root_setup(directory, extraction, env["SWCOMPAT_MANAGER_SHA256"])
+                    verified_manager_engine(directory, extraction, env["SWCOMPAT_SLDIM_SHA256"])
             if bound and (report.get("native_window_binding")!="VERIFIED" or
                           (report.get("identity")=="PASS" and
                            not {"live_root_browser_descendant","browser_host_window","browser_hidden_reason",
