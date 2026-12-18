@@ -26,8 +26,8 @@ static NTSTATUS swcompat_job_endpoint(UINT64 process_handle, UINT64 job_handle,
         job_handle > 0xffffffffu) return STATUS_INVALID_HANDLE;
     SERVER_START_REQ(process_in_job)
     {
-        req->process_handle = wine_server_obj_handle(process);
-        req->job_handle = wine_server_obj_handle(job);
+        req->process = wine_server_obj_handle(process);
+        req->job = wine_server_obj_handle(job);
         status = wine_server_call(req);
     }
     SERVER_END_REQ;
