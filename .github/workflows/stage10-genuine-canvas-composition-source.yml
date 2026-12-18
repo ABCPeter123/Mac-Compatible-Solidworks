@@ -1,0 +1,24 @@
+name: Stage 10 genuine CPU Canvas composition source preflight
+on:
+  push:
+    branches: [experiment/stage10-genuine-canvas-composition-differential]
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate isolated rendering profiles and genuine launch ordering
+        run: |
+          python3 -m unittest discover -s tests -p 'test_webview2_x86_control.py' -v
+          python3 -m unittest discover -s tests -p 'test_solidworks_matched_root_trial.py' -v
+          python3 -m unittest discover -s tests -p 'test_solidworks_bootstrap_trial.py' -v
+          python3 -m unittest discover -s tests -p 'test_private_root_native_relay.py' -v
+          python3 -m unittest discover -s tests -p 'test_netfx481_solidworks_gate.py' -v
+          python3 -m unittest discover -s tests -p 'test_netfx481_cad_prerequisites.py' -v
+          python3 -m unittest discover -s tests -p 'test_netfx481_webview2_persistence.py' -v
