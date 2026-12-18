@@ -1,0 +1,74 @@
+name: Stage 10 scoped delegated launch job control
+on:
+  push:
+    branches: [experiment/stage10-delegated-launch-job-control]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          cmake -S probes/job-descendant -B build/job-descendant -G "Visual Studio 18 2026" -A x64
+          if ($LASTEXITCODE -ne 0) { throw "Configure failed" }
+          cmake --build build/job-descendant --config Release
+          if ($LASTEXITCODE -ne 0) { throw "Build failed" }
+          $result = & build/job-descendant/Release/job_descendant_probe.exe
+          $result | Write-Output
+          if ($LASTEXITCODE -ne 0 -or $result -notcontains "SWCOMPAT_JOB_DELEGATED_CONTROL=PASS" -or $result -notcontains "SWCOMPAT_JOB_AMBIGUITY_CONTROL=PASS" -or $result -notcontains "SWCOMPAT_JOB_CLOSE_CLEANUP_CONTROL=PASS") { throw "Job control failed" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: job-descendant-probe
+          path: build/job-descendant/Release/job_descendant_probe.exe
+          if-no-files-found: error
+          retention-days: 1
+  native:
+    needs: [windows]
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: job-descendant-probe
+          path: build
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/wiage-11.13-runtime.tar.gz
+          key: wiage-public-native-input-d0cea7ff492dd3801dfa26a2a7d5ed1331e60f65929318d17301a3ce9cbba56c
+      - name: Verify job descendant controls on pinned Apple Silicon Wine
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          archive="$RUNNER_TEMP/wiage-11.13-runtime.tar.gz"
+          test ! -L "$archive"
+          if [[ ! -f "$archive" ]]; then
+            curl --fail --location --retry 3 --max-time 300 --output "$archive" "https://github.com/dttdrv/mage/releases/download/preview-2026-08-02/wiage-runtime.tar.gz"
+          fi
+          printf '%s  %s\n' d0cea7ff492dd3801dfa26a2a7d5ed1331e60f65929318d17301a3ce9cbba56c "$archive" | shasum -a 256 -c -
+          python3 -m scripts.wine_engine_archive --archive "$archive"
+          mkdir "$RUNNER_TEMP/job-descendant-engine"
+          COPYFILE_DISABLE=1 tar --exclude='._*' --exclude='*/._*' -xzf "$archive" -C "$RUNNER_TEMP/job-descendant-engine"
+          export SWCOMPAT_WINE="$RUNNER_TEMP/job-descendant-engine/wiage/bin/wine"
+          export WINEPREFIX="$RUNNER_TEMP/job-descendant-prefix" WINEARCH=win64 WINEDEBUG=-all WINEMSYNC=0
+          export MAGE_BACKGROUND_EXE=rundll32.exe:services.exe:explorer.exe:conhost.exe
+          test ! -e "$WINEPREFIX"
+          server="$(dirname "$SWCOMPAT_WINE")/wineserver"
+          trap '"$server" -k || true; "$server" -w || true' EXIT
+          python3 -m swcompat --wine "$SWCOMPAT_WINE" --prefix "$WINEPREFIX" --logs-dir "$RUNNER_TEMP/job-descendant-logs" init --timeout 120 --skip-bootstrap-mono-gecko
+          python3 - <<'PY'
+          import os, subprocess
+          from pathlib import Path
+          result = subprocess.run([os.environ["SWCOMPAT_WINE"], str(Path("build/job_descendant_probe.exe").resolve())], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60)
+          expected = (b"SWCOMPAT_JOB_DELEGATED_CONTROL=PASS", b"SWCOMPAT_JOB_AMBIGUITY_CONTROL=PASS", b"SWCOMPAT_JOB_CLOSE_CLEANUP_CONTROL=PASS")
+          if result.returncode or not all(line in result.stdout.splitlines() for line in expected):
+              raise SystemExit("Pinned Wine job control failed")
+          print("SWCOMPAT_NATIVE_JOB_DESCENDANT_CONTROL=PASS")
+          PY
+          "$server" -k
+          "$server" -w
+          trap - EXIT
