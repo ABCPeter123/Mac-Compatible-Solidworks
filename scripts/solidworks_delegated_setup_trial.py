@@ -44,6 +44,8 @@ def parse_observation(raw: bytes, exit_code: int) -> dict:
     if (exit_code == 1) != ("SWCOMPAT_DELEGATED_FAILURE" in fields or
                             fields["SWCOMPAT_DELEGATED_HELD_CLEANUP"] != "HELD_PROCESSES_REAPED"):
         raise ValueError("Invalid diagnostic")
+    if ("SWCOMPAT_DELEGATED_FAILURE" in fields) != (fields["SWCOMPAT_DELEGATED_MANAGER"] == "UNAVAILABLE"):
+        raise ValueError("Invalid diagnostic")
     return {
         "manager": fields["SWCOMPAT_DELEGATED_MANAGER"],
         "root_exit": fields["SWCOMPAT_DELEGATED_ROOT_EXIT"],
@@ -54,7 +56,7 @@ def parse_observation(raw: bytes, exit_code: int) -> dict:
 
 def run(env):
     prefix, wine, _, _ = preflight(env)
-    probe = Path("build/delegated_setup_probe.exe").resolve()
+    probe = Path("build/delegated_setup_probe.exe")
     with phase("DELEGATED_PROBE"):
         require_component(probe, env.get("SWCOMPAT_DELEGATED_PROBE_SHA256"))
     with phase("MEDIA_VERIFY"):
@@ -79,7 +81,7 @@ def run(env):
                 launch_env.pop(key, None)
         launch_env["SWCOMPAT_PRIVATE_DELEGATED_OBSERVE"] = "1"
         with phase("DELEGATED_OBSERVE"):
-            process = subprocess.run([str(wine), str(probe), "--observe-staged-setup"],
+            process = subprocess.run([str(wine), str(probe.resolve()), "--observe-staged-setup"],
                 cwd=prefix, env=launch_env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL, timeout=60, start_new_session=True, check=False)
             result = parse_observation(process.stdout, process.returncode)
