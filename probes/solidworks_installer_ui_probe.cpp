@@ -1004,6 +1004,8 @@ static const char *browser_descendant_snapshot(HANDLE root, const wchar_t *famil
     return found?"OBSERVED":uncertain?"UNAVAILABLE":"NOT_OBSERVED";
 }
 
+#include "msaa_verified_browser_census.h"
+
 // Only allowlisted Chromium child classes beneath the exact held HWND.
 // Visibility is Win32 style/ancestor visibility, not native pixels or readiness.
 struct BrowserChildScan {
@@ -1197,7 +1199,7 @@ static bool cross_process_browser_host_control(HWND parent) {
         return false;
     CloseHandle(child.hThread);
     HANDLE self=GetCurrentProcess();
-    bool observed=false, rejected=false, census_rejected=false;
+    bool observed=false, rejected=false, census_rejected=false, verified_census=false;
     const ULONGLONG deadline=GetTickCount64()+8000;
     while (GetTickCount64()<deadline && WaitForSingleObject(child.hProcess,0)==WAIT_TIMEOUT) {
         pump_browser_fixture_messages();
@@ -1209,6 +1211,16 @@ static bool cross_process_browser_host_control(HWND parent) {
             census_rejected=!census.complete && census.failure &&
                 !std::strcmp(census.failure,"OWNER_MISMATCH") &&
                 !census.examined && !census.mapped && !census.pushbuttons && !census.enabled;
+            const MsaaCensus allowed=msaa_readonly_verified_browser_census(self,parent,self,family);
+            const MsaaCensus wrong_family=msaa_readonly_verified_browser_census(
+                self,parent,self,L"SWCompatWrongFamily.exe");
+            const MsaaCensus wrong_owner=msaa_readonly_verified_browser_census(
+                self,parent,child.hProcess,family);
+            verified_census=allowed.complete && allowed.examined>=2 &&
+                !wrong_family.complete && wrong_family.failure &&
+                !std::strcmp(wrong_family.failure,"OWNER_MISMATCH") &&
+                !wrong_owner.complete && wrong_owner.failure &&
+                !std::strcmp(wrong_owner.failure,"ROOT_INVALID");
         }
         Sleep(20);
     }
@@ -1223,11 +1235,12 @@ static bool cross_process_browser_host_control(HWND parent) {
     CloseHandle(child.hProcess);
     pump_browser_fixture_messages();
     const bool absent=!std::strcmp(browser_host_window(self,parent,self,family),"NOT_OBSERVED");
-    if (observed&&rejected&&census_rejected&&stopped&&code==0&&absent) {
+    if (observed&&rejected&&census_rejected&&verified_census&&stopped&&code==0&&absent) {
         puts("SWCOMPAT_BROWSER_HOST_CROSS_PROCESS_CONTROL=PASS");
         puts("SWCOMPAT_MSAA_CROSS_PROCESS_REJECTION_CONTROL=PASS");
+        puts("SWCOMPAT_MSAA_VERIFIED_BROWSER_CENSUS_CONTROL=PASS");
     }
-    return observed&&rejected&&census_rejected&&stopped&&code==0&&absent;
+    return observed&&rejected&&census_rejected&&verified_census&&stopped&&code==0&&absent;
 }
 static int browser_host_window_control() {
     WNDCLASSW wc={};
@@ -1477,6 +1490,7 @@ static int private_root_launch(int control) {
         if (bound_mode) {
             if (!recheck_retained_window(before, native, require_competitor)) break;
             MsaaCensus census = {};
+            bool verified_browser_census = false;
             bool module_complete = false;
             unsigned modules = 0;
             const char *browser = "UNAVAILABLE";
@@ -1486,6 +1500,12 @@ static int private_root_launch(int control) {
             if (census_requested) {
                 const DWORD owner = before.identity.nodes[before.identity.count - 1].pid;
                 census = msaa_readonly_census(before.window, owner);
+                if (module_requested && !census.complete && census.failure &&
+                    !std::strcmp(census.failure,"OWNER_MISMATCH")) {
+                    census=msaa_readonly_verified_browser_census(root.hProcess,before.window,
+                        before.handles.back(),L"msedgewebview2.exe");
+                    verified_browser_census=census.complete;
+                }
                 if (module_requested) {
                     modules = owner_module_families(owner, module_complete);
                     browser = browser_descendant_snapshot(root.hProcess,L"msedgewebview2.exe");
@@ -1504,10 +1524,12 @@ static int private_root_launch(int control) {
                 final_bytes != 1 || final_ack != 'B') break;
             ok = recheck_retained_window(before, native, require_competitor);
             if (ok && census_requested) {
-                if (census.complete)
+                if (census.complete) {
                     std::printf("SWCOMPAT_PRIVATE_CENSUS=%u,%u,%u,%u\n",
                         census.examined, census.mapped, census.pushbuttons, census.enabled);
-                else {
+                    if (verified_browser_census)
+                        puts("SWCOMPAT_PRIVATE_CENSUS_SCOPE=VERIFIED_BROWSER_DESCENDANTS");
+                } else {
                     puts("SWCOMPAT_PRIVATE_CENSUS=UNAVAILABLE");
                     std::printf("SWCOMPAT_PRIVATE_CENSUS_FAILURE=%s\n",census.failure);
                 }
