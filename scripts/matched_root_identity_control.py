@@ -27,13 +27,18 @@ def bound_controls(wine,prefix,fixture,observer,env):
                 "SWCOMPAT_SYNTHETIC_BOUND_CAPTURE","SWCOMPAT_SYNTHETIC_BOUND_REQUIRE_COMPETITOR",
                 "SWCOMPAT_ROOT_MODULE_CENSUS"):
         base_env.pop(key,None)
-    for mode,name,timeout_root,single in (
+    cases = [
         ("--owner-private-staged-held-native-control","PERSISTENT",False,False),
         ("--owner-private-staged-held-native-timeout","TIMEOUT",True,False),
-        ("--owner-private-staged-held-native-single","SINGLE",False,True)):
+        ("--owner-private-staged-held-native-single","SINGLE",False,True)]
+    if env.get("SWCOMPAT_ROOT_DELEGATED_BOUND") == "1":
+        cases.append(("--owner-private-staged-delegated-control","DELEGATED",False,True))
+    for mode,name,timeout_root,single in cases:
         if oracle(base_env) is not None or not quiesce_pinned_prefix(wine,prefix):
             raise SystemExit("Bound pre-control scope failed")
         selected={**base_env}
+        if name == "DELEGATED":
+            selected["SWCOMPAT_DELEGATED_PID_MAP"]="1"
         if timeout_root:
             selected["SWCOMPAT_ROOT_MODULE_CENSUS"]="1"
         with binding_session(selected,observer) as (scoped,adapter):
@@ -82,6 +87,7 @@ def main():
     if (os.environ.get("GITHUB_REPOSITORY") != "ABCPeter123/Mac-Compatible-Solidworks" or
             scope not in {
                 ("push", BOUND_PUBLIC),
+                ("push", "refs/heads/experiment/stage10-delegated-window-binding"),
                 ("push", "refs/heads/experiment/stage10-matched-root-integration"),
                 ("push", "refs/heads/experiment/stage10-matched-msaa-integration"),
                 ("push", "refs/heads/experiment/stage10-authentic-integrated"),
@@ -89,6 +95,7 @@ def main():
             }):
         raise SystemExit("Matched synthetic root control scope rejected")
     census_requested = scope[1] in {
+        "refs/heads/experiment/stage10-delegated-window-binding",
         BOUND_PUBLIC,
         "refs/heads/experiment/stage10-matched-msaa-integration",
         "refs/heads/experiment/stage10-authentic-integrated",
@@ -110,7 +117,7 @@ def main():
                 "SWCOMPAT_SYNTHETIC_TITLE_FREE","SWCOMPAT_SYNTHETIC_BINDING_SOCKET",
                 "SWCOMPAT_SYNTHETIC_BOUND_CAPTURE","SWCOMPAT_SYNTHETIC_BOUND_REQUIRE_COMPETITOR"):
         env.pop(key,None)
-    manager_requested = scope[1] in {AUTHENTIC, BOUND_PUBLIC}
+    manager_requested = scope[1] in {AUTHENTIC, BOUND_PUBLIC, "refs/heads/experiment/stage10-delegated-window-binding"}
     if manager_requested:
         env["SWCOMPAT_ROOT_MANAGER"] = "1"
     if census_requested:
@@ -127,6 +134,7 @@ def main():
         return int(result.stdout)
 
     staged = None
+    setup = None
     try:
         data = fixture.read_bytes()
         with media.open("xb") as stream:
@@ -138,6 +146,10 @@ def main():
             manager.parent.mkdir()
             staged.rename(manager)
             staged = manager
+            if env.get("SWCOMPAT_ROOT_DELEGATED_BOUND") == "1":
+                setup = manager.parent.parent / "setup.exe"
+                with setup.open("xb") as stream:
+                    stream.write(data)
         for mode, name in (("--owner-private-staged-direct", "DIRECT"),
                            ("--owner-private-staged-nested", "NESTED")):
             if locate() is not None:
@@ -225,9 +237,11 @@ def main():
                               "early_exit": early}:
                     raise SystemExit("Manager early exit transport control failed")
                 print("SWCOMPAT_MANAGER_EXIT_CONTROL_" + early + "=PASS", flush=True)
-        if scope[1] in {BOUND_PUBLIC,AUTHENTIC}:
+        if scope[1] in {BOUND_PUBLIC,AUTHENTIC,"refs/heads/experiment/stage10-delegated-window-binding"}:
             bound_controls(wine,prefix,fixture,observer,env)
     finally:
+        if setup is not None:
+            setup.unlink(missing_ok=True)
         if staged is not None:
             staged.unlink()
             staged.parent.rmdir()
