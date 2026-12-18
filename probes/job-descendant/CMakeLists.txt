@@ -1,0 +1,4 @@
+cmake_minimum_required(VERSION 3.20)
+project(swcompat_job_descendant LANGUAGES CXX)
+add_executable(job_descendant_probe job_descendant_probe.cpp)
+target_compile_features(job_descendant_probe PRIVATE cxx_std_17)
