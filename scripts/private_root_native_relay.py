@@ -342,6 +342,7 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
                     modules.update(parse_browser_ancestors(packet, modules))
                     packet = read_line(fd, deadline)
         final_held = False
+        job_lease = False
         if packet == b"SWCOMPAT_SYNTHETIC_FINAL_HELD=READY":
             if binding is None:
                 return failure("UNEXPECTED_OUTPUT")
@@ -353,7 +354,12 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
             process.stdin.flush()
             final_held = True
             packet = read_line(fd, deadline)
-        if not process.stdin.closed:
+            if env.get("SWCOMPAT_PRIVATE_DELEGATED_BOUND") == "1":
+                if packet != b"SWCOMPAT_PRIVATE_JOB_LEASE=HELD":
+                    return failure("IDENTITY_RECHECK_FAILED")
+                job_lease = True
+                packet = read_line(fd, deadline)
+        if not job_lease and not process.stdin.closed:
             process.stdin.close()
         if packet != b"SWCOMPAT_PRIVATE_IDENTITY=PASS":
             return failure("IDENTITY_RECHECK_FAILED")
@@ -369,11 +375,22 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
             return failure("OBSERVER_TIMEOUT")
         if process.wait(timeout=remaining):
             return failure("IDENTITY_RECHECK_FAILED")
-        remaining = deadline - time.monotonic()
-        if remaining <= 0 or not select.select([fd], [], [], remaining)[0] or os.read(fd, 1):
+        def output_closed():
+            remaining = deadline - time.monotonic()
+            return remaining > 0 and bool(select.select([fd], [], [], remaining)[0]) and not os.read(fd, 1)
+        if not job_lease and not output_closed():
             return failure("UNEXPECTED_OUTPUT")
         if binding is not None and not binding.finish(pid, hwnd, native, root_exit, deadline):
             return binding_failure("FINISH")
+        if job_lease:
+            # The keeper retains the job until the native visibility check
+            # completes. Closing stdin on any failure also releases it.
+            process.stdin.write(b"D")
+            process.stdin.flush()
+            process.stdin.close()
+            if not output_closed():
+                return failure("UNEXPECTED_OUTPUT")
+            report["native_job_lease"] = "HELD_THROUGH_FINAL_CHECK"
         report.update(identity="PASS", observation=state, root_exit=root_exit)
         if binding is not None:
             report["native_window_binding"] = "VERIFIED"
@@ -460,5 +477,6 @@ def observe_and_finish(process: subprocess.Popen, observer: Path, wine: Path,
         report.pop("native_window_binding", None)
         report.pop("native_binding_phase", None)
         report.pop("native_binding_failure", None)
+        report.pop("native_job_lease", None)
         report["root_exit"] = "UNKNOWN"
     return report

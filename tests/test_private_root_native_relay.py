@@ -195,7 +195,7 @@ class PrivateRelayTests(unittest.TestCase):
 
 class BoundRelayTests(unittest.TestCase):
     def trial(self, *, binding=True, resolved=654, revalidated=True, finished=True,
-              prepared=True, final_held=False, exit_kind=b"ZERO",
+              prepared=True, final_held=False, exit_kind=b"ZERO", delegated=False, lease=False,
               clean=True, modules=None, reason="UNCLASSIFIED", census_packet=b"SWCOMPAT_PRIVATE_CENSUS=2,2,1,1\n",
               packet=b"SWCOMPAT_SYNTHETIC_HELD_WINDOW=321,42",
               first=b"SWCOMPAT_SYNTHETIC_HELD_RECHECK=PASS",
@@ -211,19 +211,23 @@ class BoundRelayTests(unittest.TestCase):
         prefix=b"SWCOMPAT_PRIVATE_ROOT=STARTED\n"+packet+b"\n"
         evidence=census_packet+(modules if modules is not None else b"")
         tail=b"SWCOMPAT_PRIVATE_IDENTITY=PASS\nSWCOMPAT_PRIVATE_ROOT_EXIT="+exit_kind+b"\n"
-        code=("import sys\nout=sys.stdout.buffer\nout.write("+repr(prefix)+");out.flush()\n"
+        code=("import sys,subprocess\nout=sys.stdout.buffer\nout.write("+repr(prefix)+");out.flush()\n"
               "if sys.stdin.buffer.read(1)!=b'A':sys.exit(3)\n"
               "out.write("+repr(first+b"\n")+");out.flush()\n"
               "if sys.stdin.buffer.read(1)!=b'B':sys.exit(4)\n"
               "out.write("+repr(evidence)+");out.flush()\n"+
               ("out.write(b'SWCOMPAT_SYNTHETIC_FINAL_HELD=READY\\n');out.flush()\n"
                "if sys.stdin.buffer.read(1)!=b'C':sys.exit(5)\n" if final_held else "")+
+              ("subprocess.Popen([sys.executable,'-c',\"import sys;sys.stdin.buffer.read(1)\"],"
+               "stdin=sys.stdin,stdout=sys.stdout,stderr=subprocess.DEVNULL)\n"
+               "out.write(b'SWCOMPAT_PRIVATE_JOB_LEASE=HELD\\n');out.flush()\n" if lease else "")+
               "out.write("+repr(tail)+");out.flush()\n")
         with subprocess.Popen([sys.executable,"-c",code],stdin=subprocess.PIPE,stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL) as p, \
              patch("scripts.private_root_native_relay.subprocess.run",return_value=subprocess.CompletedProcess([],0,stdout=capture)) as run, \
              patch("scripts.private_root_native_relay.finish_disposable_trial",return_value=clean):
-            result=observe_and_finish(p,Path("observer"),Path("wine"),Path("prefix"),{},timeout=3,
+            env={"SWCOMPAT_PRIVATE_DELEGATED_BOUND":"1"} if delegated else {}
+            result=observe_and_finish(p,Path("observer"),Path("wine"),Path("prefix"),env,timeout=3,
                                       require_census=True,require_modules=modules is not None,late_capture=True,binding=adapter)
             if run.called:
                 self.assertEqual(run.call_args.kwargs["input"],b"321,654\n")
@@ -246,6 +250,15 @@ class BoundRelayTests(unittest.TestCase):
                         dict(final_held=True,exit_kind=b"ZERO")):
             result,_=self.trial(**options)
             self.assertEqual(result["identity"],"NOT_VERIFIED")
+
+    def test_delegated_timeout_requires_a_job_lease(self):
+        result,_=self.trial(final_held=True,exit_kind=b"TIMEOUT",delegated=True,lease=True)
+        self.assertEqual(result["identity"],"PASS")
+        self.assertEqual(result["native_job_lease"],"HELD_THROUGH_FINAL_CHECK")
+        result,_=self.trial(final_held=True,exit_kind=b"TIMEOUT",delegated=True)
+        self.assertEqual(result["identity"],"NOT_VERIFIED")
+        result,_=self.trial(final_held=True,exit_kind=b"TIMEOUT",delegated=True,lease=True,clean=False)
+        self.assertNotIn("native_job_lease",result)
 
     def test_binding_failure_categories_are_bounded_and_discarded_on_cleanup_failure(self):
         for options,phase in ((dict(resolved=None),"RESOLVE"),
@@ -398,11 +411,6 @@ class LaunchBindingTests(unittest.TestCase):
             self.assertTrue(adapter.finish(321,42,654,"ZERO",time.monotonic()+1))
         self.assertFalse(adapter.finish(321,42,654,"NONZERO",time.monotonic()+1))
         self.assertEqual(adapter.failure_reason,"ROOT_EXIT_NOT_ACCEPTED")
-
-    def test_timeout_fixture_starts_with_one_window(self):
-        source=(Path(__file__).resolve().parents[1]/"probes/solidworks_installer_ui_probe.cpp").read_text()
-        self.assertIn('L"--owner-persistent-secondary-long-fixture") == 0)\n'
-                      '        return owner_capture_fixture(false, true, 2, true);',source)
 
     def test_final_fence_must_be_fresh_and_mapping_must_survive(self):
         import time

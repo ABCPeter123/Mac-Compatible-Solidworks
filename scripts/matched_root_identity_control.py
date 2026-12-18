@@ -33,12 +33,15 @@ def bound_controls(wine,prefix,fixture,observer,env):
         ("--owner-private-staged-held-native-single","SINGLE",False,True)]
     if env.get("SWCOMPAT_ROOT_DELEGATED_BOUND") == "1":
         cases.append(("--owner-private-staged-delegated-control","DELEGATED",False,True))
+        cases.append(("--owner-private-staged-delegated-timeout","DELEGATED_TIMEOUT",True,False))
     for mode,name,timeout_root,single in cases:
         if oracle(base_env) is not None or not quiesce_pinned_prefix(wine,prefix):
             raise SystemExit("Bound pre-control scope failed")
         selected={**base_env}
-        if name == "DELEGATED":
+        if name in {"DELEGATED","DELEGATED_TIMEOUT"}:
             selected["SWCOMPAT_DELEGATED_PID_MAP"]="1"
+        if name == "DELEGATED_TIMEOUT":
+            selected["SWCOMPAT_PRIVATE_DELEGATED_BOUND"]="1"
         if timeout_root:
             selected["SWCOMPAT_ROOT_MODULE_CENSUS"]="1"
         with binding_session(selected,observer) as (scoped,adapter):
@@ -54,6 +57,8 @@ def bound_controls(wine,prefix,fixture,observer,env):
                       "late_observation":"INTERIOR_VARIATION","sample_geometry":"FRAME_CHANGED",
                       "late_uniqueness":"BOUND_WINDOW","root_exit":"TIMEOUT" if timeout_root else "ZERO",
                       "cleanup":"PREFIX_REAPED","census":{"examined":2,"mapped":2,"pushbuttons":1,"enabled":1}}
+            if name == "DELEGATED_TIMEOUT":
+                expected["native_job_lease"]="HELD_THROUGH_FINAL_CHECK"
             print("SWCOMPAT_MATCHED_BOUND_"+name+" "+str(result),flush=True)
             if (any(result.get(k)!=v for k,v in expected.items()) or adapter.errors or
                 (timeout_root and (result.get("owner_module_families",{}).get("status")!="OBSERVED" or

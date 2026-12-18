@@ -283,6 +283,11 @@ static int self_test() {
         puts("SWCOMPAT_SW_UI_SELF_TEST=FAIL");
         return 1;
     }
+    if (!delegated_job_lease_self_test()) {
+        puts("SWCOMPAT_JOB_LEASE_SELF_TEST=FAIL");
+        return 1;
+    }
+    puts("SWCOMPAT_JOB_LEASE_SELF_TEST=PASS");
     puts("SWCOMPAT_SW_UI_SELF_TEST=PASS");
     return 0;
 }
@@ -1413,12 +1418,12 @@ static int private_root_launch(int control) {
     wchar_t bound_flag[4] = {};
     const bool bound_requested = GetEnvironmentVariableW(L"SWCOMPAT_ROOT_BOUND_WINDOW",
         bound_flag, 4) == 1 && bound_flag[0] == L'1';
-    const bool delegated = control == 13 || control == 14;
+    const bool delegated = control == 13 || control == 14 || control == 15;
     wchar_t delegated_flag[4] = {};
     if (delegated && (!manager_requested ||
-        GetEnvironmentVariableW(control == 13 ? L"SWCOMPAT_SYNTHETIC_HWND_BINDING" :
+        GetEnvironmentVariableW(control != 14 ? L"SWCOMPAT_SYNTHETIC_HWND_BINDING" :
             L"SWCOMPAT_PRIVATE_DELEGATED_BOUND", delegated_flag, 4) != 1 || delegated_flag[0] != L'1' ||
-        (control == 14 && !bound_requested))) return 2;
+        ((control == 14 || control == 15) && !bound_requested))) return 2;
     DelegatedLaunch delegated_job;
     const DelegatedLaunch *delegation = delegated ? &delegated_job : nullptr;
     // Ordinary launches retain their strict legacy protocol unless the
@@ -1427,7 +1432,7 @@ static int private_root_launch(int control) {
         return 2;
     const bool bound_mode = delegated || control == 10 || control == 11 || control == 12 ||
         (!control && manager_requested && bound_requested);
-    const bool require_competitor = control == 10 || control == 11;
+    const bool require_competitor = control == 10 || control == 11 || control == 15;
     const wchar_t *directory = delegated ? L"C:\\swcompat-private-launch" : manager_requested
         ? L"C:\\swcompat-private-launch\\sldim" : L"C:\\swcompat-private-launch";
     const wchar_t *executable = delegated ? L"C:\\swcompat-private-launch\\setup.exe" : manager_requested
@@ -1478,6 +1483,7 @@ static int private_root_launch(int control) {
     if (control == 11) command += L" --owner-persistent-secondary-long-fixture";
     if (control == 12) command += L" --owner-late-fixture";
     if (control == 13) command += L" --owner-delegated-fixture-root";
+    if (control == 15) command += L" --owner-delegated-timeout-fixture-root";
     PROCESS_INFORMATION root = {};
     BOOL launched = CreateProcessW(executable, &command[0], nullptr, nullptr, TRUE,
         EXTENDED_STARTUPINFO_PRESENT | (delegated ? CREATE_SUSPENDED : 0), nullptr, directory, &startup.StartupInfo, &root);
@@ -1604,7 +1610,7 @@ static int private_root_launch(int control) {
                 // the final native fence. Recheck Win32 identity after the
                 // host acknowledges that fence.
                 root_wait_result = WaitForSingleObject(root.hProcess,
-                    control && control != 11 && control != 14 ? 35000 : 15000);
+                    control && control != 11 && control != 14 && control != 15 ? 35000 : 15000);
                 waited_for_root = true;
                 if (root_wait_result == WAIT_TIMEOUT) {
                     puts("SWCOMPAT_SYNTHETIC_FINAL_HELD=READY");
@@ -1615,6 +1621,13 @@ static int private_root_launch(int control) {
                                   &final_fence_bytes, nullptr) && final_fence_bytes == 1 &&
                          final_fence_ack == 'C' &&
                          recheck_retained_window(before, native, require_competitor, delegation);
+                    if (ok && delegated) {
+                        ok = delegated_job.handoff();
+                        if (ok) {
+                            puts("SWCOMPAT_PRIVATE_JOB_LEASE=HELD");
+                            std::fflush(stdout);
+                        }
+                    }
                 }
             }
             break;
@@ -1672,7 +1685,7 @@ static int private_root_launch(int control) {
     // quiesce the disposable prefix, including detached children, after trial.
     DWORD code = 1;
     const DWORD waited = waited_for_root ? root_wait_result :
-        WaitForSingleObject(root.hProcess, control && control != 11 && control != 14 ? 35000 : 15000);
+        WaitForSingleObject(root.hProcess, control && control != 11 && control != 14 && control != 15 ? 35000 : 15000);
     if (waited == WAIT_OBJECT_0 && GetExitCodeProcess(root.hProcess, &code))
         puts(code == 0 ? "SWCOMPAT_PRIVATE_ROOT_EXIT=ZERO" : "SWCOMPAT_PRIVATE_ROOT_EXIT=NONZERO");
     else if (waited == WAIT_TIMEOUT)
@@ -1680,14 +1693,15 @@ static int private_root_launch(int control) {
     else
         puts("SWCOMPAT_PRIVATE_ROOT_EXIT=UNKNOWN");
     CloseHandle(root.hProcess);
-    return ok && (control == 11 ? waited == WAIT_TIMEOUT :
+    return ok && (control == 11 || control == 15 ? waited == WAIT_TIMEOUT :
         control && control != 14 ? waited == WAIT_OBJECT_0 && code == 0 :
         waited == WAIT_OBJECT_0 || waited == WAIT_TIMEOUT) ? 0 : 1;
 }
 
-static int delegated_fixture_root() {
+static int delegated_fixture_root(bool timeout = false) {
     const wchar_t *path = L"C:\\swcompat-private-launch\\sldim\\sldim.exe";
-    std::wstring command = L"\"" + std::wstring(path) + L"\" --owner-late-fixture";
+    std::wstring command = L"\"" + std::wstring(path) + (timeout ?
+        L"\" --owner-persistent-secondary-long-fixture" : L"\" --owner-late-fixture");
     STARTUPINFOW startup = {};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION child = {};
@@ -1699,6 +1713,16 @@ static int delegated_fixture_root() {
 }
 
 int wmain(int argc, wchar_t **argv) {
+    if (argc == 2 && std::wcscmp(argv[1], L"--owner-job-lease-fixture") == 0) {
+        Sleep(60000);
+        return 0;
+    }
+    if (argc >= 2 && std::wcscmp(argv[1], L"--owner-private-job-keeper") == 0)
+        return delegated_job_keeper(argc, argv);
+    if (argc == 2 && std::wcscmp(argv[1], L"--owner-delegated-timeout-fixture-root") == 0)
+        return delegated_fixture_root(true);
+    if (argc == 2 && std::wcscmp(argv[1], L"--owner-private-staged-delegated-timeout") == 0)
+        return private_root_launch(15);
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-delegated-fixture-root") == 0)
         return delegated_fixture_root();
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-private-staged-delegated-control") == 0)
@@ -1718,7 +1742,7 @@ int wmain(int argc, wchar_t **argv) {
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-transient-secondary-fixture") == 0)
         return owner_capture_fixture(false, true, 1);
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-persistent-secondary-long-fixture") == 0)
-        return owner_capture_fixture(false, true, 2, true);
+        return owner_capture_fixture(true, true, 2, true);
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-persistent-secondary-fixture") == 0)
         return owner_capture_fixture(false, true, 2);
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-private-staged-transient-secondary") == 0)
