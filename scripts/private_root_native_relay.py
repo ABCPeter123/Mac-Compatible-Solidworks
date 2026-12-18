@@ -297,10 +297,16 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
             return failure("IDENTITY_RECHECK_FAILED")
         census = None
         census_failure = None
+        census_scope = None
         modules = None
         if require_census:
             census = parse_census(packet)
             packet = read_line(fd, deadline)
+            if binding is not None and packet.startswith(b"SWCOMPAT_PRIVATE_CENSUS_SCOPE="):
+                if census is None or packet != b"SWCOMPAT_PRIVATE_CENSUS_SCOPE=VERIFIED_BROWSER_DESCENDANTS":
+                    return failure("UNEXPECTED_OUTPUT")
+                census_scope = "VERIFIED_BROWSER_DESCENDANTS"
+                packet = read_line(fd, deadline)
             if binding is not None and packet.startswith(b"SWCOMPAT_PRIVATE_CENSUS_FAILURE="):
                 if census is not None:
                     return failure("UNEXPECTED_OUTPUT")
@@ -343,6 +349,8 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
             report["late_uniqueness"] = uniqueness
         if require_census:
             report["census"] = census
+            if census_scope is not None:
+                report["census_scope"] = census_scope
             if census_failure is not None:
                 report["census_failure"] = census_failure
         if require_modules:
@@ -406,6 +414,7 @@ def observe_and_finish(process: subprocess.Popen, observer: Path, wine: Path,
         report["identity"] = "NOT_VERIFIED"
         report["observation"] = "CLEANUP_FAILED"
         report.pop("census", None)
+        report.pop("census_scope", None)
         report.pop("census_failure", None)
         report.pop("discovery_reason", None)
         report.pop("early_exit", None)
