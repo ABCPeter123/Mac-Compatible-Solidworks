@@ -89,13 +89,14 @@ static const char *run_control(const std::wstring &image, unsigned expected) {
             if (!list.ids[i] || list.ids[i] > MAXDWORD || list.ids[i] == decoy.dwProcessId) {
                 fail("LIST_MEMBERSHIP"); break;
             }
-            HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE |
+            HANDLE p = OpenProcess(PROCESS_QUERY_INFORMATION | SYNCHRONIZE |
                                    PROCESS_TERMINATE, FALSE, static_cast<DWORD>(list.ids[i]));
+            if (!p) { fail("LEAF_OPEN"); break; }
             BOOL inside = FALSE;
-            if (!p || !IsProcessInJob(p, job, &inside) || !inside) {
-                if (p) CloseHandle(p);
-                fail("LEAF_MEMBERSHIP"); break;
+            if (!IsProcessInJob(p, job, &inside)) {
+                CloseHandle(p); fail("LEAF_JOB_QUERY"); break;
             }
+            if (!inside) { CloseHandle(p); fail("LEAF_NOT_IN_JOB"); break; }
             if (!same_live_image(p, image)) { CloseHandle(p); fail("IMAGE_IDENTITY"); break; }
             found.push_back(p);
         }
