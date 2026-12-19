@@ -36,7 +36,8 @@ CODE = re.compile(r"\b0x[0-9a-f]{8}\b", re.IGNORECASE)
 
 
 def stamp(st):
-    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+    # Windows path and handle stat can disagree on ctime after a rewrite.
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
 
 def reparse(st):
     return bool(getattr(st, "st_file_attributes", 0) & 0x400)
