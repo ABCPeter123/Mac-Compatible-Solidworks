@@ -1,6 +1,16 @@
 # Project handoff and linear roadmap
 
-**Last checkpoint:** 2026-12-19 UTC, browser runtime file comparison under test.
+**Last checkpoint:** 2026-12-19 UTC, installed browser file comparison completed.
+**Goal:** Run the original legitimately licensed Windows SOLIDWORKS application on Apple Silicon macOS through Wine/Wiage, Rosetta and Metal.
+**Current priority:** Nine scoped stages verified (64.3% of 14). Stage 10 remains partial. Active experiment/stage10-authentic-integrated at 8cbfbed598346e0184ed0dde9357b1c2eb2ff20b, after 818d02b. PR #302 remains open at c953eb8d4632d787e12e56d3b7ae515320ef204b.
+
+[50490187283](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50490187283) source preflight and [50490187287](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50490187287) Windows and Ubuntu guardrails passed. [50490187303](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50490187303) completed FAILURE at genuine visibility. Mac job 155792279174 passed Wine runtime-file, layout and virtual controls. Identity PASS, native binding VERIFIED, lease HELD_THROUGH_FINAL_CHECK, root TIMEOUT and cleanup PREFIX_REAPED. Runtime file SAME_INSTALLED_FILE, which compares current on-disk file IDs, not signatures or mapped memory. Browser layout LARGE and class VISIBLE_CLASS. Sparse samples NO_INTERIOR_VARIATION with SAME_FRAME and BOUND_WINDOW, dense DISTRIBUTED twice, spatial LOCALIZED twice. HWND census 11/8/0, virtual census 3/0 with CHILD_COUNT and ROLE_STATE limits. The foreground profile did not establish visible UI.
+Commit 8cbfbed adds the bounded browser runtime file comparison and self-authored controls. It emits categories only. It also restores the optional Wine layout control omitted in 818d02b. The earlier matching x86 foreground control passed, but [50483998876](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50483998876) failed genuine visibility with the same localized result. No CI remains pending for the current commit.
+**Next action:** Determine the actual bound host type using bounded module-family evidence in probes/solidworks_installer_ui_probe.cpp, owner_module_families. Test whether the host uses WPF, WinForms or another WebView2 integration before choosing a matching self-authored host control. Preserve process identity, native pixel and cleanup gates. The installed file match alone does not establish controller or rendering behavior.
+
+Full installation NOT_VERIFIED, activation NOT_ATTEMPTED, CAD NOT_TESTED and compatibility NOT_DEMONSTRATED. Stage 11 full authentic media remains pending.
+
+**Prior checkpoint:** 2026-12-19 UTC, browser runtime file comparison under test.
 **Goal:** Run the original legitimately licensed Windows SOLIDWORKS application on Apple Silicon macOS through Wine/Wiage, Rosetta and Metal.
 **Current priority:** Nine scoped stages verified (64.3% of 14). Stage 10 remains partial. Active experiment/stage10-authentic-integrated at 8cbfbed598346e0184ed0dde9357b1c2eb2ff20b, after 818d02b. PR #302 remains open at c953eb8d4632d787e12e56d3b7ae515320ef204b.
 
