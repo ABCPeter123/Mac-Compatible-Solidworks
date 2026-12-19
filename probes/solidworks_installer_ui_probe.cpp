@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <cstdint>
 #include "delegated_native_job.h"
+#include "host_family.h"
 
 struct ProcessRow {
     DWORD pid;
@@ -959,16 +960,18 @@ static int owner_discovery_fixture(bool nested) {
 // are restricted to NUL, so installer stdout cannot impersonate the launcher.
 // Read-only allowlist of modules in the already held window owner.
 // A complete snapshot is still not proof of browser initialization.
-static unsigned owner_module_families(DWORD owner, bool &complete) {
+static unsigned owner_module_families(DWORD owner, bool &complete, unsigned *host_flags = nullptr) {
     complete = false;
+    if (host_flags) *host_flags = 0;
     HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, owner);
     if (snapshot == INVALID_HANDLE_VALUE) return 0;
     MODULEENTRY32W row = {};
     row.dwSize = sizeof(row);
-    unsigned flags = 0, count = 0;
+    unsigned flags = 0, host = 0, count = 0;
     if (Module32FirstW(snapshot, &row)) {
         do {
             if (++count > 1024) break;
+            if (host_flags) host |= host_module_family(row.szModule);
             if (!_wcsicmp(row.szModule, L"WebView2Loader.dll")) flags |= 1;
             if (!_wcsicmp(row.szModule, L"libcef.dll")) flags |= 2;
             if (!_wcsicmp(row.szModule, L"mshtml.dll") || !_wcsicmp(row.szModule, L"ieframe.dll")) flags |= 4;
@@ -978,7 +981,41 @@ static unsigned owner_module_families(DWORD owner, bool &complete) {
         complete = count <= 1024 && GetLastError() == ERROR_NO_MORE_FILES;
     }
     CloseHandle(snapshot);
+    if (complete && host_flags) *host_flags = host;
     return complete ? flags : 0;
+}
+
+// The class hint is limited to the held window and never returns its name.
+static const char *held_host_window_family(HWND window) {
+    wchar_t name[128] = {};
+    const int length = GetClassNameW(window, name, 128);
+    if (length <= 0 || length >= 127) return "UNAVAILABLE";
+    return host_window_family(name);
+}
+
+static bool host_window_family_control() {
+    if (!host_family_self_test()) return false;
+    const wchar_t *classes[] = {L"HwndWrapper[SWCompatHostFamilyFixture]",
+                                L"WindowsForms10.SWCompatHostFamilyFixture"};
+    const char *expected[] = {"WPF", "WINFORMS"};
+    HINSTANCE instance = GetModuleHandleW(nullptr);
+    for (unsigned i = 0; i < 2; ++i) {
+        WNDCLASSW wc = {};
+        wc.lpfnWndProc = DefWindowProcW;
+        wc.hInstance = instance;
+        wc.lpszClassName = classes[i];
+        if (!RegisterClassW(&wc)) return false;
+        HWND window = CreateWindowExW(0, classes[i], L"", WS_POPUP, 0, 0, 20, 20,
+                                      nullptr, nullptr, instance, nullptr);
+        const bool ok = window && !std::strcmp(held_host_window_family(window), expected[i]);
+        if (window) DestroyWindow(window);
+        UnregisterClassW(classes[i], instance);
+        if (!ok) return false;
+    }
+    bool complete = false;
+    unsigned flags = 0;
+    owner_module_families(GetCurrentProcessId(), complete, &flags);
+    return complete;
 }
 
 // Read-only, launch-root-scoped point-in-time browser process evidence.
@@ -1658,6 +1695,9 @@ static int private_root_launch(int control) {
     const bool virtual_requested = bound_mode && manager_requested && census_requested &&
         GetEnvironmentVariableW(L"SWCOMPAT_ROOT_VIRTUAL_CENSUS", virtual_flag, 4) == 1 &&
         virtual_flag[0] == L'1';
+    wchar_t host_flag[4] = {};
+    const bool host_requested = bound_mode &&
+        GetEnvironmentVariableW(L"SWCOMPAT_ROOT_HOST_FAMILY", host_flag, 4) == 1 && host_flag[0] == L'1';
     const bool module_requested = (manager_requested || control == 11) && census_requested &&
         GetEnvironmentVariableW(L"SWCOMPAT_ROOT_MODULE_CENSUS", module_flag, 4) == 1 &&
         module_flag[0] == L'1';
@@ -1703,7 +1743,8 @@ static int private_root_launch(int control) {
             MsaaVirtualCensus virtual_census;
             bool verified_browser_census = false;
             bool module_complete = false;
-            unsigned modules = 0;
+            unsigned modules = 0, host_flags = 0;
+            const char *host_window = "UNAVAILABLE";
             const char *browser = "UNAVAILABLE";
             const char *browser_window = "UNAVAILABLE";
             const char *hidden_reason = "UNAVAILABLE";
@@ -1728,7 +1769,8 @@ static int private_root_launch(int control) {
                         runtime_file = browser_runtime_file(root.hProcess);
                 }
                 if (module_requested) {
-                    modules = owner_module_families(owner, module_complete);
+                    modules = owner_module_families(owner, module_complete, &host_flags);
+                    host_window = held_host_window_family(before.window);
                     browser = browser_descendant_snapshot(root.hProcess,L"msedgewebview2.exe");
                     browser_window = browser_host_window(root.hProcess,before.window,before.handles.back(),
                                                          L"msedgewebview2.exe",&hidden_reason,&ancestor_location);
@@ -1768,6 +1810,14 @@ static int private_root_launch(int control) {
                     else std::printf("SWCOMPAT_PRIVATE_MODULES=UNAVAILABLE,ROOT_BROWSER=%s,BROWSER_WINDOW=%s,HIDDEN_REASON=%s\n",browser,browser_window,hidden_reason);
                     std::printf("SWCOMPAT_PRIVATE_INITIAL_BROWSER=%s,%s\n",initial_browser_window,initial_hidden_reason);
                     std::printf("SWCOMPAT_PRIVATE_BROWSER_ANCESTORS=%s,%s\n",initial_ancestor_location,ancestor_location);
+                    if (host_requested) {
+                        if (std::strcmp(host_window, held_host_window_family(before.window)))
+                            host_window = "UNAVAILABLE";
+                        if (module_complete)
+                            std::printf("SWCOMPAT_PRIVATE_HOST_FAMILY=%u,WINDOW=%s\n", host_flags, host_window);
+                        else
+                            std::printf("SWCOMPAT_PRIVATE_HOST_FAMILY=UNAVAILABLE,WINDOW=%s\n", host_window);
+                    }
                 }
                 std::fflush(stdout);
             }
@@ -1944,6 +1994,11 @@ int wmain(int argc, wchar_t **argv) {
         const bool ok = !std::strcmp(stage, "PASS");
         std::printf("SWCOMPAT_VIRTUAL_CENSUS_CONTROL=%s\n", stage);
         puts(ok ? "SWCOMPAT_VIRTUAL_CENSUS_SELF_TEST=PASS" : "SWCOMPAT_VIRTUAL_CENSUS_SELF_TEST=FAIL");
+        return ok ? 0 : 1;
+    }
+    if (argc == 2 && std::wcscmp(argv[1], L"--host-family-self-test") == 0) {
+        const bool ok = host_window_family_control();
+        puts(ok ? "SWCOMPAT_HOST_FAMILY_SELF_TEST=PASS" : "SWCOMPAT_HOST_FAMILY_SELF_TEST=FAIL");
         return ok ? 0 : 1;
     }
     if (argc == 2 && std::wcscmp(argv[1],L"--browser-host-window-control")==0)

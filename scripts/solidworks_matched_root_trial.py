@@ -201,7 +201,8 @@ def run(env):
     launch_env.update(SWCOMPAT_SYNTHETIC_PID_MAP="1", SWCOMPAT_PRIVATE_ROOT_LAUNCH="1",
                       SWCOMPAT_ROOT_MSAA_CENSUS="1", SWCOMPAT_ROOT_MANAGER="1", SWCOMPAT_ROOT_MODULE_CENSUS="1",
                       SWCOMPAT_ROOT_VIRTUAL_CENSUS="1" if virtual_enabled else "0",
-                      SWCOMPAT_ROOT_BROWSER_RUNTIME="1" if runtime_file_enabled else "0")
+                      SWCOMPAT_ROOT_BROWSER_RUNTIME="1" if runtime_file_enabled else "0",
+                      SWCOMPAT_ROOT_HOST_FAMILY="1" if bound else "0")
     delegated = env.get("SWCOMPAT_ROOT_DELEGATED_BOUND") == "1"
     if delegated:
         launch_env.update(SWCOMPAT_DELEGATED_PID_MAP="1", SWCOMPAT_PRIVATE_DELEGATED_BOUND="1")
@@ -237,17 +238,19 @@ def run(env):
             report = observe_and_finish(p, observer.resolve(), wine, prefix, scoped, timeout=120,
                                         cleanup_fn=_terminate_private_setup_wineserver, require_census=True,
                                         manager_diagnostics=True, late_capture=True, require_modules=True,
-                                        binding=binding, density_diagnostic=bound, require_virtual_census=virtual_enabled)
+                                        binding=binding, density_diagnostic=bound, require_virtual_census=virtual_enabled,
+                                        require_host_family=bound)
             if delegated:
                 with phase("POST_LAUNCH_DIGEST"):
                     verified_root_setup(directory, extraction, env["SWCOMPAT_MANAGER_SHA256"])
                     verified_manager_engine(directory, extraction, env["SWCOMPAT_SLDIM_SHA256"])
             if bound and (report.get("native_window_binding")!="VERIFIED" or
                           (report.get("identity")=="PASS" and
-                           not {"live_root_browser_descendant","browser_host_window","browser_hidden_reason",
+                           ("native_host_family" not in report or
+                            not {"live_root_browser_descendant","browser_host_window","browser_hidden_reason",
                                 "initial_browser_host_window","initial_browser_hidden_reason",
                                 "initial_browser_ancestor_location","browser_ancestor_location"}.issubset(
-                                report.get("owner_module_families",{})))):
+                                report.get("owner_module_families",{}))))):
                 report["identity"]="NOT_VERIFIED"
     finally:
         if report is None or report.get("cleanup") != "PREFIX_REAPED":

@@ -186,6 +186,23 @@ def parse_modules(packet: bytes):
     return result
 
 
+def parse_host_family(packet: bytes) -> dict:
+    match = re.fullmatch(
+        rb"SWCOMPAT_PRIVATE_HOST_FAMILY=(UNAVAILABLE|0|[1-9][0-9]{0,2}),WINDOW=(WPF|WINFORMS|QT|MFC|OTHER|UNAVAILABLE)",
+        packet)
+    if not match or (match[1] != b"UNAVAILABLE" and int(match[1]) > 127):
+        raise ValueError("Invalid host family packet")
+    result = {"window_class": match[2].decode("ascii")}
+    if match[1] == b"UNAVAILABLE":
+        result["module_status"] = "UNAVAILABLE"
+    else:
+        mask = int(match[1])
+        result["module_status"] = "OBSERVED"
+        result["modules"] = {name: bool(mask & (1 << i)) for i, name in enumerate(
+            ("clr", "wpf", "winforms", "webview2_wpf", "webview2_winforms", "qt", "mfc"))}
+    return result
+
+
 def parse_initial_browser(packet: bytes) -> dict:
     match = re.fullmatch(rb"SWCOMPAT_PRIVATE_INITIAL_BROWSER=(VISIBLE_CLASS|HIDDEN_CLASS|NOT_OBSERVED|UNAVAILABLE),(SELF_STYLE_UNSET|ANCESTOR_VISIBILITY|MIXED|NOT_APPLICABLE|UNAVAILABLE)", packet)
     if not match:
@@ -247,12 +264,14 @@ BINDING_FAILURE_REASONS = frozenset({
 })
 
 def observe(process: subprocess.Popen, observer: Path, env: dict,
-            *, timeout: float = 90, synthetic_oracle=None, require_census=False, manager_diagnostics=False, late_capture=False, require_modules=False, binding=None, density_diagnostic=False, require_virtual_census=False) -> dict:
+            *, timeout: float = 90, synthetic_oracle=None, require_census=False, manager_diagnostics=False, late_capture=False, require_modules=False, binding=None, density_diagnostic=False, require_virtual_census=False, require_host_family=False) -> dict:
     """Consume a staged-root transaction. No PID or raw output is returned."""
     if not 0 < timeout <= 120:
         raise ValueError("Invalid observation deadline")
     if binding is not None and not late_capture:
         raise ValueError("Bound capture requires late observation")
+    if require_host_family and (binding is None or not require_modules or not late_capture):
+        raise ValueError("Host family evidence requires a bound module observation")
     if density_diagnostic and (binding is None or not late_capture):
         raise ValueError("Density diagnostics require bound late observation")
     if require_modules and not require_census:
@@ -379,6 +398,7 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
         virtual_census = None
         browser_layout = None
         browser_runtime_file = None
+        host_family = None
         modules = None
         if require_census:
             census = parse_census(packet)
@@ -417,6 +437,9 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
                 if packet.startswith(b"SWCOMPAT_PRIVATE_BROWSER_ANCESTORS="):
                     modules.update(parse_browser_ancestors(packet, modules))
                     packet = read_line(fd, deadline)
+        if require_host_family:
+            host_family = parse_host_family(packet)
+            packet = read_line(fd, deadline)
         final_held = False
         job_lease = False
         if packet == b"SWCOMPAT_SYNTHETIC_FINAL_HELD=READY":
@@ -487,6 +510,8 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
             report["virtual_accessibility_census"] = virtual_census
             report["native_browser_layout"] = browser_layout
             report["native_browser_runtime_file"] = browser_runtime_file
+        if require_host_family:
+            report["native_host_family"] = host_family
         if require_modules:
             report["owner_module_families"] = modules
         return report
@@ -532,7 +557,7 @@ def finish_disposable_trial(process: subprocess.Popen, wine: Path, prefix: Path,
 
 def observe_and_finish(process: subprocess.Popen, observer: Path, wine: Path,
                        prefix: Path, env: dict, *, timeout: float = 90,
-                       synthetic_oracle=None, cleanup_fn=None, require_census=False, manager_diagnostics=False, late_capture=False, require_modules=False, binding=None, density_diagnostic=False, require_virtual_census=False) -> dict:
+                       synthetic_oracle=None, cleanup_fn=None, require_census=False, manager_diagnostics=False, late_capture=False, require_modules=False, binding=None, density_diagnostic=False, require_virtual_census=False, require_host_family=False) -> dict:
     """Return only sanitized evidence and require prefix shutdown for success."""
     report = None
     try:
@@ -540,7 +565,7 @@ def observe_and_finish(process: subprocess.Popen, observer: Path, wine: Path,
                          synthetic_oracle=synthetic_oracle, require_census=require_census,
                          manager_diagnostics=manager_diagnostics, late_capture=late_capture,
                          require_modules=require_modules, binding=binding, density_diagnostic=density_diagnostic,
-                         require_virtual_census=require_virtual_census)
+                         require_virtual_census=require_virtual_census, require_host_family=require_host_family)
     finally:
         quiesced = (finish_disposable_trial(process, wine, prefix) if cleanup_fn is None else
                     finish_disposable_trial(process, wine, prefix, cleanup_fn=cleanup_fn))
@@ -562,6 +587,7 @@ def observe_and_finish(process: subprocess.Popen, observer: Path, wine: Path,
         report.pop("virtual_accessibility_census", None)
         report.pop("native_browser_layout", None)
         report.pop("native_browser_runtime_file", None)
+        report.pop("native_host_family", None)
         report.pop("owner_module_families", None)
         report.pop("native_window_binding", None)
         report.pop("native_binding_phase", None)

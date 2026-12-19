@@ -200,7 +200,7 @@ class BoundRelayTests(unittest.TestCase):
               packet=b"SWCOMPAT_SYNTHETIC_HELD_WINDOW=321,42",
               first=b"SWCOMPAT_SYNTHETIC_HELD_RECHECK=PASS",
               capture=b"SWCOMPAT_OWNER_LATE_CAPTURE=INTERIOR_VARIATION,INTERIOR_VARIATION,FRAME_CHANGED,BOUND_WINDOW\n",
-              density_diagnostic=False, require_virtual_census=False):
+              density_diagnostic=False, require_virtual_census=False, require_host_family=False):
         from unittest.mock import Mock
         adapter=Mock() if binding else None
         if adapter is not None:
@@ -230,7 +230,8 @@ class BoundRelayTests(unittest.TestCase):
             env={"SWCOMPAT_PRIVATE_DELEGATED_BOUND":"1"} if delegated else {}
             result=observe_and_finish(p,Path("observer"),Path("wine"),Path("prefix"),env,timeout=3,
                                       require_census=True,require_modules=modules is not None,late_capture=True,binding=adapter,
-                                      density_diagnostic=density_diagnostic,require_virtual_census=require_virtual_census)
+                                      density_diagnostic=density_diagnostic,require_virtual_census=require_virtual_census,
+                                      require_host_family=require_host_family)
             if run.called:
                 self.assertEqual(run.call_args.kwargs["input"],b"321,654\n")
             return result,run.call_count
@@ -392,6 +393,27 @@ class BoundRelayTests(unittest.TestCase):
             result,_=self.trial(modules=late+early,**options)
             self.assertEqual(result["identity"],"NOT_VERIFIED")
             self.assertNotIn("owner_module_families",result)
+
+    def test_host_family_requires_bound_categorical_evidence(self):
+        modules=(b"SWCOMPAT_PRIVATE_MODULES=1,ROOT_BROWSER=OBSERVED,BROWSER_WINDOW=VISIBLE_CLASS,HIDDEN_REASON=NOT_APPLICABLE\n"
+                 b"SWCOMPAT_PRIVATE_INITIAL_BROWSER=VISIBLE_CLASS,NOT_APPLICABLE\n"
+                 b"SWCOMPAT_PRIVATE_BROWSER_ANCESTORS=NOT_APPLICABLE,NOT_APPLICABLE\n")
+        host=b"SWCOMPAT_PRIVATE_HOST_FAMILY=25,WINDOW=WINFORMS\n"
+        result,_=self.trial(modules=modules+host,require_host_family=True)
+        self.assertEqual(result["identity"],"PASS")
+        family=result["native_host_family"]
+        self.assertEqual(family["window_class"],"WINFORMS")
+        self.assertTrue(family["modules"]["clr"])
+        self.assertTrue(family["modules"]["webview2_wpf"])
+        self.assertTrue(family["modules"]["webview2_winforms"])
+        self.assertFalse(family["modules"]["wpf"])
+        for packet in (modules, modules+host+host, modules+host.replace(b"25,",b"128,"),
+                       modules+host.replace(b"25,",b"025,"), modules+host.replace(b"WINFORMS",b"PRIVATE_NAME")):
+            result,_=self.trial(modules=packet,require_host_family=True)
+            self.assertEqual(result["identity"],"NOT_VERIFIED")
+            self.assertNotIn("native_host_family",result)
+        result,_=self.trial(modules=modules+host,require_host_family=True,clean=False)
+        self.assertNotIn("native_host_family",result)
 
     def test_browser_ancestor_evidence_requires_bound_pair_and_fences(self):
         late=b"SWCOMPAT_PRIVATE_MODULES=1,ROOT_BROWSER=OBSERVED,BROWSER_WINDOW=HIDDEN_CLASS,HIDDEN_REASON=MIXED\n"
