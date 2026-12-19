@@ -1,6 +1,16 @@
 # Project handoff and linear roadmap
 
-**Last checkpoint:** 2026-12-19 UTC, self-authored virtual accessibility provider under test.
+**Last checkpoint:** 2026-12-19 UTC, virtual census limit classification under test.
+**Goal:** Run the original legitimately licensed Windows SOLIDWORKS application on Apple Silicon macOS through Wine/Wiage, Rosetta and Metal.
+**Current priority:** Nine scoped stages verified (64.3% of 14). Stage 10 remains partial. Active experiment/stage10-authentic-integrated at 73fc95000eb63420656814c7585a1f4948822110, one fast-forward commit after f38a6e4. PR #302 remains open at c953eb8.
+
+[50451514278](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50451514278) source preflight and [50451514250](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50451514250) synthetic guardrails passed. [50451514235](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50451514235) completed FAILURE. POSIX 155670507459 and Windows 155670702798 passed. Mac 155671639732 passed the Wine self-authored virtual provider control. Genuine identity PASS, native binding VERIFIED, job lease HELD_THROUGH_FINAL_CHECK, root TIMEOUT and cleanup PREFIX_REAPED. Native samples NO_INTERIOR_VARIATION with SAME_FRAME and BOUND_WINDOW, dense samples DISTRIBUTED twice. HWND census OBSERVED, 10 examined, 7 mapped and 0 pushbuttons. Virtual census BOUNDED, 0 examined and 0 pushbuttons. Browser host HIDDEN_CLASS / MIXED / INTERMEDIATE. No UI or installation verified.
+Commit 73fc950 classifies virtual census limits as fixed categories and charges only optional traversal time against the 1500 ms budget. The previous deadline included mandatory HWND census work and could expire before virtual sampling. Existing visibility, identity, census and cleanup gates remain unchanged.
+[50457030216](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50457030216) source preflight, [50457030209](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50457030209) synthetic guardrails and [50457030210](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50457030210) integrated CI are in progress.
+**Next action:** Check the provider control and genuine virtual_accessibility_census limits. TIME indicates budget exhaustion, CHILD_COUNT or ENUMERATION indicates a provider/API limitation, and MAPPING or ROLE_STATE indicates incomplete evidence. Use the fixed category to select the next independent repair. Require verified binding and PREFIX_REAPED. Relevant files are probes/msaa_virtual_census.h, probes/msaa_verified_browser_census.h and scripts/private_root_native_relay.py.
+Full installation NOT_VERIFIED, activation NOT_ATTEMPTED, CAD NOT_TESTED and compatibility NOT_DEMONSTRATED. Stage 11 full authentic media remains pending.
+
+**Prior checkpoint:** 2026-12-19 UTC, self-authored virtual accessibility provider under test.
 **Goal:** Run the original legitimately licensed Windows SOLIDWORKS application on Apple Silicon macOS through Wine/Wiage, Rosetta and Metal.
 **Current priority:** Nine scoped stages verified (64.3% of 14). Stage 10 remains partial. Active experiment/stage10-authentic-integrated at f38a6e48b75b87675c9e8e93e1247244f34729f3, one fast-forward commit after adb157f. PR #302 remains open at c953eb8.
 
