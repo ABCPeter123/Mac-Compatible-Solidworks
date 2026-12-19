@@ -4,6 +4,8 @@
 #include <windows.h>
 #include <oleacc.h>
 #include <algorithm>
+#include <cstdio>
+#include <cstddef>
 
 struct MsaaVirtualCensus {
     unsigned examined = 0, pushbuttons = 0, enabled = 0;
@@ -17,6 +19,15 @@ enum MsaaVirtualLimit : unsigned {
     VirtualEnumeration = 16, VirtualMapping = 32, VirtualRoleState = 64, VirtualProvider = 128,
     VirtualInterface = 256, VirtualNoWindow = 512, VirtualOutsideScope = 1024
 };
+// The relay consumes this exact packet. Keep diagnostic limits with the counts.
+static bool msaa_virtual_format_packet(char *buffer, std::size_t capacity, const MsaaVirtualCensus &out) {
+    const int written = !out.observed
+        ? std::snprintf(buffer, capacity, "SWCOMPAT_PRIVATE_VIRTUAL_CENSUS=UNAVAILABLE")
+        : std::snprintf(buffer, capacity, "SWCOMPAT_PRIVATE_VIRTUAL_CENSUS=%s,%u,%u,%u,%u",
+            out.bounded ? "BOUNDED" : "OBSERVED", out.examined, out.pushbuttons, out.enabled, out.limits);
+    return written >= 0 && static_cast<std::size_t>(written) < capacity;
+}
+
 static void msaa_virtual_limit(MsaaVirtualCensus &out, MsaaVirtualLimit reason) {
     out.bounded = true;
     out.limits |= static_cast<unsigned>(reason);

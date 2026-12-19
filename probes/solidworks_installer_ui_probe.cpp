@@ -1731,10 +1731,10 @@ static int private_root_launch(int control) {
                     std::printf("SWCOMPAT_PRIVATE_CENSUS_FAILURE=%s\n",census.failure);
                 }
                 if (virtual_requested) {
-                    if (verified_browser_census && virtual_census.observed)
-                        std::printf("SWCOMPAT_PRIVATE_VIRTUAL_CENSUS=%s,%u,%u,%u\n",
-                            virtual_census.bounded ? "BOUNDED" : "OBSERVED",
-                            virtual_census.examined, virtual_census.pushbuttons, virtual_census.enabled);
+                    char virtual_packet[96] = {};
+                    if (verified_browser_census && virtual_census.observed &&
+                        msaa_virtual_format_packet(virtual_packet, sizeof(virtual_packet), virtual_census))
+                        puts(virtual_packet);
                     else puts("SWCOMPAT_PRIVATE_VIRTUAL_CENSUS=UNAVAILABLE");
                 }
                 if (module_requested) {
@@ -1855,6 +1855,29 @@ static int delegated_fixture_root(bool timeout = false) {
 }
 
 int wmain(int argc, wchar_t **argv) {
+    if (argc == 2 && std::wcscmp(argv[1], L"--virtual-census-packet-fixture") == 0) {
+        // Self-authored protocol controls only. No installer observations.
+        MsaaVirtualCensus sample;
+        char packet[96] = {};
+        if (!msaa_virtual_format_packet(packet, sizeof(packet), sample)) return 1;
+        puts(packet);
+        sample.observed = true;
+        sample.examined = 1;
+        sample.pushbuttons = 1;
+        sample.enabled = 1;
+        if (!msaa_virtual_format_packet(packet, sizeof(packet), sample)) return 1;
+        puts(packet);
+        for (unsigned bit = 0; bit < 11; ++bit) {
+            sample.bounded = true;
+            sample.limits = 1u << bit;
+            if (!msaa_virtual_format_packet(packet, sizeof(packet), sample)) return 1;
+            puts(packet);
+        }
+        sample.limits = (1u << 11) - 1;
+        if (!msaa_virtual_format_packet(packet, sizeof(packet), sample)) return 1;
+        puts(packet);
+        return 0;
+    }
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-job-lease-fixture") == 0) {
         Sleep(60000);
         return 0;

@@ -10,6 +10,10 @@ on:
       - 'scripts/solidworks_bootstrap_trial.py'
       - 'probes/solidworks_installer_ui_probe.cpp'
       - 'probes/installer-ui/CMakeLists.txt'
+      - 'probes/msaa_virtual_census.h'
+      - 'probes/msaa_verified_browser_census.h'
+      - 'scripts/private_root_native_relay.py'
+      - 'tests/test_native_virtual_census_protocol.py'
       - 'tests/test_solidworks_ui_census.py'
       - 'scripts/solidworks_ui_gdi_reference.py'
       - 'tests/test_solidworks_ui_gdi_reference.py'
@@ -24,6 +28,10 @@ on:
       - 'tests/test_solidworks_private_media_fetch.py'
       - 'probes/solidworks_installer_ui_probe.cpp'
       - 'probes/installer-ui/CMakeLists.txt'
+      - 'probes/msaa_virtual_census.h'
+      - 'probes/msaa_verified_browser_census.h'
+      - 'scripts/private_root_native_relay.py'
+      - 'tests/test_native_virtual_census_protocol.py'
       - 'tests/test_solidworks_ui_census.py'
       - 'scripts/solidworks_ui_gdi_reference.py'
       - 'tests/test_solidworks_ui_gdi_reference.py'
@@ -66,6 +74,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Win32 window census native smoke failed" }
           & .\build\installer-ui\Release\solidworks_installer_ui_probe.exe --self-test
           if ($LASTEXITCODE -ne 0) { throw "Synthetic Win32 HWND responsiveness or GDI surface test failed" }
+          $env:SWCOMPAT_NATIVE_CENSUS_FIXTURE = (Resolve-Path .\build\installer-ui\Release\solidworks_installer_ui_probe.exe).Path
+          python -m unittest discover -s tests -p "test_native_virtual_census_protocol.py" -v
+          if ($LASTEXITCODE -ne 0) { throw "Native virtual census protocol failed" }
           Copy-Item build/installer-ui/Release/solidworks_installer_ui_probe.exe build/solidworks_installer_ui_probe.exe
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'
