@@ -1,0 +1,26 @@
+name: Stage 10 installer log diagnostics control
+on:
+  push:
+    branches: [experiment/stage10-installer-log-control]
+    paths:
+      - '.github/workflows/installer-log-diagnostics-control.yml'
+      - 'scripts/solidworks_installer_log_diagnostics.py'
+      - 'scripts/solidworks_manager_extraction.py'
+      - 'tests/test_solidworks_installer_log_diagnostics.py'
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test synthetic log and asset diagnostics
+        run: python -m unittest discover -s tests -p test_solidworks_installer_log_diagnostics.py -v

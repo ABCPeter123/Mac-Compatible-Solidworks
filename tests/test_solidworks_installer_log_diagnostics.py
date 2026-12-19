@@ -35,7 +35,17 @@ class InstallerLogDiagnosticsTests(unittest.TestCase):
         self.assertNotIn("secret", json.dumps(result))
         self.assertNotIn("ACCESS_DENIED", result["indicators"])
         old.write_text("WebView2 initialization failed 0x80040154\nchanged")
-        self.assertEqual(d.inspect_new(baseline, d.snapshot(self.prefix))["new_summaries"], 2)
+        after = d.snapshot(self.prefix)
+        result = d.inspect_new(baseline, after)
+        with old.open("rb") as stream:
+            handle = d.stamp(os.fstat(stream.fileno()))
+        path = d.stamp(os.stat(old, follow_symlinks=False))
+        detail = {"status": result["status"], "complete": after.complete,
+                  "snapshot_changed": after.files.get(old) != baseline.files.get(old),
+                  "snapshot_matches_path": after.files.get(old) == path,
+                  "handle_matches_path": handle == path,
+                  "different_fields": [i for i, (a, b) in enumerate(zip(handle, path)) if a != b]}
+        self.assertEqual(result["new_summaries"], 2, detail)
 
     def test_unchanged_and_incomplete_baseline(self):
         (self.logs / "SummaryIMLog.txt").write_text("0x80070005")
