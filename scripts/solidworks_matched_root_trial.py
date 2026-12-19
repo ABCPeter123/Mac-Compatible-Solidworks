@@ -218,7 +218,7 @@ def run(env):
             report = observe_and_finish(p, observer.resolve(), wine, prefix, scoped, timeout=120,
                                         cleanup_fn=_terminate_private_setup_wineserver, require_census=True,
                                         manager_diagnostics=True, late_capture=True, require_modules=True,
-                                        binding=binding)
+                                        binding=binding, density_diagnostic=bound)
             if delegated:
                 with phase("POST_LAUNCH_DIGEST"):
                     verified_root_setup(directory, extraction, env["SWCOMPAT_MANAGER_SHA256"])

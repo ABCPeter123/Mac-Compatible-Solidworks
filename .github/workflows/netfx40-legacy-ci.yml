@@ -2822,6 +2822,7 @@ jobs:
         run: |
           set -euo pipefail
           xcrun swiftc -parse-as-library probes/installer_owner_capture.swift -o build/installer_owner_capture
+          build/installer_owner_capture --density-self-test
           xcrun swiftc -parse-as-library probes/synthetic_child_owner.swift -o build/synthetic_child_owner
           if [[ "$GITHUB_REF" == refs/heads/experiment/stage10-authentic-integrated || "$GITHUB_REF" == refs/heads/experiment/stage10-bound-matched-integration || "$GITHUB_REF" == refs/heads/experiment/stage10-delegated-window-binding ]]; then
             xcrun swiftc -parse-as-library probes/synthetic_hwnd_binding.swift -o build/synthetic_hwnd_binding_oracle

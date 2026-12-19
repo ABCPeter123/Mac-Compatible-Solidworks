@@ -87,6 +87,20 @@ def parse_late_observation(data: bytes, *, bound=False):
     return states, match[3].decode("ascii"), match[4].decode("ascii")
 
 
+def parse_dense_observation(data: bytes):
+    if len(data) > 256:
+        raise ValueError("Invalid density packet")
+    lines = data.splitlines(keepends=True)
+    if len(lines) != 2:
+        raise ValueError("Incomplete density packet")
+    samples, geometry, uniqueness = parse_late_observation(lines[0], bound=True)
+    states = rb"UNIFORM|SPARSE|DISTRIBUTED|INCONCLUSIVE_ALPHA|INVALID_GEOMETRY"
+    match = re.fullmatch(rb"SWCOMPAT_OWNER_DENSITY=(" + states + rb"),(" + states + rb")\r?\n?", lines[1])
+    if not match:
+        raise ValueError("Invalid density state")
+    return samples, geometry, uniqueness, [x.decode("ascii") for x in match.groups()]
+
+
 def parse_census(packet: bytes):
     if packet == b"SWCOMPAT_PRIVATE_CENSUS=UNAVAILABLE":
         return None
@@ -195,12 +209,14 @@ BINDING_FAILURE_REASONS = frozenset({
 })
 
 def observe(process: subprocess.Popen, observer: Path, env: dict,
-            *, timeout: float = 90, synthetic_oracle=None, require_census=False, manager_diagnostics=False, late_capture=False, require_modules=False, binding=None) -> dict:
+            *, timeout: float = 90, synthetic_oracle=None, require_census=False, manager_diagnostics=False, late_capture=False, require_modules=False, binding=None, density_diagnostic=False) -> dict:
     """Consume a staged-root transaction. No PID or raw output is returned."""
     if not 0 < timeout <= 120:
         raise ValueError("Invalid observation deadline")
     if binding is not None and not late_capture:
         raise ValueError("Bound capture requires late observation")
+    if density_diagnostic and (binding is None or not late_capture):
+        raise ValueError("Density diagnostics require bound late observation")
     if require_modules and not require_census:
         raise ValueError("Module census requires held accessibility census")
     if process.stdin is None or process.stdout is None:
@@ -267,7 +283,8 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
         if remaining <= 0:
             return failure("OBSERVER_TIMEOUT")
         observer_env = {**env, "SWCOMPAT_OWNER_LATE_CAPTURE": "1" if late_capture else "0",
-                        "SWCOMPAT_SYNTHETIC_BOUND_CAPTURE": "1" if binding is not None else "0"}
+                        "SWCOMPAT_SYNTHETIC_BOUND_CAPTURE": "1" if binding is not None else "0",
+                        "SWCOMPAT_OWNER_DENSE_DIAGNOSTIC": "1" if density_diagnostic else "0"}
         result = subprocess.run(
             [str(observer)], input=(f"{pid},{native}\n" if binding is not None else f"{pid}\n").encode("ascii"),
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -276,7 +293,7 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
         )
         if result.returncode:
             return failure("CAPTURE_FAILED")
-        samples = None
+        samples = densities = None
         if late_capture:
             if result.stdout.startswith(b"SWCOMPAT_OWNER_CAPTURE="):
                 # Identity or capture failure cannot become a late success.
@@ -284,7 +301,10 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
                 if failure_state in {"INTERIOR_VARIATION", "NO_INTERIOR_VARIATION"}:
                     return failure("UNEXPECTED_OUTPUT")
                 return failure(failure_state)
-            samples, geometry, uniqueness = parse_late_observation(result.stdout, bound=binding is not None)
+            if density_diagnostic:
+                samples, geometry, uniqueness, densities = parse_dense_observation(result.stdout)
+            else:
+                samples, geometry, uniqueness = parse_late_observation(result.stdout, bound=binding is not None)
             state = samples[-1]
         else:
             state = parse_observation(result.stdout)
@@ -398,6 +418,8 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
             report["initial_observation"], report["late_observation"] = samples
             report["sample_geometry"] = geometry
             report["late_uniqueness"] = uniqueness
+        if densities is not None:
+            report["native_pixel_density"] = densities
         if require_census:
             report["census"] = census
             if census_scope is not None:
@@ -449,14 +471,14 @@ def finish_disposable_trial(process: subprocess.Popen, wine: Path, prefix: Path,
 
 def observe_and_finish(process: subprocess.Popen, observer: Path, wine: Path,
                        prefix: Path, env: dict, *, timeout: float = 90,
-                       synthetic_oracle=None, cleanup_fn=None, require_census=False, manager_diagnostics=False, late_capture=False, require_modules=False, binding=None) -> dict:
+                       synthetic_oracle=None, cleanup_fn=None, require_census=False, manager_diagnostics=False, late_capture=False, require_modules=False, binding=None, density_diagnostic=False) -> dict:
     """Return only sanitized evidence and require prefix shutdown for success."""
     report = None
     try:
         report = observe(process, observer, env, timeout=timeout,
                          synthetic_oracle=synthetic_oracle, require_census=require_census,
                          manager_diagnostics=manager_diagnostics, late_capture=late_capture,
-                         require_modules=require_modules, binding=binding)
+                         require_modules=require_modules, binding=binding, density_diagnostic=density_diagnostic)
     finally:
         quiesced = (finish_disposable_trial(process, wine, prefix) if cleanup_fn is None else
                     finish_disposable_trial(process, wine, prefix, cleanup_fn=cleanup_fn))
@@ -473,6 +495,7 @@ def observe_and_finish(process: subprocess.Popen, observer: Path, wine: Path,
         report.pop("late_observation", None)
         report.pop("sample_geometry", None)
         report.pop("late_uniqueness", None)
+        report.pop("native_pixel_density", None)
         report.pop("owner_module_families", None)
         report.pop("native_window_binding", None)
         report.pop("native_binding_phase", None)

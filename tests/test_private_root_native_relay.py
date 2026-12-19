@@ -199,7 +199,8 @@ class BoundRelayTests(unittest.TestCase):
               clean=True, modules=None, reason="UNCLASSIFIED", census_packet=b"SWCOMPAT_PRIVATE_CENSUS=2,2,1,1\n",
               packet=b"SWCOMPAT_SYNTHETIC_HELD_WINDOW=321,42",
               first=b"SWCOMPAT_SYNTHETIC_HELD_RECHECK=PASS",
-              capture=b"SWCOMPAT_OWNER_LATE_CAPTURE=INTERIOR_VARIATION,INTERIOR_VARIATION,FRAME_CHANGED,BOUND_WINDOW\n"):
+              capture=b"SWCOMPAT_OWNER_LATE_CAPTURE=INTERIOR_VARIATION,INTERIOR_VARIATION,FRAME_CHANGED,BOUND_WINDOW\n",
+              density_diagnostic=False):
         from unittest.mock import Mock
         adapter=Mock() if binding else None
         if adapter is not None:
@@ -228,7 +229,8 @@ class BoundRelayTests(unittest.TestCase):
              patch("scripts.private_root_native_relay.finish_disposable_trial",return_value=clean):
             env={"SWCOMPAT_PRIVATE_DELEGATED_BOUND":"1"} if delegated else {}
             result=observe_and_finish(p,Path("observer"),Path("wine"),Path("prefix"),env,timeout=3,
-                                      require_census=True,require_modules=modules is not None,late_capture=True,binding=adapter)
+                                      require_census=True,require_modules=modules is not None,late_capture=True,binding=adapter,
+                                      density_diagnostic=density_diagnostic)
             if run.called:
                 self.assertEqual(run.call_args.kwargs["input"],b"321,654\n")
             return result,run.call_count
@@ -238,6 +240,25 @@ class BoundRelayTests(unittest.TestCase):
         self.assertEqual(result["identity"],"PASS")
         self.assertEqual(result["native_window_binding"],"VERIFIED")
         self.assertEqual(result["census"]["enabled"],1)
+    def test_density_is_bound_categorical_and_never_upgrades_visibility(self):
+        base=b"SWCOMPAT_OWNER_LATE_CAPTURE=NO_INTERIOR_VARIATION,NO_INTERIOR_VARIATION,SAME_FRAME,BOUND_WINDOW\n"
+        good=base+b"SWCOMPAT_OWNER_DENSITY=SPARSE,DISTRIBUTED\n"
+        result,_=self.trial(capture=good,density_diagnostic=True)
+        self.assertEqual(result["identity"],"PASS")
+        self.assertEqual(result["observation"],"NO_INTERIOR_VARIATION")
+        self.assertEqual(result["native_pixel_density"],["SPARSE","DISTRIBUTED"])
+        result,_=self.trial(capture=good,density_diagnostic=True,clean=False)
+        self.assertNotIn("native_pixel_density",result)
+        for bad in (base, good+b"extra\n",
+                    base+b"SWCOMPAT_OWNER_DENSITY=SPARSE,UNKNOWN\n",
+                    good.replace(b"BOUND_WINDOW",b"UNAMBIGUOUS"),
+                    good.replace(b"SWCOMPAT_OWNER_DENSITY",b"OTHER")):
+            result,_=self.trial(capture=bad,density_diagnostic=True)
+            self.assertEqual(result["identity"],"NOT_VERIFIED")
+            self.assertNotIn("native_pixel_density",result)
+        result,_=self.trial(capture=good,density_diagnostic=False)
+        self.assertEqual(result["identity"],"NOT_VERIFIED")
+
     def test_final_held_handshake_is_required_for_timeout(self):
         result,_=self.trial(final_held=True,exit_kind=b"TIMEOUT")
         self.assertEqual(result["identity"],"PASS")
