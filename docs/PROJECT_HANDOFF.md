@@ -1,6 +1,15 @@
 # Project handoff and linear roadmap
 
-**Last checkpoint:** 2026-12-19 UTC, Wine virtual accessibility control isolated from installer gates.
+**Last checkpoint:** 2026-12-19 UTC, self-authored virtual accessibility provider under test.
+**Goal:** Run the original legitimately licensed Windows SOLIDWORKS application on Apple Silicon macOS through Wine/Wiage, Rosetta and Metal.
+**Current priority:** Nine scoped stages verified (64.3% of 14). Stage 10 remains partial. Active experiment/stage10-authentic-integrated at f38a6e48b75b87675c9e8e93e1247244f34729f3, one fast-forward commit after adb157f. PR #302 remains open at c953eb8.
+
+[50446165199](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50446165199) source preflight and [50446165201](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50446165201) synthetic guardrails passed. [50446165190](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50446165190) completed FAILURE. POSIX 155653620491 and Windows 155653819060 passed. Mac 155654925460 reported Wine virtual control LIST_CHILDREN, so virtual evidence was UNAVAILABLE. The genuine trial ran. Identity PASS, native binding VERIFIED, job lease HELD_THROUGH_FINAL_CHECK, root TIMEOUT and cleanup PREFIX_REAPED. Both original native samples NO_INTERIOR_VARIATION with SAME_FRAME and BOUND_WINDOW. Dense samples DISTRIBUTED twice, meaning over 1% of quantized interior pixels differ from the dominant bin. HWND census OBSERVED, 11 examined, 8 mapped and 0 pushbuttons. Browser host VISIBLE_CLASS. No UI or installation verified.
+Commit f38a6e4 adds a self-authored in-process COM provider with two virtual children, one pushbutton. The test exercises AccessibleChildren, role and state independently of Wine's standard list control. The original Windows list control remains tested. Wine provider failure still disables only optional virtual evidence and leaves the genuine acceptance gates intact. [50451514278](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50451514278) source preflight, [50451514250](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50451514250) synthetic guardrails and [50451514235](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50451514235) integrated CI are in progress.
+**Next action:** Check SWCOMPAT_WINE_VIRTUAL_PROVIDER_CONTROL and genuine virtual_accessibility_census. A passing fixture validates the client path only. Preserve the strict visibility, identity, census and cleanup gates. Relevant files are probes/msaa_virtual_fixture.h, probes/msaa_virtual_census.h and probes/solidworks_installer_ui_probe.cpp.
+Full installation NOT_VERIFIED, activation NOT_ATTEMPTED, CAD NOT_TESTED and compatibility NOT_DEMONSTRATED. Stage 11 full authentic media remains pending.
+
+**Prior checkpoint:** 2026-12-19 UTC, Wine virtual accessibility control isolated from installer gates.
 **Goal:** Run the original legitimately licensed Windows SOLIDWORKS application on Apple Silicon macOS through Wine/Wiage, Rosetta and Metal.
 **Current priority:** Nine scoped stages verified (64.3% of 14). Stage 10 remains partial. Active experiment/stage10-authentic-integrated at adb157fe1c124a13924c79504ea4c19e22ce4995, one fast-forward commit after 65309c0. PR #302 remains open at c953eb8.
 
