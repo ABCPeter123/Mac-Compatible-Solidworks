@@ -5,8 +5,12 @@
  * A separate, strict Python validator verifies PNG pixels, not merely file
  * existence. Never use this screenshot to capture user/application content.
  */
+#ifdef SWCOMPAT_MFC_HOST
+#include <afxwin.h>
+#else
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#endif
 #include <objbase.h>
 #include <wrl.h>
 #include <wincrypt.h>
@@ -18,6 +22,11 @@
 #include <string>
 #include <vector>
 #include <memory>
+
+#ifdef SWCOMPAT_MFC_HOST
+// Console MFC host for the synthetic WebView2 comparison only.
+static CWinApp swcompat_mfc_app;
+#endif
 
 using Microsoft::WRL::Callback;
 using Microsoft::WRL::ComPtr;
@@ -497,6 +506,10 @@ static const char *sample_animation_frames(ICoreWebView2 *webview) {
 }
 
 int main() {
+#ifdef SWCOMPAT_MFC_HOST
+    if (!AfxWinInit(GetModuleHandleW(nullptr), nullptr, GetCommandLineW(), SW_HIDE))
+        return fail("MFC_INIT", E_FAIL);
+#endif
     HMODULE dll = LoadLibraryW(L"WebView2Loader.dll");
     if (!dll) return fail("LOADER", HRESULT_FROM_WIN32(GetLastError()));
     auto create = reinterpret_cast<CreateEnvironment>(
@@ -505,6 +518,14 @@ int main() {
     HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     if (FAILED(com)) return fail("COM", com);
 
+#ifdef SWCOMPAT_MFC_HOST
+    // CFrameWnd owns itself after creation and deletes itself on destruction.
+    CFrameWnd *frame = new CFrameWnd;
+    if (!frame->Create(nullptr, L"WebView2 local synthetic render",
+                       WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CRect(0, 0, 640, 480)))
+        return fail("MFC_FRAME", E_FAIL);
+    HWND window = frame->GetSafeHwnd();
+#else
     WNDCLASSW klass = {};
     klass.lpfnWndProc = wndproc;
     klass.hInstance = GetModuleHandleW(nullptr);
@@ -513,6 +534,7 @@ int main() {
     HWND window = CreateWindowExW(0, klass.lpszClassName, L"WebView2 local synthetic render",
                                   WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
                                   640, 480, nullptr, nullptr, klass.hInstance, nullptr);
+#endif
     if (!window) return fail("WINDOW_CREATE", HRESULT_FROM_WIN32(GetLastError()));
     WCHAR native_flag[4]={};
     bool native_trial=GetEnvironmentVariableW(L"SWCOMPAT_SYNTHETIC_NATIVE_CAPTURE",native_flag,4)==1 && native_flag[0]==L'1';
@@ -522,6 +544,34 @@ int main() {
            !SetWindowPos(window,nullptr,0,0,size.right-size.left,size.bottom-size.top,SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE))
             return fail("WINDOW_CREATE",HRESULT_FROM_WIN32(GetLastError()));
     }
+    HWND controller_parent = window;
+#if defined(SWCOMPAT_MFC_HOST) || defined(SWCOMPAT_CHILD_HOST)
+    RECT client = {};
+    if (!GetClientRect(window, &client)) return fail("HOST_CLIENT", E_FAIL);
+#ifdef SWCOMPAT_MFC_HOST
+    CWnd child;
+    LPCTSTR child_class = AfxRegisterWndClass(CS_HREDRAW | CS_VREDRAW);
+    if (!child_class || !child.CreateEx(0, child_class, L"",
+            WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+            client, frame, 1001))
+        return fail("MFC_CHILD", E_FAIL);
+    controller_parent = child.GetSafeHwnd();
+    wchar_t frame_class[128] = {}, view_class[128] = {};
+    if (!GetClassNameW(window, frame_class, 128) || !GetClassNameW(controller_parent, view_class, 128) ||
+        std::wcsncmp(frame_class, L"Afx:", 4) || std::wcsncmp(view_class, L"Afx:", 4))
+        return fail("MFC_CLASS", E_FAIL);
+    puts("SWCOMPAT_WV2_HOST_STRUCTURE=MFC_FRAME_CHILD");
+#else
+    controller_parent = CreateWindowExW(0, klass.lpszClassName, L"",
+        WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+        0, 0, client.right - client.left, client.bottom - client.top,
+        window, nullptr, klass.hInstance, nullptr);
+    if (!controller_parent) return fail("HOST_CHILD", E_FAIL);
+    puts("SWCOMPAT_WV2_HOST_STRUCTURE=WIN32_FRAME_CHILD");
+#endif
+#else
+    puts("SWCOMPAT_WV2_HOST_STRUCTURE=WIN32_DIRECT");
+#endif
     ShowWindow(window, SW_SHOWNORMAL);
     UpdateWindow(window);
 
@@ -555,7 +605,7 @@ int main() {
             else if (SUCCEEDED(code)) result->controller_hr = E_POINTER;
             return S_OK;
         });
-    request = result->environment->CreateCoreWebView2Controller(window, controller_cb.Get());
+    request = result->environment->CreateCoreWebView2Controller(controller_parent, controller_cb.Get());
     if (FAILED(request)) return fail("CONTROLLER_REQUEST", request);
     if (!wait_for(result->controller_done, 30000)) return fail("CONTROLLER_TIMEOUT", HRESULT_FROM_WIN32(ERROR_TIMEOUT));
     if (FAILED(result->controller_hr) || !result->controller)
@@ -564,6 +614,9 @@ int main() {
     HRESULT hr = result->controller->get_CoreWebView2(&result->webview);
     if (FAILED(hr) || !result->webview) return fail("WEBVIEW_INTERFACE", FAILED(hr) ? hr : E_POINTER);
     RECT bounds = {0, 0, 480, 320};
+#if defined(SWCOMPAT_MFC_HOST) || defined(SWCOMPAT_CHILD_HOST)
+    if (!GetClientRect(controller_parent, &bounds)) return fail("HOST_CLIENT", E_FAIL);
+#endif
     hr = result->controller->put_Bounds(bounds);
     if (FAILED(hr)) return fail("CONTROLLER_BOUNDS", hr);
     hr = result->controller->put_IsVisible(TRUE);
@@ -805,7 +858,9 @@ int main() {
     result->environment.Reset();
     png.Reset();
     DestroyWindow(window);
+#ifndef SWCOMPAT_MFC_HOST
     UnregisterClassW(klass.lpszClassName, klass.hInstance);
+#endif
     CoUninitialize();
     FreeLibrary(dll);
     return 0;

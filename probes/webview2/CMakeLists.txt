@@ -24,3 +24,13 @@ target_link_libraries(webview2_render_probe PRIVATE ole32 user32 gdi32 crypt32)
 if(MSVC)
     target_compile_options(webview2_render_probe PRIVATE /W4 /EHsc /utf-8)
 endif()
+
+# A native child HWND isolates window hierarchy from MFC in the host comparison.
+add_executable(webview2_child_render_probe ../webview2_render_probe.cpp)
+target_compile_features(webview2_child_render_probe PRIVATE cxx_std_17)
+target_compile_definitions(webview2_child_render_probe PRIVATE SWCOMPAT_CHILD_HOST=1)
+target_include_directories(webview2_child_render_probe PRIVATE "${WEBVIEW2_SDK_INCLUDE}")
+target_link_libraries(webview2_child_render_probe PRIVATE ole32 user32 gdi32 crypt32)
+if(MSVC)
+    target_compile_options(webview2_child_render_probe PRIVATE /W4 /EHsc /utf-8)
+endif()
