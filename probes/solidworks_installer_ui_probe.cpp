@@ -1325,7 +1325,12 @@ static bool cross_process_browser_host_control(HWND parent) {
                 self,parent,self,L"SWCompatWrongFamily.exe");
             const MsaaCensus wrong_owner=msaa_readonly_verified_browser_census(
                 self,parent,child.hProcess,family);
-            verified_census=allowed.complete && allowed.examined>=2 &&
+            BrowserCensusWalk mapping_scope{parent, {{parent, nullptr, GetCurrentProcessId()}}};
+            BrowserCensusWalk wrong_scope{parent, {{parent, nullptr, GetCurrentProcessId() + 1}}};
+            const bool mapping_checked = browser_census_mapped_allowed(&mapping_scope, parent) &&
+                !browser_census_mapped_allowed(&mapping_scope, GetDesktopWindow()) &&
+                !browser_census_mapped_allowed(&wrong_scope, parent);
+            verified_census=mapping_checked && allowed.complete && allowed.examined>=2 &&
                 !wrong_family.complete && wrong_family.failure &&
                 !std::strcmp(wrong_family.failure,"OWNER_MISMATCH") &&
                 !wrong_owner.complete && wrong_owner.failure &&
@@ -1348,6 +1353,7 @@ static bool cross_process_browser_host_control(HWND parent) {
         puts("SWCOMPAT_BROWSER_HOST_CROSS_PROCESS_CONTROL=PASS");
         puts("SWCOMPAT_MSAA_CROSS_PROCESS_REJECTION_CONTROL=PASS");
         puts("SWCOMPAT_MSAA_VERIFIED_BROWSER_CENSUS_CONTROL=PASS");
+        puts("SWCOMPAT_MSAA_MAPPING_SCOPE_CONTROL=PASS");
     }
     return observed&&rejected&&census_rejected&&verified_census&&stopped&&code==0&&absent;
 }
@@ -1726,10 +1732,9 @@ static int private_root_launch(int control) {
                 }
                 if (virtual_requested) {
                     if (verified_browser_census && virtual_census.observed)
-                        std::printf("SWCOMPAT_PRIVATE_VIRTUAL_CENSUS=%s,%u,%u,%u,%u\n",
+                        std::printf("SWCOMPAT_PRIVATE_VIRTUAL_CENSUS=%s,%u,%u,%u\n",
                             virtual_census.bounded ? "BOUNDED" : "OBSERVED",
-                            virtual_census.examined, virtual_census.pushbuttons, virtual_census.enabled,
-                            virtual_census.limits);
+                            virtual_census.examined, virtual_census.pushbuttons, virtual_census.enabled);
                     else puts("SWCOMPAT_PRIVATE_VIRTUAL_CENSUS=UNAVAILABLE");
                 }
                 if (module_requested) {

@@ -55,6 +55,15 @@ static bool browser_census_window_live(const BrowserCensusWindow &entry, HWND ro
         (entry.hwnd == root || GetAncestor(entry.hwnd, GA_PARENT) == entry.parent);
 }
 
+// Only re-map virtual objects to HWNDs already covered by the verified walk.
+static bool browser_census_mapped_allowed(void *context, HWND hwnd) {
+    if (!context || !hwnd) return false;
+    auto &walk = *static_cast<BrowserCensusWalk *>(context);
+    auto found = std::find_if(walk.windows.begin(), walk.windows.end(),
+        [hwnd](const BrowserCensusWindow &entry) { return entry.hwnd == hwnd; });
+    return found != walk.windows.end() && browser_census_window_live(*found, walk.root);
+}
+
 struct BrowserCensusProcess {
     HANDLE handle;
     ChainNode identity;
@@ -146,7 +155,7 @@ static MsaaCensus msaa_readonly_verified_browser_census(
             if (SUCCEEDED(WindowFromAccessibleObject(acc, &mapped)) && mapped == hwnd &&
                 browser_census_window_live(entry, window)) {
                 ++out.mapped;
-                if (virtual_out) msaa_virtual_sample(acc, hwnd, virtual_result);
+                if (virtual_out) msaa_virtual_sample(acc, hwnd, virtual_result, browser_census_mapped_allowed, &walk);
                 if (SUCCEEDED(acc->get_accRole(self, &role)) && V_VT(&role) == VT_I4 &&
                     V_I4(&role) == ROLE_SYSTEM_PUSHBUTTON) {
                     ++out.pushbuttons;

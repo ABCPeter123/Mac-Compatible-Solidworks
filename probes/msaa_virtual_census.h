@@ -14,7 +14,8 @@ struct MsaaVirtualCensus {
 
 enum MsaaVirtualLimit : unsigned {
     VirtualTime = 1, VirtualItems = 2, VirtualDepth = 4, VirtualChildCount = 8,
-    VirtualEnumeration = 16, VirtualMapping = 32, VirtualRoleState = 64, VirtualProvider = 128
+    VirtualEnumeration = 16, VirtualMapping = 32, VirtualRoleState = 64, VirtualProvider = 128,
+    VirtualInterface = 256, VirtualNoWindow = 512, VirtualOutsideScope = 1024
 };
 static void msaa_virtual_limit(MsaaVirtualCensus &out, MsaaVirtualLimit reason) {
     out.bounded = true;
@@ -39,7 +40,9 @@ static void msaa_virtual_role(IAccessible *acc, VARIANT child, HWND hwnd, MsaaVi
     VariantClear(&role); VariantClear(&state);
 }
 
-static void msaa_virtual_walk(IAccessible *acc, HWND hwnd, MsaaVirtualCensus &out, unsigned depth = 0) {
+using MsaaVirtualAllowed = bool (*)(void *, HWND);
+static void msaa_virtual_walk(IAccessible *acc, HWND hwnd, MsaaVirtualCensus &out,
+                              MsaaVirtualAllowed allowed = nullptr, void *scope = nullptr, unsigned depth = 0) {
     if (!acc) { msaa_virtual_limit(out, VirtualProvider); return; }
     out.observed = true;
     if (GetTickCount64() >= out.deadline) { msaa_virtual_limit(out, VirtualTime); return; }
@@ -89,16 +92,21 @@ static void msaa_virtual_walk(IAccessible *acc, HWND hwnd, MsaaVirtualCensus &ou
             IAccessible *nested = nullptr;
             HRESULT qi = dispatch->QueryInterface(IID_IAccessible, reinterpret_cast<void **>(&nested));
             if (release_dispatch) dispatch->Release();
-            if (FAILED(qi) || !nested) { msaa_virtual_limit(out, VirtualMapping); continue; }
+            if (FAILED(qi) || !nested) {
+                if (nested) nested->Release();
+                msaa_virtual_limit(out, VirtualInterface); continue;
+            }
             HWND mapped = nullptr;
-            if (SUCCEEDED(WindowFromAccessibleObject(nested, &mapped)) && mapped == hwnd) {
+            if (FAILED(WindowFromAccessibleObject(nested, &mapped)) || !mapped) {
+                msaa_virtual_limit(out, VirtualNoWindow);
+            } else if (mapped == hwnd || (allowed && allowed(scope, mapped))) {
                 VARIANT self;
                 VariantInit(&self); V_VT(&self) = VT_I4; V_I4(&self) = CHILDID_SELF;
                 ++out.examined;
-                msaa_virtual_role(nested, self, hwnd, out);
-                msaa_virtual_walk(nested, hwnd, out, depth + 1);
+                msaa_virtual_role(nested, self, mapped, out);
+                msaa_virtual_walk(nested, mapped, out, allowed, scope, depth + 1);
             } else {
-                msaa_virtual_limit(out, VirtualMapping);
+                msaa_virtual_limit(out, VirtualOutsideScope);
             }
             nested->Release();
         }
@@ -108,13 +116,14 @@ static void msaa_virtual_walk(IAccessible *acc, HWND hwnd, MsaaVirtualCensus &ou
 
 // Charge only the optional traversal against its budget. The mandatory HWND
 // census between calls must not consume the virtual-child budget.
-static void msaa_virtual_sample(IAccessible *acc, HWND hwnd, MsaaVirtualCensus &out) {
+static void msaa_virtual_sample(IAccessible *acc, HWND hwnd, MsaaVirtualCensus &out,
+                                MsaaVirtualAllowed allowed, void *scope) {
     constexpr ULONGLONG budget = 1500;
     out.observed = true;
     if (out.elapsed_ms >= budget) { msaa_virtual_limit(out, VirtualTime); return; }
     const ULONGLONG start = GetTickCount64();
     out.deadline = start + (budget - out.elapsed_ms);
-    msaa_virtual_walk(acc, hwnd, out);
+    msaa_virtual_walk(acc, hwnd, out, allowed, scope);
     out.elapsed_ms += GetTickCount64() - start;
     if (out.elapsed_ms >= budget) msaa_virtual_limit(out, VirtualTime);
 }

@@ -268,12 +268,15 @@ class BoundRelayTests(unittest.TestCase):
         self.assertEqual(result["census"]["pushbuttons"],0)
         self.assertEqual(result["virtual_accessibility_census"],
                          {"status":"BOUNDED","examined":12,"pushbuttons":2,"enabled":1,"limits":["CHILD_COUNT"]})
+        mapped=virtual.replace(b",8\n",b",1024\n")
+        result,_=self.trial(census_packet=base+scope+mapped,require_virtual_census=True)
+        self.assertEqual(result["virtual_accessibility_census"]["limits"],["OUTSIDE_SCOPE"])
         for packet in (base+virtual, base+scope, base+scope+virtual+virtual,
                        base+scope+virtual.replace(b"12,2,1",b"65,2,1"),
                        base+scope+virtual.replace(b"12,2,1",b"12,1,2"),
                        base+scope+virtual.replace(b"12,2,1",b"012,2,1"),
                        base+scope+virtual.replace(b",8\n",b",0\n"),
-                       base+scope+virtual.replace(b",8\n",b",256\n"),
+                       base+scope+virtual.replace(b",8\n",b",2048\n"),
                        base+scope+virtual.replace(b"BOUNDED",b"OBSERVED")):
             result,_=self.trial(census_packet=packet,require_virtual_census=True)
             self.assertEqual(result["identity"],"NOT_VERIFIED")
