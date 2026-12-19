@@ -90,6 +90,8 @@ jobs:
         with:
           name: mfc-host-self-authored-controls
           path: build/ci-tools
+      - name: Test public restart gates
+        run: python3 -m unittest discover -s tests -p test_webview2_mfc_host_restart.py
       - name: Prepare self-authored controls
         shell: bash
         run: |
@@ -217,8 +219,7 @@ jobs:
               name="$arch-$host"
               dir="build/ci-tools/$arch/$host"
               unzip -p build/sdk.zip "runtimes/win-$arch/native/WebView2Loader.dll" > "$dir/WebView2Loader.dll"
-              python3 -m scripts.netfx481_webview2_restart_gate --wine "$SWCOMPAT_WINE" --prefix "$prefix" \
-                --probe build/webview2_controller_probe.exe --initial build/wiage-webview-runtime.json --output "build/$name-restart.json"
+              python3 -m scripts.webview2_mfc_host_restart --sample "$name"
               if python3 -m scripts.netfx481_webview2_render --wine "$SWCOMPAT_WINE" --prefix "$prefix" \
                 --probe "$dir/webview2_render_probe.exe" --runtime build/wiage-webview-runtime.json \
                 --restart "build/$name-restart.json" --output "build/$name-render.json" \
@@ -254,9 +255,9 @@ jobs:
             python3 - <<'PY'
           import os
           from pathlib import Path
-          from scripts.netfx40_legacy import _terminate_private_setup_wineserver
+          from scripts.pinned_prefix_cleanup import quiesce_pinned_clr_prefix
           p = Path(os.environ["RUNNER_TEMP"]).resolve() / "netfx40-msxml3-prefix"
-          if not _terminate_private_setup_wineserver(Path(os.environ["SWCOMPAT_WINE"]), p):
+          if not quiesce_pinned_clr_prefix(Path(os.environ["SWCOMPAT_WINE"]), p):
               raise SystemExit("Prefix cleanup unverified")
           PY
           fi
