@@ -1,6 +1,17 @@
 # Project handoff and linear roadmap
 
-**Last checkpoint:** 2026-12-19 UTC, verified-window mapping scope under test.
+**Last checkpoint:** 2026-12-19 UTC, native census packet fix under test.
+**Goal:** Run the original legitimately licensed Windows SOLIDWORKS application on Apple Silicon macOS through Wine/Wiage, Rosetta and Metal.
+**Current priority:** Nine scoped stages verified (64.3% of 14). Stage 10 remains partial. Active experiment/stage10-authentic-integrated at f6e82d11fec22a81fd719ecd5708202dd39611db, one fast-forward commit after 35ff8fb. PR #302 remains open at c953eb8d4632d787e12e56d3b7ae515320ef204b.
+
+[50461891211](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50461891211) source preflight and [50461891212](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50461891212) synthetic guardrails passed. [50461891418](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50461891418) failed at genuine bootstrapper observation. Wine virtual provider control passed and cleanup PREFIX_REAPED, but identity NOT_VERIFIED and observation UNEXPECTED_OUTPUT. The native producer emitted three virtual census counts without the required limits field. This run cannot establish genuine visibility or mapping results.
+Commit f6e82d1 adds a shared native packet formatter including limits and a self-authored native fixture. Windows CI passes fixture packets through the real Python parser for unavailable, observed, each limit bit and the combined mask. Original acceptance gates remain unchanged.
+[50467382241](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50467382241) source preflight, [50467382369](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50467382369) synthetic guardrails and [50467382313](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50467382313) integrated CI were queued at checkpoint.
+**Next action:** Verify native packet interoperability and the genuine observation in run 50467382313. Inspect sanitized virtual limits, binding, lease and cleanup. Keep the original visibility gate. Relevant files are probes/msaa_virtual_census.h, probes/solidworks_installer_ui_probe.cpp and scripts/private_root_native_relay.py.
+
+Full installation NOT_VERIFIED, activation NOT_ATTEMPTED, CAD NOT_TESTED and compatibility NOT_DEMONSTRATED. Stage 11 full authentic media remains pending.
+
+**Prior checkpoint:** 2026-12-19 UTC, verified-window mapping scope under test.
 **Goal:** Run the original legitimately licensed Windows SOLIDWORKS application on Apple Silicon macOS through Wine/Wiage, Rosetta and Metal.
 **Current priority:** Nine scoped stages verified (64.3% of 14). Stage 10 remains partial. Active experiment/stage10-authentic-integrated at 35ff8fb08c61a7365737f2e11e3fd385aad69e8e, one fast-forward commit after 73fc950. PR #302 remains open at c953eb8.
 
