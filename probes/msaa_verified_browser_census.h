@@ -4,6 +4,7 @@
 // actions, HWNDs or PIDs are returned to the host.
 #include <utility>
 #include <cstring>
+#include "msaa_virtual_census.h"
 
 struct BrowserCensusWindow {
     HWND hwnd;
@@ -87,7 +88,8 @@ static const char *browser_census_live(HANDLE root, const ChainNode &root_identi
 }
 
 static MsaaCensus msaa_readonly_verified_browser_census(
-        HANDLE root, HWND window, HANDLE owner, const wchar_t *family) {
+        HANDLE root, HWND window, HANDLE owner, const wchar_t *family,
+        MsaaVirtualCensus *virtual_out = nullptr) {
     ChainNode root_identity = {}, owner_identity = {};
     if (!family || !read_chain_node(root, root_identity) ||
         !read_chain_node(owner, owner_identity) ||
@@ -127,6 +129,8 @@ static MsaaCensus msaa_readonly_verified_browser_census(
         return msaa_census_failure("COM_INIT_FAILED");
 
     MsaaCensus out;
+    MsaaVirtualCensus virtual_result;
+    if (virtual_out) virtual_result.deadline = GetTickCount64() + 1500;
     bool stable = true;
     for (const auto &entry : walk.windows) {
         HWND hwnd = entry.hwnd;
@@ -143,6 +147,7 @@ static MsaaCensus msaa_readonly_verified_browser_census(
             if (SUCCEEDED(WindowFromAccessibleObject(acc, &mapped)) && mapped == hwnd &&
                 browser_census_window_live(entry, window)) {
                 ++out.mapped;
+                if (virtual_out) msaa_virtual_walk(acc, hwnd, virtual_result);
                 if (SUCCEEDED(acc->get_accRole(self, &role)) && V_VT(&role) == VT_I4 &&
                     V_I4(&role) == ROLE_SYSTEM_PUSHBUTTON) {
                     ++out.pushbuttons;
@@ -170,6 +175,7 @@ static MsaaCensus msaa_readonly_verified_browser_census(
             return msaa_census_failure("ANCESTRY_CHANGED");
     if (const char *failure = browser_census_live(root, root_identity, owner, owner_identity, walk, processes))
         return msaa_census_failure(failure);
+    if (virtual_out) *virtual_out = virtual_result;
     out.complete = true;
     out.failure = nullptr;
     return out;

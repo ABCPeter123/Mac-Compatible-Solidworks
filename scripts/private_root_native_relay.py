@@ -113,6 +113,19 @@ def parse_census(packet: bytes):
     return {"examined": examined, "mapped": mapped,
             "pushbuttons": pushbuttons, "enabled": enabled}
 
+def parse_virtual_census(packet: bytes):
+    if packet == b"SWCOMPAT_PRIVATE_VIRTUAL_CENSUS=UNAVAILABLE":
+        return None
+    match = re.fullmatch(rb"SWCOMPAT_PRIVATE_VIRTUAL_CENSUS=(OBSERVED|BOUNDED),(0|[1-9][0-9]?),(0|[1-9][0-9]?),(0|[1-9][0-9]?)", packet)
+    if not match:
+        raise ValueError("Invalid virtual census")
+    examined, buttons, enabled = map(int, match.groups()[1:])
+    if not 0 <= enabled <= buttons <= examined <= 64:
+        raise ValueError("Invalid virtual census counts")
+    return {"status": match[1].decode("ascii"), "examined": examined,
+            "pushbuttons": buttons, "enabled": enabled}
+
+
 def parse_census_failure(packet: bytes) -> str:
     match = re.fullmatch(rb"SWCOMPAT_PRIVATE_CENSUS_FAILURE=(ROOT_INVALID|WINDOW_LIMIT|WINDOW_CHANGED|OWNER_MISMATCH|COM_INIT_FAILED|TREE_CHANGED|NO_FOREIGN_CHILD|PROCESS_CHANGED|WINDOW_SET_CHANGED|ANCESTRY_CHANGED)", packet)
     if not match:
@@ -209,7 +222,7 @@ BINDING_FAILURE_REASONS = frozenset({
 })
 
 def observe(process: subprocess.Popen, observer: Path, env: dict,
-            *, timeout: float = 90, synthetic_oracle=None, require_census=False, manager_diagnostics=False, late_capture=False, require_modules=False, binding=None, density_diagnostic=False) -> dict:
+            *, timeout: float = 90, synthetic_oracle=None, require_census=False, manager_diagnostics=False, late_capture=False, require_modules=False, binding=None, density_diagnostic=False, require_virtual_census=False) -> dict:
     """Consume a staged-root transaction. No PID or raw output is returned."""
     if not 0 < timeout <= 120:
         raise ValueError("Invalid observation deadline")
@@ -219,6 +232,8 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
         raise ValueError("Density diagnostics require bound late observation")
     if require_modules and not require_census:
         raise ValueError("Module census requires held accessibility census")
+    if require_virtual_census and (binding is None or not require_census):
+        raise ValueError("Virtual census requires bound accessibility census")
     if process.stdin is None or process.stdout is None:
         raise ValueError("Private pipes required")
     deadline = time.monotonic() + timeout
@@ -336,6 +351,7 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
         census = None
         census_failure = None
         census_scope = None
+        virtual_census = None
         modules = None
         if require_census:
             census = parse_census(packet)
@@ -350,6 +366,11 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
                     return failure("UNEXPECTED_OUTPUT")
                 census_failure = parse_census_failure(packet)
                 packet = read_line(fd, deadline)
+        if require_virtual_census:
+            virtual_census = parse_virtual_census(packet)
+            if virtual_census is not None and census_scope != "VERIFIED_BROWSER_DESCENDANTS":
+                return failure("UNEXPECTED_OUTPUT")
+            packet = read_line(fd, deadline)
         if require_modules:
             modules = parse_modules(packet)
             packet = read_line(fd, deadline)
@@ -426,6 +447,8 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
                 report["census_scope"] = census_scope
             if census_failure is not None:
                 report["census_failure"] = census_failure
+        if require_virtual_census:
+            report["virtual_accessibility_census"] = virtual_census
         if require_modules:
             report["owner_module_families"] = modules
         return report
@@ -471,14 +494,15 @@ def finish_disposable_trial(process: subprocess.Popen, wine: Path, prefix: Path,
 
 def observe_and_finish(process: subprocess.Popen, observer: Path, wine: Path,
                        prefix: Path, env: dict, *, timeout: float = 90,
-                       synthetic_oracle=None, cleanup_fn=None, require_census=False, manager_diagnostics=False, late_capture=False, require_modules=False, binding=None, density_diagnostic=False) -> dict:
+                       synthetic_oracle=None, cleanup_fn=None, require_census=False, manager_diagnostics=False, late_capture=False, require_modules=False, binding=None, density_diagnostic=False, require_virtual_census=False) -> dict:
     """Return only sanitized evidence and require prefix shutdown for success."""
     report = None
     try:
         report = observe(process, observer, env, timeout=timeout,
                          synthetic_oracle=synthetic_oracle, require_census=require_census,
                          manager_diagnostics=manager_diagnostics, late_capture=late_capture,
-                         require_modules=require_modules, binding=binding, density_diagnostic=density_diagnostic)
+                         require_modules=require_modules, binding=binding, density_diagnostic=density_diagnostic,
+                         require_virtual_census=require_virtual_census)
     finally:
         quiesced = (finish_disposable_trial(process, wine, prefix) if cleanup_fn is None else
                     finish_disposable_trial(process, wine, prefix, cleanup_fn=cleanup_fn))
@@ -496,6 +520,7 @@ def observe_and_finish(process: subprocess.Popen, observer: Path, wine: Path,
         report.pop("sample_geometry", None)
         report.pop("late_uniqueness", None)
         report.pop("native_pixel_density", None)
+        report.pop("virtual_accessibility_census", None)
         report.pop("owner_module_families", None)
         report.pop("native_window_binding", None)
         report.pop("native_binding_phase", None)

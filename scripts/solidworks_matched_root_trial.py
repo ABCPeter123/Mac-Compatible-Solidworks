@@ -181,7 +181,8 @@ def run(env):
                 or key.endswith("_OUTCOME")):
             launch_env.pop(key)
     launch_env.update(SWCOMPAT_SYNTHETIC_PID_MAP="1", SWCOMPAT_PRIVATE_ROOT_LAUNCH="1",
-                      SWCOMPAT_ROOT_MSAA_CENSUS="1", SWCOMPAT_ROOT_MANAGER="1", SWCOMPAT_ROOT_MODULE_CENSUS="1")
+                      SWCOMPAT_ROOT_MSAA_CENSUS="1", SWCOMPAT_ROOT_MANAGER="1", SWCOMPAT_ROOT_MODULE_CENSUS="1",
+                      SWCOMPAT_ROOT_VIRTUAL_CENSUS=env.get("SWCOMPAT_ROOT_BOUND_WINDOW", "0"))
     delegated = env.get("SWCOMPAT_ROOT_DELEGATED_BOUND") == "1"
     if delegated:
         launch_env.update(SWCOMPAT_DELEGATED_PID_MAP="1", SWCOMPAT_PRIVATE_DELEGATED_BOUND="1")
@@ -218,7 +219,7 @@ def run(env):
             report = observe_and_finish(p, observer.resolve(), wine, prefix, scoped, timeout=120,
                                         cleanup_fn=_terminate_private_setup_wineserver, require_census=True,
                                         manager_diagnostics=True, late_capture=True, require_modules=True,
-                                        binding=binding, density_diagnostic=bound)
+                                        binding=binding, density_diagnostic=bound, require_virtual_census=bound)
             if delegated:
                 with phase("POST_LAUNCH_DIGEST"):
                     verified_root_setup(directory, extraction, env["SWCOMPAT_MANAGER_SHA256"])

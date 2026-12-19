@@ -263,6 +263,7 @@ static LRESULT CALLBACK test_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
 }
 
 static bool browser_census_retry_control();
+static bool virtual_census_self_test();
 static int self_test() {
     WNDCLASSW wc = {};
     wc.lpfnWndProc = test_wndproc;
@@ -289,6 +290,11 @@ static int self_test() {
         return 1;
     }
     puts("SWCOMPAT_BROWSER_CENSUS_RETRY_SELF_TEST=PASS");
+    if (!virtual_census_self_test()) {
+        puts("SWCOMPAT_VIRTUAL_CENSUS_SELF_TEST=FAIL");
+        return 1;
+    }
+    puts("SWCOMPAT_VIRTUAL_CENSUS_SELF_TEST=PASS");
     if (!delegated_job_lease_self_test()) {
         puts("SWCOMPAT_JOB_LEASE_SELF_TEST=FAIL");
         return 1;
@@ -1031,6 +1037,52 @@ static const char *browser_descendant_snapshot(HANDLE root, const wchar_t *famil
 
 #include "msaa_verified_browser_census.h"
 
+// A self-authored list and button validate the read-only accessibility path.
+static bool virtual_census_self_test() {
+    if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return false;
+    HWND parent = CreateWindowW(L"STATIC", L"Self-authored accessibility control",
+        WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 320, 240, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    HWND list = parent ? CreateWindowW(L"LISTBOX", L"", WS_CHILD | WS_VISIBLE | LBS_NOTIFY,
+        0, 0, 150, 100, parent, nullptr, GetModuleHandleW(nullptr), nullptr) : nullptr;
+    HWND button = parent ? CreateWindowW(L"BUTTON", L"Control", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+        160, 0, 100, 40, parent, nullptr, GetModuleHandleW(nullptr), nullptr) : nullptr;
+    bool ok = list && button;
+    if (ok) {
+        ok = SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"First")) >= 0 &&
+             SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Second")) >= 0;
+    }
+    IAccessible *list_acc = nullptr, *button_acc = nullptr;
+    if (ok) {
+        HWND mapped = nullptr;
+        ok = SUCCEEDED(AccessibleObjectFromWindow(list, OBJID_CLIENT, IID_IAccessible,
+            reinterpret_cast<void **>(&list_acc))) && list_acc &&
+            SUCCEEDED(WindowFromAccessibleObject(list_acc, &mapped)) && mapped == list;
+    }
+    MsaaVirtualCensus result;
+    result.deadline = GetTickCount64() + 1500;
+    if (ok) {
+        msaa_virtual_walk(list_acc, list, result);
+        ok = result.observed && result.examined >= 2 && !result.pushbuttons;
+    }
+    if (ok) {
+        HWND mapped = nullptr;
+        ok = SUCCEEDED(AccessibleObjectFromWindow(button, OBJID_CLIENT, IID_IAccessible,
+            reinterpret_cast<void **>(&button_acc))) && button_acc &&
+            SUCCEEDED(WindowFromAccessibleObject(button_acc, &mapped)) && mapped == button;
+    }
+    if (ok) {
+        VARIANT self;
+        VariantInit(&self); V_VT(&self) = VT_I4; V_I4(&self) = CHILDID_SELF;
+        msaa_virtual_role(button_acc, self, button, result);
+        ok = result.pushbuttons == 1;
+    }
+    if (button_acc) button_acc->Release();
+    if (list_acc) list_acc->Release();
+    if (parent) DestroyWindow(parent);
+    CoUninitialize();
+    return ok;
+}
+
 // Only allowlisted Chromium child classes beneath the exact held HWND.
 // Visibility is Win32 style/ancestor visibility, not native pixels or readiness.
 struct BrowserChildScan {
@@ -1546,6 +1598,10 @@ static int private_root_launch(int control) {
     const bool census_requested = GetEnvironmentVariableW(L"SWCOMPAT_ROOT_MSAA_CENSUS",
         census_flag, 4) == 1 && census_flag[0] == L'1';
     wchar_t module_flag[4] = {};
+    wchar_t virtual_flag[4] = {};
+    const bool virtual_requested = bound_mode && manager_requested && census_requested &&
+        GetEnvironmentVariableW(L"SWCOMPAT_ROOT_VIRTUAL_CENSUS", virtual_flag, 4) == 1 &&
+        virtual_flag[0] == L'1';
     const bool module_requested = (manager_requested || control == 11) && census_requested &&
         GetEnvironmentVariableW(L"SWCOMPAT_ROOT_MODULE_CENSUS", module_flag, 4) == 1 &&
         module_flag[0] == L'1';
@@ -1588,6 +1644,7 @@ static int private_root_launch(int control) {
         if (bound_mode) {
             if (!recheck_retained_window(before, native, require_competitor, delegation)) break;
             MsaaCensus census = {};
+            MsaaVirtualCensus virtual_census;
             bool verified_browser_census = false;
             bool module_complete = false;
             unsigned modules = 0;
@@ -1602,7 +1659,8 @@ static int private_root_launch(int control) {
                     !std::strcmp(census.failure,"OWNER_MISMATCH")) {
                     census=msaa_browser_census_retry(
                         [&]() { return msaa_readonly_verified_browser_census(root.hProcess, before.window,
-                            before.handles.back(), L"msedgewebview2.exe"); },
+                            before.handles.back(), L"msedgewebview2.exe",
+                            virtual_requested ? &virtual_census : nullptr); },
                         [&]() { return recheck_retained_window(before, native, require_competitor, delegation); },
                         [](DWORD delay) { Sleep(delay); });
                     verified_browser_census=census.complete;
@@ -1633,6 +1691,13 @@ static int private_root_launch(int control) {
                 } else {
                     puts("SWCOMPAT_PRIVATE_CENSUS=UNAVAILABLE");
                     std::printf("SWCOMPAT_PRIVATE_CENSUS_FAILURE=%s\n",census.failure);
+                }
+                if (virtual_requested) {
+                    if (verified_browser_census && virtual_census.observed)
+                        std::printf("SWCOMPAT_PRIVATE_VIRTUAL_CENSUS=%s,%u,%u,%u\n",
+                            virtual_census.bounded ? "BOUNDED" : "OBSERVED",
+                            virtual_census.examined, virtual_census.pushbuttons, virtual_census.enabled);
+                    else puts("SWCOMPAT_PRIVATE_VIRTUAL_CENSUS=UNAVAILABLE");
                 }
                 if (module_requested) {
                     if (module_complete) std::printf("SWCOMPAT_PRIVATE_MODULES=%u,ROOT_BROWSER=%s,BROWSER_WINDOW=%s,HIDDEN_REASON=%s\n", modules,browser,browser_window,hidden_reason);
@@ -1770,6 +1835,11 @@ int wmain(int argc, wchar_t **argv) {
         return private_root_launch(14);
     if (argc == 3 && std::wcscmp(argv[1],L"--browser-host-child-fixture")==0)
         return browser_host_child_fixture(argv[2]);
+    if (argc == 2 && std::wcscmp(argv[1],L"--virtual-census-self-test")==0) {
+        const bool ok = virtual_census_self_test();
+        puts(ok ? "SWCOMPAT_VIRTUAL_CENSUS_SELF_TEST=PASS" : "SWCOMPAT_VIRTUAL_CENSUS_SELF_TEST=FAIL");
+        return ok ? 0 : 1;
+    }
     if (argc == 2 && std::wcscmp(argv[1],L"--browser-host-window-control")==0)
         return browser_host_window_control();
     if (argc == 2 && std::wcscmp(argv[1],L"--browser-descendant-control")==0)

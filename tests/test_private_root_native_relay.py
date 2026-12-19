@@ -200,7 +200,7 @@ class BoundRelayTests(unittest.TestCase):
               packet=b"SWCOMPAT_SYNTHETIC_HELD_WINDOW=321,42",
               first=b"SWCOMPAT_SYNTHETIC_HELD_RECHECK=PASS",
               capture=b"SWCOMPAT_OWNER_LATE_CAPTURE=INTERIOR_VARIATION,INTERIOR_VARIATION,FRAME_CHANGED,BOUND_WINDOW\n",
-              density_diagnostic=False):
+              density_diagnostic=False, require_virtual_census=False):
         from unittest.mock import Mock
         adapter=Mock() if binding else None
         if adapter is not None:
@@ -230,7 +230,7 @@ class BoundRelayTests(unittest.TestCase):
             env={"SWCOMPAT_PRIVATE_DELEGATED_BOUND":"1"} if delegated else {}
             result=observe_and_finish(p,Path("observer"),Path("wine"),Path("prefix"),env,timeout=3,
                                       require_census=True,require_modules=modules is not None,late_capture=True,binding=adapter,
-                                      density_diagnostic=density_diagnostic)
+                                      density_diagnostic=density_diagnostic,require_virtual_census=require_virtual_census)
             if run.called:
                 self.assertEqual(run.call_args.kwargs["input"],b"321,654\n")
             return result,run.call_count
@@ -258,6 +258,25 @@ class BoundRelayTests(unittest.TestCase):
             self.assertNotIn("native_pixel_density",result)
         result,_=self.trial(capture=good,density_diagnostic=False)
         self.assertEqual(result["identity"],"NOT_VERIFIED")
+
+    def test_virtual_census_is_bounded_and_requires_verified_scope(self):
+        base=b"SWCOMPAT_PRIVATE_CENSUS=3,3,0,0\n"
+        scope=b"SWCOMPAT_PRIVATE_CENSUS_SCOPE=VERIFIED_BROWSER_DESCENDANTS\n"
+        virtual=b"SWCOMPAT_PRIVATE_VIRTUAL_CENSUS=BOUNDED,12,2,1\n"
+        result,_=self.trial(census_packet=base+scope+virtual,require_virtual_census=True)
+        self.assertEqual(result["identity"],"PASS")
+        self.assertEqual(result["census"]["pushbuttons"],0)
+        self.assertEqual(result["virtual_accessibility_census"],
+                         {"status":"BOUNDED","examined":12,"pushbuttons":2,"enabled":1})
+        for packet in (base+virtual, base+scope, base+scope+virtual+virtual,
+                       base+scope+virtual.replace(b"12,2,1",b"65,2,1"),
+                       base+scope+virtual.replace(b"12,2,1",b"12,1,2"),
+                       base+scope+virtual.replace(b"12,2,1",b"012,2,1")):
+            result,_=self.trial(census_packet=packet,require_virtual_census=True)
+            self.assertEqual(result["identity"],"NOT_VERIFIED")
+            self.assertNotIn("virtual_accessibility_census",result)
+        result,_=self.trial(census_packet=base+scope+virtual,require_virtual_census=True,clean=False)
+        self.assertNotIn("virtual_accessibility_census",result)
 
     def test_final_held_handshake_is_required_for_timeout(self):
         result,_=self.trial(final_held=True,exit_kind=b"TIMEOUT")
