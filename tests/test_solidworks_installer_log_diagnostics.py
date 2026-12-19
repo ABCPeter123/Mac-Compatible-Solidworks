@@ -34,7 +34,7 @@ class InstallerLogDiagnosticsTests(unittest.TestCase):
         self.assertNotIn("private", json.dumps(result))
         self.assertNotIn("secret", json.dumps(result))
         self.assertNotIn("ACCESS_DENIED", result["indicators"])
-        old.write_text("WebView2 initialization failed 0x80040154")
+        old.write_text("WebView2 initialization failed 0x80040154\nchanged")
         self.assertEqual(d.inspect_new(baseline, d.snapshot(self.prefix))["new_summaries"], 2)
 
     def test_unchanged_and_incomplete_baseline(self):
