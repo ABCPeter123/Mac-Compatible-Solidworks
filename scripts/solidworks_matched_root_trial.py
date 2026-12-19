@@ -42,6 +42,11 @@ def root_render_profile(env):
     return profile
 
 
+def virtual_census_enabled(env, bound):
+    """Collect optional virtual evidence only after the same-job Wine control."""
+    return bound and env.get("SWCOMPAT_VIRTUAL_CONTROL") == "PASS"
+
+
 def root_launch_environment(env, prefix):
     profile = root_render_profile(env)
     launch_env = launch_environment(env, prefix, "matched-native-dxmt")
@@ -180,14 +185,16 @@ def run(env):
         if key.startswith("SWCOMPAT_") and (key.endswith("_SHA256") or key.endswith("_URL")
                 or key.endswith("_OUTCOME")):
             launch_env.pop(key)
+    bound = env.get("SWCOMPAT_ROOT_BOUND_WINDOW") == "1"
+    virtual_enabled = virtual_census_enabled(env, bound)
+    launch_env.pop("SWCOMPAT_VIRTUAL_CONTROL", None)
     launch_env.update(SWCOMPAT_SYNTHETIC_PID_MAP="1", SWCOMPAT_PRIVATE_ROOT_LAUNCH="1",
                       SWCOMPAT_ROOT_MSAA_CENSUS="1", SWCOMPAT_ROOT_MANAGER="1", SWCOMPAT_ROOT_MODULE_CENSUS="1",
-                      SWCOMPAT_ROOT_VIRTUAL_CENSUS=env.get("SWCOMPAT_ROOT_BOUND_WINDOW", "0"))
+                      SWCOMPAT_ROOT_VIRTUAL_CENSUS="1" if virtual_enabled else "0")
     delegated = env.get("SWCOMPAT_ROOT_DELEGATED_BOUND") == "1"
     if delegated:
         launch_env.update(SWCOMPAT_DELEGATED_PID_MAP="1", SWCOMPAT_PRIVATE_DELEGATED_BOUND="1")
     launch_env["WINEDLLOVERRIDES"] += ";oleacc=b"
-    bound = env.get("SWCOMPAT_ROOT_BOUND_WINDOW") == "1"
     # Strip inherited diagnostic configuration. Only a new private launch
     # socket may enable the bound driver and observer.
     for key in ("SWCOMPAT_ROOT_BOUND_WINDOW","SWCOMPAT_SYNTHETIC_HWND_BINDING",
@@ -219,7 +226,7 @@ def run(env):
             report = observe_and_finish(p, observer.resolve(), wine, prefix, scoped, timeout=120,
                                         cleanup_fn=_terminate_private_setup_wineserver, require_census=True,
                                         manager_diagnostics=True, late_capture=True, require_modules=True,
-                                        binding=binding, density_diagnostic=bound, require_virtual_census=bound)
+                                        binding=binding, density_diagnostic=bound, require_virtual_census=virtual_enabled)
             if delegated:
                 with phase("POST_LAUNCH_DIGEST"):
                     verified_root_setup(directory, extraction, env["SWCOMPAT_MANAGER_SHA256"])
@@ -254,6 +261,7 @@ def run(env):
                                   "dxmt_cpu_canvas_no_dcomp": "matched-native-dxmt-cpu-canvas-no-dcomp",
                                   "dxmt_software": "matched-native-dxmt-browser-software"}[render_profile],
         browser_render_profile_requested=render_profile,
+        virtual_accessibility_control=("PASS" if virtual_enabled else "UNAVAILABLE" if bound else "NOT_REQUESTED"),
         macos_onscreen_pixels="NOT_VERIFIED", installation_manager_ui="NOT_VERIFIED",
         full_installation="NOT_VERIFIED", activation="NOT_ATTEMPTED",
         cad_launch="NOT_TESTED", solidworks_compatibility="NOT_DEMONSTRATED")

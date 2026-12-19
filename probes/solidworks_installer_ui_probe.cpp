@@ -263,7 +263,7 @@ static LRESULT CALLBACK test_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
 }
 
 static bool browser_census_retry_control();
-static bool virtual_census_self_test();
+static const char *virtual_census_self_test();
 static int self_test() {
     WNDCLASSW wc = {};
     wc.lpfnWndProc = test_wndproc;
@@ -290,7 +290,7 @@ static int self_test() {
         return 1;
     }
     puts("SWCOMPAT_BROWSER_CENSUS_RETRY_SELF_TEST=PASS");
-    if (!virtual_census_self_test()) {
+    if (std::strcmp(virtual_census_self_test(), "PASS")) {
         puts("SWCOMPAT_VIRTUAL_CENSUS_SELF_TEST=FAIL");
         return 1;
     }
@@ -1038,49 +1038,52 @@ static const char *browser_descendant_snapshot(HANDLE root, const wchar_t *famil
 #include "msaa_verified_browser_census.h"
 
 // A self-authored list and button validate the read-only accessibility path.
-static bool virtual_census_self_test() {
-    if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return false;
+static const char *virtual_census_self_test() {
+    if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return "COM_INIT";
     HWND parent = CreateWindowW(L"STATIC", L"Self-authored accessibility control",
         WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 320, 240, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     HWND list = parent ? CreateWindowW(L"LISTBOX", L"", WS_CHILD | WS_VISIBLE | LBS_NOTIFY,
         0, 0, 150, 100, parent, nullptr, GetModuleHandleW(nullptr), nullptr) : nullptr;
     HWND button = parent ? CreateWindowW(L"BUTTON", L"Control", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
         160, 0, 100, 40, parent, nullptr, GetModuleHandleW(nullptr), nullptr) : nullptr;
-    bool ok = list && button;
-    if (ok) {
-        ok = SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"First")) >= 0 &&
-             SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Second")) >= 0;
-    }
+    const char *result = list && button ? "PASS" : "WINDOW_CREATE";
     IAccessible *list_acc = nullptr, *button_acc = nullptr;
-    if (ok) {
+    if (!std::strcmp(result, "PASS") &&
+        !(SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"First")) >= 0 &&
+          SendMessageW(list, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Second")) >= 0))
+        result = "LIST_INSERT";
+    if (!std::strcmp(result, "PASS")) {
         HWND mapped = nullptr;
-        ok = SUCCEEDED(AccessibleObjectFromWindow(list, OBJID_CLIENT, IID_IAccessible,
-            reinterpret_cast<void **>(&list_acc))) && list_acc &&
-            SUCCEEDED(WindowFromAccessibleObject(list_acc, &mapped)) && mapped == list;
+        if (FAILED(AccessibleObjectFromWindow(list, OBJID_CLIENT, IID_IAccessible,
+                reinterpret_cast<void **>(&list_acc))) || !list_acc ||
+            FAILED(WindowFromAccessibleObject(list_acc, &mapped)) || mapped != list)
+            result = "LIST_ACCESSIBLE";
     }
-    MsaaVirtualCensus result;
-    result.deadline = GetTickCount64() + 1500;
-    if (ok) {
-        msaa_virtual_walk(list_acc, list, result);
-        ok = result.observed && result.examined >= 2 && !result.pushbuttons;
+    MsaaVirtualCensus census;
+    census.deadline = GetTickCount64() + 1500;
+    if (!std::strcmp(result, "PASS")) {
+        msaa_virtual_walk(list_acc, list, census);
+        if (!census.observed || census.examined < 2 || census.pushbuttons)
+            result = "LIST_CHILDREN";
     }
-    if (ok) {
+    if (!std::strcmp(result, "PASS")) {
         HWND mapped = nullptr;
-        ok = SUCCEEDED(AccessibleObjectFromWindow(button, OBJID_CLIENT, IID_IAccessible,
-            reinterpret_cast<void **>(&button_acc))) && button_acc &&
-            SUCCEEDED(WindowFromAccessibleObject(button_acc, &mapped)) && mapped == button;
+        if (FAILED(AccessibleObjectFromWindow(button, OBJID_CLIENT, IID_IAccessible,
+                reinterpret_cast<void **>(&button_acc))) || !button_acc ||
+            FAILED(WindowFromAccessibleObject(button_acc, &mapped)) || mapped != button)
+            result = "BUTTON_ACCESSIBLE";
     }
-    if (ok) {
+    if (!std::strcmp(result, "PASS")) {
         VARIANT self;
         VariantInit(&self); V_VT(&self) = VT_I4; V_I4(&self) = CHILDID_SELF;
-        msaa_virtual_role(button_acc, self, button, result);
-        ok = result.pushbuttons == 1;
+        msaa_virtual_role(button_acc, self, button, census);
+        if (census.pushbuttons != 1) result = "BUTTON_ROLE";
     }
     if (button_acc) button_acc->Release();
     if (list_acc) list_acc->Release();
     if (parent) DestroyWindow(parent);
     CoUninitialize();
-    return ok;
+    return result;
 }
 
 // Only allowlisted Chromium child classes beneath the exact held HWND.
@@ -1836,7 +1839,9 @@ int wmain(int argc, wchar_t **argv) {
     if (argc == 3 && std::wcscmp(argv[1],L"--browser-host-child-fixture")==0)
         return browser_host_child_fixture(argv[2]);
     if (argc == 2 && std::wcscmp(argv[1],L"--virtual-census-self-test")==0) {
-        const bool ok = virtual_census_self_test();
+        const char *stage = virtual_census_self_test();
+        const bool ok = !std::strcmp(stage, "PASS");
+        std::printf("SWCOMPAT_VIRTUAL_CENSUS_CONTROL=%s\n", stage);
         puts(ok ? "SWCOMPAT_VIRTUAL_CENSUS_SELF_TEST=PASS" : "SWCOMPAT_VIRTUAL_CENSUS_SELF_TEST=FAIL");
         return ok ? 0 : 1;
     }

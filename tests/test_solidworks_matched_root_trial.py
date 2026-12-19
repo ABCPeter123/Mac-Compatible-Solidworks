@@ -94,6 +94,13 @@ class MatchedRootTrialTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             require_scope({**env,"GITHUB_REF":"refs/heads/experiment/other"},"darwin")
 
+    def test_virtual_census_requires_bound_successful_control(self):
+        from scripts.solidworks_matched_root_trial import virtual_census_enabled
+        self.assertTrue(virtual_census_enabled({"SWCOMPAT_VIRTUAL_CONTROL":"PASS"}, True))
+        self.assertFalse(virtual_census_enabled({"SWCOMPAT_VIRTUAL_CONTROL":"PASS"}, False))
+        for state in ("", "UNAVAILABLE", "FAIL", "PASS "):
+            self.assertFalse(virtual_census_enabled({"SWCOMPAT_VIRTUAL_CONTROL":state}, True))
+
     def test_component_digest_required(self):
         with tempfile.TemporaryDirectory() as temp:
             p = Path(temp)/"fixture.exe"
