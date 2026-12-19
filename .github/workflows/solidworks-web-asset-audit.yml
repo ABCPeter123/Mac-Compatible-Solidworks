@@ -1,0 +1,59 @@
+name: Stage 10 authenticated web asset audit
+on:
+  push:
+    branches: [experiment/stage10-authentic-integrated]
+    paths:
+      - '.github/workflows/solidworks-web-asset-audit.yml'
+      - 'tools/solidworks_web_asset_audit.py'
+      - 'tests/test_solidworks_web_asset_audit.py'
+permissions:
+  contents: read
+concurrency:
+  group: stage10-authenticated-web-asset-audit
+  cancel-in-progress: false
+jobs:
+  audit:
+    if: github.event_name == 'push' && github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/stage10-authentic-integrated'
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test synthetic asset audit
+        shell: pwsh
+        run: |
+          python -m unittest discover -s tests -p test_solidworks_web_asset_audit.py -v
+          if ($LASTEXITCODE -ne 0) { throw "Synthetic audit tests failed" }
+      - name: Authenticate and audit original media
+        shell: pwsh
+        env:
+          SWCOMPAT_INSTALLER_URL: ${{ secrets.SWCOMPAT_INSTALLER_URL }}
+          SWCOMPAT_INSTALLER_SHA256: ${{ secrets.SWCOMPAT_INSTALLER_SHA256 }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ($env:SWCOMPAT_INSTALLER_SHA256 -notmatch '^[a-fA-F0-9]{64}$') { throw "Invalid configured digest" }
+          $directory = Join-Path $env:RUNNER_TEMP "swcompat-web-asset-audit"
+          if (Test-Path -LiteralPath $directory) { throw "Audit staging already exists" }
+          New-Item -ItemType Directory -Force -Path build | Out-Null
+          try {
+            python -m scripts.solidworks_private_media_fetch --destination build/SolidworksSetup.exe --output build/solidworks-audit-fetch.json
+            if ($LASTEXITCODE -ne 0) { throw "Private media fetch failed" }
+            python -m scripts.solidworks_bootstrap_trial --installer build/SolidworksSetup.exe --sha256 $env:SWCOMPAT_INSTALLER_SHA256 --output build/solidworks-audit-media.json
+            if ($LASTEXITCODE -ne 0) { throw "Private media verification failed" }
+            $signature = Get-AuthenticodeSignature -LiteralPath build/SolidworksSetup.exe
+            if ($signature.Status -ne [System.Management.Automation.SignatureStatus]::Valid -or $null -eq $signature.SignerCertificate -or $signature.SignerCertificate.Subject -notmatch '(?i)SOLIDWORKS|DASSAULT') { throw "Invalid original publisher" }
+            $audit = python -m tools.solidworks_web_asset_audit --media build/SolidworksSetup.exe --destination $directory
+            if ($LASTEXITCODE -ne 0) { throw "Authenticated asset audit failed" }
+            foreach ($component in @("setup.exe", "sldim/sldim.exe")) {
+              $signature = Get-AuthenticodeSignature -LiteralPath (Join-Path $directory $component)
+              if ($signature.Status -ne [System.Management.Automation.SignatureStatus]::Valid -or $null -eq $signature.SignerCertificate -or $signature.SignerCertificate.Subject -notmatch '(?i)SOLIDWORKS|DASSAULT') { throw "Invalid extracted publisher" }
+            }
+            $parsed = $audit | ConvertFrom-Json
+            if ($parsed.schema -ne 1) { throw "Invalid audit report" }
+            Write-Output "SWCOMPAT_WEB_ASSET_AUDIT=$audit"
+          } finally {
+            if (Test-Path -LiteralPath $directory) { Remove-Item -LiteralPath $directory -Recurse -Force }
+            Remove-Item -LiteralPath build/SolidworksSetup.exe,build/solidworks-audit-fetch.json,build/solidworks-audit-media.json -ErrorAction SilentlyContinue
+          }
