@@ -26,6 +26,7 @@
 #ifdef SWCOMPAT_MFC_HOST
 // Console MFC host for the synthetic WebView2 comparison only.
 static CWinApp swcompat_mfc_app;
+#include "mfc_host_window.h"
 #endif
 
 using Microsoft::WRL::Callback;
@@ -505,10 +506,33 @@ static const char *sample_animation_frames(ICoreWebView2 *webview) {
     return state->ticked ? "TICKED" : (state->stalled ? "STALLED" : "SCRIPT_FAILED");
 }
 
-int main() {
+int main(int argc, char **argv) {
 #ifdef SWCOMPAT_MFC_HOST
-    if (!AfxWinInit(GetModuleHandleW(nullptr), nullptr, GetCommandLineW(), SW_HIDE))
+    const bool host_only = argc == 2 && !std::strcmp(argv[1], "--mfc-host-self-test");
+    if (!AfxWinInit(GetModuleHandleW(nullptr), nullptr, GetCommandLineW(), SW_HIDE)) {
+        if (host_only) { puts("SWCOMPAT_MFC_HOST_CONTROL=INIT"); return 1; }
         return fail("MFC_INIT", E_FAIL);
+    }
+    if (host_only) {
+        HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        if (FAILED(com)) { puts("SWCOMPAT_MFC_HOST_CONTROL=COM"); return 1; }
+        SwcompatMfcHost host;
+        const char *stage = host.create_frame();
+        if (!stage) {
+            RECT size = {0, 0, 480, 320};
+            if (!AdjustWindowRectEx(&size, WS_OVERLAPPEDWINDOW, FALSE, 0) ||
+                !SetWindowPos(host.window, nullptr, 0, 0, size.right-size.left, size.bottom-size.top,
+                              SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)) stage = "SIZE";
+        }
+        if (!stage) stage = host.create_child();
+        host.close();
+        CoUninitialize();
+        std::printf("SWCOMPAT_MFC_HOST_CONTROL=%s\n", stage ? stage : "PASS");
+        return stage ? 1 : 0;
+    }
+#else
+    (void)argc;
+    (void)argv;
 #endif
     HMODULE dll = LoadLibraryW(L"WebView2Loader.dll");
     if (!dll) return fail("LOADER", HRESULT_FROM_WIN32(GetLastError()));
@@ -519,12 +543,9 @@ int main() {
     if (FAILED(com)) return fail("COM", com);
 
 #ifdef SWCOMPAT_MFC_HOST
-    // CFrameWnd owns itself after creation and deletes itself on destruction.
-    CFrameWnd *frame = new CFrameWnd;
-    if (!frame->Create(nullptr, L"WebView2 local synthetic render",
-                       WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CRect(0, 0, 640, 480)))
-        return fail("MFC_FRAME", E_FAIL);
-    HWND window = frame->GetSafeHwnd();
+    SwcompatMfcHost mfc_host;
+    if (mfc_host.create_frame()) return fail("MFC_FRAME", E_FAIL);
+    HWND window = mfc_host.window;
 #else
     WNDCLASSW klass = {};
     klass.lpfnWndProc = wndproc;
@@ -549,17 +570,10 @@ int main() {
     RECT client = {};
     if (!GetClientRect(window, &client)) return fail("HOST_CLIENT", E_FAIL);
 #ifdef SWCOMPAT_MFC_HOST
-    CWnd child;
-    LPCTSTR child_class = AfxRegisterWndClass(CS_HREDRAW | CS_VREDRAW);
-    if (!child_class || !child.CreateEx(0, child_class, L"",
-            WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
-            client, frame, 1001))
-        return fail("MFC_CHILD", E_FAIL);
-    controller_parent = child.GetSafeHwnd();
-    wchar_t frame_class[128] = {}, view_class[128] = {};
-    if (!GetClassNameW(window, frame_class, 128) || !GetClassNameW(controller_parent, view_class, 128) ||
-        std::wcsncmp(frame_class, L"Afx:", 4) || std::wcsncmp(view_class, L"Afx:", 4))
-        return fail("MFC_CLASS", E_FAIL);
+    const char *mfc_stage = mfc_host.create_child();
+    if (mfc_stage) return fail(!std::strcmp(mfc_stage, "CLASS") ? "MFC_CLASS" :
+                               !std::strcmp(mfc_stage, "CLIENT") ? "HOST_CLIENT" : "MFC_CHILD", E_FAIL);
+    controller_parent = mfc_host.parent;
     puts("SWCOMPAT_WV2_HOST_STRUCTURE=MFC_FRAME_CHILD");
 #else
     controller_parent = CreateWindowExW(0, klass.lpszClassName, L"",

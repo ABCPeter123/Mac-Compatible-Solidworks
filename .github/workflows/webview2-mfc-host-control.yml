@@ -34,6 +34,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "MFC configure failed" }
             cmake --build "build/mfc-$arch" --config Release --target webview2_mfc_render_probe --parallel 2
             if ($LASTEXITCODE -ne 0) { throw "MFC build failed" }
+            & "build/mfc-$arch/Release/webview2_mfc_render_probe.exe" --mfc-host-self-test
+            if ($LASTEXITCODE -ne 0) { throw "Native Windows MFC host self test failed" }
             foreach ($hostName in @("direct", "child", "mfc")) {
               $dir = "build/ci-tools/$arch/$hostName"
               New-Item -ItemType Directory -Force -Path $dir | Out-Null
@@ -130,6 +132,28 @@ jobs:
           python3 -m scripts.netfx40_prefix_readiness --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" --output build/wiage-webview-prefix.json --agree-disposable-prefix
           python3 -m swcompat --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" --logs-dir "$RUNNER_TEMP/wiage-webview-logs" set-winver win11
           touch "$PREFIX/.swcompat-webview2-disposable"
+      - name: Check MFC frame and child on Wine before graphics setup
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, subprocess
+          from pathlib import Path
+          prefix = Path(os.environ["RUNNER_TEMP"]).resolve() / "netfx40-msxml3-prefix"
+          env = {**os.environ, "WINEPREFIX": str(prefix), "WINEARCH": "win64", "WINEDEBUG": "-all"}
+          env.pop("WINEDLLOVERRIDES", None)
+          for arch in ("x86", "x64"):
+              exe = Path(f"build/ci-tools/{arch}/mfc/webview2_render_probe.exe").resolve()
+              result = subprocess.run([os.environ["SWCOMPAT_WINE"], str(exe), "--mfc-host-self-test"],
+                                      env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60)
+              allowed = {b"INIT", b"COM", b"FRAME", b"SIZE", b"CLIENT", b"CHILD", b"CLASS", b"PASS"}
+              markers = [line.split(b"=", 1)[1] for line in result.stdout.splitlines()
+                         if line.startswith(b"SWCOMPAT_MFC_HOST_CONTROL=")]
+              stage = markers[0] if len(markers) == 1 and markers[0] in allowed else b"UNAVAILABLE"
+              print("MFC host self test", arch, stage.decode("ascii"))
+              if result.returncode != 0 or stage != b"PASS":
+                  raise SystemExit(1)
+          PY
       - name: Fetch matching official Microsoft runtime and SDK loader
         shell: bash
         run: |
