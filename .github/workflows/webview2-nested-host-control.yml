@@ -1,4 +1,4 @@
-name: Nested x86 MFC WebView2 host controls
+name: Nested x86 MFC WebView2 local origin controls
 on:
   push:
     branches: [experiment/stage10-x86-nested-host]
@@ -98,6 +98,7 @@ jobs:
         run: |
           python3 -m unittest discover -s tests -p test_webview2_mfc_host_restart.py
           python3 -m unittest discover -s tests -p test_webview2_synthetic_shape.py
+          python3 -m unittest discover -s tests -p test_webview2_local_origin.py
       - name: Prepare self-authored controls
         shell: bash
         run: |
@@ -237,43 +238,42 @@ jobs:
       - name: Build native synthetic pixel observer
         shell: bash
         run: xcrun swiftc -parse-as-library probes/metal_window_capture.swift -o build/metal_window_capture
-      - name: Compare direct, child and MFC hosts on the same DXMT prefix
+      - name: Compare inline, file and mapped origins on the same DXMT prefix
         shell: bash
         run: |
           set -euo pipefail
           prefix="$RUNNER_TEMP/netfx40-msxml3-prefix"
-          for arch in x86; do
-            for host in mfc nested transparent; do
-              name="$arch-$host"
-              dir="build/ci-tools/$arch/$host"
-              unzip -p build/sdk.zip "runtimes/win-$arch/native/WebView2Loader.dll" > "$dir/WebView2Loader.dll"
-              python3 -m scripts.webview2_mfc_host_restart --sample "$name"
-              if python3 -m scripts.netfx481_webview2_render --wine "$SWCOMPAT_WINE" --prefix "$prefix" \
-                --probe "$dir/webview2_render_probe.exe" --runtime build/wiage-webview-runtime.json \
-                --restart "build/$name-restart.json" --output "build/$name-render.json" \
-                --synthetic-dxmt-profile dxmt_cpu_canvas_foreground --native-capture build/metal_window_capture; then
-                echo "$name native compositor control passed"
-              else
-                echo "$name native compositor control failed"
-              fi
-              test -s "build/$name-render.json"
-            done
+          dir="build/ci-tools/x86/nested"
+          unzip -p build/sdk.zip "runtimes/win-x86/native/WebView2Loader.dll" > "$dir/WebView2Loader.dll"
+          for origin in inline file mapped; do
+            sample="x86-$origin"
+            if [[ "$origin" == inline ]]; then sample=x86-nested; fi
+            python3 -m scripts.webview2_mfc_host_restart --sample "$sample"
+            if python3 -m scripts.netfx481_webview2_render --wine "$SWCOMPAT_WINE" --prefix "$prefix" \
+              --probe "$dir/webview2_render_probe.exe" --runtime build/wiage-webview-runtime.json \
+              --restart "build/$sample-restart.json" --output "build/$sample-render.json" \
+              --synthetic-dxmt-profile dxmt_cpu_canvas_foreground --native-capture build/metal_window_capture \
+              --synthetic-local-origin "$origin"; then
+              echo "$origin native compositor control passed"
+            else
+              echo "$origin native compositor control failed"
+            fi
+            test -s "build/$sample-render.json"
           done
           python3 - <<'PY'
           import json
           from pathlib import Path
           results = {}
-          for arch in ("x86",):
-              for host in ("mfc", "nested", "transparent"):
-                  name = f"{arch}-{host}"
-                  report = json.loads(Path(f"build/{name}-render.json").read_text())
-                  results[name] = {key: report.get(key) for key in (
-                      "controller_and_dom", "native_window_pixels", "request_animation_frame",
-                      "stage9_native_compositor", "synthetic_host_shape")}
-          print("Synthetic host comparison", json.dumps(results, sort_keys=True))
+          for origin, sample in (("inline", "x86-nested"), ("file", "x86-file"), ("mapped", "x86-mapped")):
+              report = json.loads(Path(f"build/{sample}-render.json").read_text())
+              results[origin] = {key: report.get(key) for key in (
+                  "local_origin", "controller_and_dom", "native_window_pixels",
+                  "request_animation_frame", "stage9_native_compositor", "synthetic_host_shape")}
+          print("Synthetic origin comparison", json.dumps(results, sort_keys=True))
           Path("build/host-comparison.json").write_text(json.dumps(results, sort_keys=True) + "\n")
-          if not all(r["stage9_native_compositor"] == "PASS" and
-                     (r["synthetic_host_shape"] or {}).get("status") == "OBSERVED" for r in results.values()):
+          if not all(r["local_origin"] == origin.upper() and r["stage9_native_compositor"] == "PASS" and
+                     (r["synthetic_host_shape"] or {}).get("status") == "OBSERVED"
+                     for origin, r in results.items()):
               raise SystemExit(1)
           PY
       - name: Quiesce disposable prefix and remove downloads

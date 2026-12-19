@@ -292,7 +292,16 @@ def native_stages(raw: bytes) -> list[str]:
         if s.startswith("SWCOMPAT_CAPTURE_STAGE=")
         and s.removeprefix("SWCOMPAT_CAPTURE_STAGE=") in NATIVE_STAGES))
 
-def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, profile: str = "default", native_capture: Path | None = None, defer_gdi: bool = False, visibility_trial: bool = False) -> dict:
+def local_origin_evidence(log: str, requested: str) -> str:
+    if requested not in {"inline", "file", "mapped"}:
+        return "NOT_VERIFIED"
+    markers = [line for line in log.splitlines() if line.startswith("SWCOMPAT_WV2_LOCAL_ORIGIN=")]
+    return requested.upper() if markers == ["SWCOMPAT_WV2_LOCAL_ORIGIN=" + requested.upper()] else "NOT_VERIFIED"
+
+
+def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, profile: str = "default", native_capture: Path | None = None, defer_gdi: bool = False, visibility_trial: bool = False, local_origin: str = "inline") -> dict:
+    if local_origin not in {"inline", "file", "mapped"} or (local_origin != "inline" and (native_capture is None or profile != "dxmt_cpu_canvas_foreground")):
+        raise ValueError("Local origins require the bounded synthetic native control")
     validate_prefix(prefix)
     root = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
     if (os.name == "nt" or prefix.is_symlink()
@@ -310,6 +319,9 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
     # The existing probe emits a fixed PNG name in its current directory.
     # Isolate it from all workflow artifacts, and remove it even on failure.
     env = os.environ.copy()
+    env.pop("SWCOMPAT_SYNTHETIC_LOCAL_ORIGIN", None)
+    if local_origin != "inline":
+        env["SWCOMPAT_SYNTHETIC_LOCAL_ORIGIN"] = local_origin
     env.pop("WINEDLLOVERRIDES", None)
     env.pop("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", None)
     env.pop("SWCOMPAT_SYNTHETIC_FOCUS", None)
@@ -534,6 +546,9 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
                 and result["request_animation_frame"]=="TICKED" else "NOT_VERIFIED")
             print("Synthetic native browser pixels", profile, result["native_window_pixels"], native_status)
             print("Stage 9 native compositor", profile, result["stage9_native_compositor"])
+        result["local_origin"] = local_origin_evidence(log, local_origin)
+        if native_capture is not None and result["local_origin"] == "NOT_VERIFIED":
+            result["stage9_native_compositor"] = "NOT_VERIFIED"
         return result
 
 
@@ -547,6 +562,7 @@ def main() -> int:
     p.add_argument("--synthetic-focus", action="store_true", help="Activate only the synthetic probe window")
     p.add_argument("--compare-compositor-profiles", action="store_true", help="Synthetic diagnostic only; restart Wine between profiles")
     p.add_argument("--native-capture", type=Path, help="Independent exact-title synthetic browser pixel observer (macOS only)")
+    p.add_argument("--synthetic-local-origin", choices=("inline", "file", "mapped"), default="inline", help="Self-authored local resource origin control")
     p.add_argument("--defer-gdi-control", action="store_true", help="Synthetic DXMT diagnostic: defer GDI until after the matched observation window")
     a = p.parse_args()
     if a.defer_gdi_control and (a.native_capture is None or not (a.synthetic_dxmt or a.synthetic_dxmt_profile == "dxmt_cpu_canvas")):
@@ -588,7 +604,7 @@ def main() -> int:
         return 0 if (cleaned and len(profiles) == 2
                      and all(v["session"] == "COMPLETED" and v["result"] is not None
                              for v in profiles.values())) else 1
-    result = run(a.wine, a.prefix, a.probe, runtime, restart, profile=a.synthetic_dxmt_profile or ("dxmt_software" if a.synthetic_dxmt_software else "dxmt" if a.synthetic_dxmt else "focus" if a.synthetic_focus else "default"), native_capture=a.native_capture, defer_gdi=a.defer_gdi_control)
+    result = run(a.wine, a.prefix, a.probe, runtime, restart, profile=a.synthetic_dxmt_profile or ("dxmt_software" if a.synthetic_dxmt_software else "dxmt" if a.synthetic_dxmt else "focus" if a.synthetic_focus else "default"), native_capture=a.native_capture, defer_gdi=a.defer_gdi_control, local_origin=a.synthetic_local_origin)
     a.output.parent.mkdir(parents=True, exist_ok=True)
     a.output.write_text(json.dumps(result, sort_keys=True) + "\n", encoding="ascii")
     print("Same-prefix WebView2 rendering " + json.dumps(result, sort_keys=True))

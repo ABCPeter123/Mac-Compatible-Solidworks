@@ -8,7 +8,7 @@ from pathlib import Path
 
 REPO = "ABCPeter123/Mac-Compatible-Solidworks"
 REF = "refs/heads/experiment/stage10-x86-nested-host"
-SAMPLES = ("x86-mfc", "x86-nested", "x86-transparent")
+SAMPLES = ("x86-mfc", "x86-nested", "x86-transparent", "x86-file", "x86-mapped")
 
 
 def restart_report(initial, *, confirmed, eligible, quiesce, boot, probe, live_ready):

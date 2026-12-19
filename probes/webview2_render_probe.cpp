@@ -22,6 +22,7 @@
 #include <string>
 #include <vector>
 #include <memory>
+#include "synthetic_local_assets.h"
 
 #ifdef SWCOMPAT_MFC_HOST
 // Console MFC host for the synthetic WebView2 comparison only.
@@ -597,6 +598,7 @@ int main(int argc, char **argv) {
     profile += L"swcompat-webview2-html-";
     profile += std::to_wstring(GetCurrentProcessId());
 
+    SyntheticLocalAssets local_assets;
     auto result = std::make_shared<Result>();
     auto environment_cb = Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
         [result](HRESULT code, ICoreWebView2Environment *env) -> HRESULT {
@@ -656,7 +658,30 @@ int main(int argc, char **argv) {
         L"#swcompat-marker{position:absolute;left:25%;top:25%;width:50%;height:50%;"
         L"background:rgb(29,205,91)}</style></head>"
         L"<body><div id='swcompat-marker'>render-test</div></body></html>";
-    hr = result->webview->NavigateToString(html);
+    wchar_t origin[16] = {};
+    DWORD origin_size = GetEnvironmentVariableW(L"SWCOMPAT_SYNTHETIC_LOCAL_ORIGIN", origin, 16);
+    if (origin_size >= 16) return fail("LOCAL_ORIGIN", E_INVALIDARG);
+    if (!origin_size) {
+        puts("SWCOMPAT_WV2_LOCAL_ORIGIN=INLINE");
+        hr = result->webview->NavigateToString(html);
+    } else if (!wcscmp(origin, L"file") || !wcscmp(origin, L"mapped")) {
+        if (!local_assets.create()) return fail("LOCAL_ASSETS", E_FAIL);
+        if (!wcscmp(origin, L"file")) {
+            std::wstring uri;
+            if (!local_assets.file_url(uri)) return fail("LOCAL_FILE_URL", E_FAIL);
+            puts("SWCOMPAT_WV2_LOCAL_ORIGIN=FILE");
+            hr = result->webview->Navigate(uri.c_str());
+        } else {
+            ComPtr<ICoreWebView2_3> mapping;
+            hr = result->webview.As(&mapping);
+            if (FAILED(hr) || !mapping) return fail("LOCAL_MAPPING_INTERFACE", FAILED(hr) ? hr : E_POINTER);
+            hr = mapping->SetVirtualHostNameToFolderMapping(L"swcompat.example", local_assets.folder(),
+                COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY);
+            if (FAILED(hr)) return fail("LOCAL_MAPPING", hr);
+            puts("SWCOMPAT_WV2_LOCAL_ORIGIN=MAPPED");
+            hr = result->webview->Navigate(L"https://swcompat.example/page.html");
+        }
+    } else return fail("LOCAL_ORIGIN", E_INVALIDARG);
     if (FAILED(hr)) return fail("NAVIGATION_REQUEST", hr);
     if (!wait_for(result->navigation_done, 30000))
         return fail("NAVIGATION_TIMEOUT", HRESULT_FROM_WIN32(ERROR_TIMEOUT));
