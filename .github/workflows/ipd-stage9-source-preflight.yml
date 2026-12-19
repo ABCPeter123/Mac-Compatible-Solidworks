@@ -6,6 +6,7 @@ on:
       - 'tests/**'
       - 'scripts/**'
       - 'patches/**'
+      - 'probes/installer_owner_capture.swift'
       - '.github/workflows/netfx40-legacy-ci.yml'
       - '.github/workflows/netfx481-ipd-apply-candidate-ci.yml'
       - '.github/workflows/ipd-stage9-source-preflight.yml'
@@ -67,6 +68,19 @@ jobs:
           python -m unittest discover -s tests -p 'test_netfx40_to_48_direct.py' -v
           python -m unittest discover -s tests -p 'test_netfx48_msi_registration.py' -v
           python -m unittest discover -s tests -p 'test_netfx48_msp_patch_sequence.py' -v
+          python -m unittest discover -s tests -p 'test_private_root_native_relay.py' -v
           python -m unittest discover -s tests -p 'test_solidworks_bootstrap_trial.py' -v
           python -m unittest discover -s tests -p 'test_solidworks_licensed_media_order.py' -v
           python -m unittest discover -s tests -p 'test_solidworks_runtime_gate.py' -v
+
+  native-observer-controls:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and test native pixel diagnostics
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcrun swiftc -parse-as-library probes/installer_owner_capture.swift -o "$RUNNER_TEMP/installer_owner_capture"
+          "$RUNNER_TEMP/installer_owner_capture" --density-self-test

@@ -33,6 +33,72 @@ import ScreenCaptureKit
         return different*100 <= total ? "SPARSE" : "DISTRIBUTED"
     }
 
+    // Count high-contrast local edges across the interior without exporting
+    // their positions or colors. This is diagnostic evidence only.
+    static func spatialVariation(_ p: UnsafeBufferPointer<UInt8>, _ w: Int, _ h: Int) -> String {
+        guard w >= 200, h >= 150, w <= 2048, h <= 2048, p.count >= w*h*4 else {
+            return "INVALID_GEOMETRY"
+        }
+        let left = w*2/10, right = w*8/10, top = h*3/10, bottom = h*7/10
+        func different(_ a: Int, _ b: Int) -> Bool {
+            for channel in 0..<3 {
+                if abs((Int(p[a+channel]) >> 5) - (Int(p[b+channel]) >> 5)) >= 2 {
+                    return true
+                }
+            }
+            return false
+        }
+        var active = 0, quadrants = 0
+        for tileY in 0..<4 {
+            for tileX in 0..<4 {
+                let x0 = left + (right-left)*tileX/4
+                let x1 = left + (right-left)*(tileX+1)/4
+                let y0 = top + (bottom-top)*tileY/4
+                let y1 = top + (bottom-top)*(tileY+1)/4
+                var edges = 0, samples = 0
+                for y in stride(from: y0, to: y1-2, by: 2) {
+                    for x in stride(from: x0, to: x1-2, by: 2) {
+                        let a = (y*w+x)*4, b = a+8, c = a+w*8
+                        guard p[a+3] >= 230, p[b+3] >= 230, p[c+3] >= 230 else {
+                            return "INCONCLUSIVE_ALPHA"
+                        }
+                        samples += 1
+                        if different(a,b) || different(a,c) { edges += 1 }
+                    }
+                }
+                if edges >= max(4, (samples+199)/200) {
+                    active += 1
+                    quadrants |= 1 << ((tileY/2)*2 + tileX/2)
+                }
+            }
+        }
+        if active >= 6 && quadrants.nonzeroBitCount >= 3 { return "MULTI_REGION" }
+        return active == 0 ? "NO_EDGES" : "LOCALIZED"
+    }
+
+    static func spatialSelfTest() -> Bool {
+        let w = 400, h = 300
+        var pixels = [UInt8](repeating: 255, count: w*h*4)
+        func state() -> String {
+            pixels.withUnsafeBufferPointer { spatialVariation($0, w, h) }
+        }
+        func paint(_ x: Int, _ y: Int, _ value: UInt8) {
+            let a = (y*w+x)*4
+            pixels[a] = value; pixels[a+1] = value; pixels[a+2] = value
+        }
+        guard state() == "NO_EDGES" else { return false }
+        for y in 0..<20 { for x in 0..<w { paint(x,y,0) } }
+        guard state() == "NO_EDGES" else { return false }
+        for y in 100..<116 { for x in 152..<172 { paint(x,y,0) } }
+        guard state() == "LOCALIZED" else { return false }
+        for y in 0..<h { for x in 0..<w { paint(x,y,UInt8(x*255/(w-1))) } }
+        guard state() == "NO_EDGES" else { return false }
+        for y in 0..<h { for x in 0..<w { paint(x,y,((x/8+y/8)%2 == 0) ? 0 : 255) } }
+        guard state() == "MULTI_REGION" else { return false }
+        pixels[((h*3/10)*w+w*2/10)*4+3] = 0
+        return state() == "INCONCLUSIVE_ALPHA"
+    }
+
     static func densitySelfTest() -> Bool {
         let w = 200, h = 150
         var pixels = [UInt8](repeating: 255, count: w*h*4)
@@ -54,8 +120,10 @@ import ScreenCaptureKit
     @MainActor static func main() async {
         if CommandLine.arguments == [CommandLine.arguments[0], "--density-self-test"] {
             let passed = densitySelfTest()
+            let spatialPassed = spatialSelfTest()
             print("SWCOMPAT_OWNER_DENSITY_SELF_TEST=" + (passed ? "PASS" : "FAIL"))
-            if !passed { exit(1) }
+            print("SWCOMPAT_OWNER_SPATIAL_SELF_TEST=" + (spatialPassed ? "PASS" : "FAIL"))
+            if !passed || !spatialPassed { exit(1) }
             return
         }
         let visibilityOnly = CommandLine.arguments == [CommandLine.arguments[0], "--binding-visibility"]
@@ -100,6 +168,7 @@ import ScreenCaptureKit
             let density = ProcessInfo.processInfo.environment["SWCOMPAT_OWNER_DENSE_DIAGNOSTIC"] == "1"
             guard !density || (bound && late) else { emit("INVALID"); return }
             var densities = [String]()
+            var spatial = [String]()
             var samples = [String]()
             var frames = [CGRect]()
             var recoveredUniqueness = false
@@ -168,7 +237,10 @@ import ScreenCaptureKit
                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return "CAPTURE_FAILED" }
                 ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
                 let p = data.bindMemory(to: UInt8.self)
-                if density { densityState = denseVariation(UnsafeBufferPointer(p), w, h) }
+                if density {
+                    densityState = denseVariation(UnsafeBufferPointer(p), w, h)
+                    spatial.append(spatialVariation(UnsafeBufferPointer(p), w, h))
+                }
                 var bins = [Int: Int]()
                 for y in 3...7 {
                     for x in 2...8 {
@@ -203,7 +275,10 @@ import ScreenCaptureKit
                 let geometry = frames[0] == frames[1] ? "SAME_FRAME" : "FRAME_CHANGED"
                 let uniqueness = bound ? "BOUND_WINDOW" : (recoveredUniqueness ? "RECOVERED_UNIQUENESS" : "UNAMBIGUOUS")
                 print("SWCOMPAT_OWNER_LATE_CAPTURE=" + samples.joined(separator: ",") + "," + geometry + "," + uniqueness)
-                if density { print("SWCOMPAT_OWNER_DENSITY=" + densities.joined(separator: ",")) }
+                if density {
+                    print("SWCOMPAT_OWNER_DENSITY=" + densities.joined(separator: ","))
+                    print("SWCOMPAT_OWNER_SPATIAL=" + spatial.joined(separator: ","))
+                }
             } else {
                 emit(samples[0])
             }

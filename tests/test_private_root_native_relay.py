@@ -242,15 +242,19 @@ class BoundRelayTests(unittest.TestCase):
         self.assertEqual(result["census"]["enabled"],1)
     def test_density_is_bound_categorical_and_never_upgrades_visibility(self):
         base=b"SWCOMPAT_OWNER_LATE_CAPTURE=NO_INTERIOR_VARIATION,NO_INTERIOR_VARIATION,SAME_FRAME,BOUND_WINDOW\n"
-        good=base+b"SWCOMPAT_OWNER_DENSITY=SPARSE,DISTRIBUTED\n"
+        density=base+b"SWCOMPAT_OWNER_DENSITY=SPARSE,DISTRIBUTED\n"
+        good=density+b"SWCOMPAT_OWNER_SPATIAL=LOCALIZED,MULTI_REGION\n"
         result,_=self.trial(capture=good,density_diagnostic=True)
         self.assertEqual(result["identity"],"PASS")
         self.assertEqual(result["observation"],"NO_INTERIOR_VARIATION")
         self.assertEqual(result["native_pixel_density"],["SPARSE","DISTRIBUTED"])
+        self.assertEqual(result["native_spatial_variation"],["LOCALIZED","MULTI_REGION"])
         result,_=self.trial(capture=good,density_diagnostic=True,clean=False)
         self.assertNotIn("native_pixel_density",result)
-        for bad in (base, good+b"extra\n",
-                    base+b"SWCOMPAT_OWNER_DENSITY=SPARSE,UNKNOWN\n",
+        self.assertNotIn("native_spatial_variation",result)
+        for bad in (base, density, good+b"extra\n",
+                    good.replace(b"SPARSE",b"UNKNOWN"),
+                    good.replace(b"LOCALIZED",b"UNKNOWN"),
                     good.replace(b"BOUND_WINDOW",b"UNAMBIGUOUS"),
                     good.replace(b"SWCOMPAT_OWNER_DENSITY",b"OTHER")):
             result,_=self.trial(capture=bad,density_diagnostic=True)

@@ -88,17 +88,22 @@ def parse_late_observation(data: bytes, *, bound=False):
 
 
 def parse_dense_observation(data: bytes):
-    if len(data) > 256:
+    if len(data) > 384:
         raise ValueError("Invalid density packet")
     lines = data.splitlines(keepends=True)
-    if len(lines) != 2:
+    if len(lines) != 3:
         raise ValueError("Incomplete density packet")
     samples, geometry, uniqueness = parse_late_observation(lines[0], bound=True)
     states = rb"UNIFORM|SPARSE|DISTRIBUTED|INCONCLUSIVE_ALPHA|INVALID_GEOMETRY"
     match = re.fullmatch(rb"SWCOMPAT_OWNER_DENSITY=(" + states + rb"),(" + states + rb")\r?\n?", lines[1])
     if not match:
         raise ValueError("Invalid density state")
-    return samples, geometry, uniqueness, [x.decode("ascii") for x in match.groups()]
+    spatial_states = rb"NO_EDGES|LOCALIZED|MULTI_REGION|INCONCLUSIVE_ALPHA|INVALID_GEOMETRY"
+    spatial = re.fullmatch(rb"SWCOMPAT_OWNER_SPATIAL=(" + spatial_states + rb"),(" + spatial_states + rb")\r?\n?", lines[2])
+    if not spatial:
+        raise ValueError("Invalid spatial state")
+    return (samples, geometry, uniqueness, [x.decode("ascii") for x in match.groups()],
+            [x.decode("ascii") for x in spatial.groups()])
 
 
 def parse_census(packet: bytes):
@@ -314,7 +319,7 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
         )
         if result.returncode:
             return failure("CAPTURE_FAILED")
-        samples = densities = None
+        samples = densities = spatial = None
         if late_capture:
             if result.stdout.startswith(b"SWCOMPAT_OWNER_CAPTURE="):
                 # Identity or capture failure cannot become a late success.
@@ -323,7 +328,7 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
                     return failure("UNEXPECTED_OUTPUT")
                 return failure(failure_state)
             if density_diagnostic:
-                samples, geometry, uniqueness, densities = parse_dense_observation(result.stdout)
+                samples, geometry, uniqueness, densities, spatial = parse_dense_observation(result.stdout)
             else:
                 samples, geometry, uniqueness = parse_late_observation(result.stdout, bound=binding is not None)
             state = samples[-1]
@@ -447,6 +452,7 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
             report["late_uniqueness"] = uniqueness
         if densities is not None:
             report["native_pixel_density"] = densities
+            report["native_spatial_variation"] = spatial
         if require_census:
             report["census"] = census
             if census_scope is not None:
@@ -526,6 +532,7 @@ def observe_and_finish(process: subprocess.Popen, observer: Path, wine: Path,
         report.pop("sample_geometry", None)
         report.pop("late_uniqueness", None)
         report.pop("native_pixel_density", None)
+        report.pop("native_spatial_variation", None)
         report.pop("virtual_accessibility_census", None)
         report.pop("owner_module_families", None)
         report.pop("native_window_binding", None)
