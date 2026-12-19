@@ -82,7 +82,7 @@ def verify_artifacts(build):
 
 def control(env, build, *, profile="dxmt", visibility_trial=False):
     require_scope(env, sys.platform)
-    if profile not in {"dxmt", "dxmt_cpu_canvas", "dxmt_cpu_canvas_no_dcomp"}:
+    if profile not in {"dxmt", "dxmt_cpu_canvas", "dxmt_cpu_canvas_no_dcomp", "dxmt_software"}:
         raise ValueError("Unexpected x86 render profile")
     if visibility_trial and (env.get("GITHUB_REF") not in {
                                  "refs/heads/experiment/stage10-bound-matched-integration",
@@ -144,6 +144,8 @@ def main(argv=None):
                           help="Isolated x86 software Canvas, with GPU composition retained")
     profiles.add_argument("--cpu-canvas-no-dcomp", action="store_true",
                           help="Isolated x86 CPU Canvas and DirectComposition differential")
+    profiles.add_argument("--software-gpu", action="store_true",
+                          help="Isolated x86 software rendering differential")
     parser.add_argument("--visibility-lifecycle", action="store_true")
     args = parser.parse_args(argv)
     try:
@@ -153,7 +155,8 @@ def main(argv=None):
         if args.verify_only:
             print("SWCOMPAT_X86_SDK_ARTIFACTS=VERIFIED")
             return 0
-        profile = ("dxmt_cpu_canvas_no_dcomp" if args.cpu_canvas_no_dcomp else
+        profile = ("dxmt_software" if args.software_gpu else
+                   "dxmt_cpu_canvas_no_dcomp" if args.cpu_canvas_no_dcomp else
                    "dxmt_cpu_canvas" if args.cpu_canvas else "dxmt")
         result = control(os.environ, build, profile=profile, visibility_trial=args.visibility_lifecycle)
         print("SWCOMPAT_X86_BROWSER " + json.dumps(result, sort_keys=True))

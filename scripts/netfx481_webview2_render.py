@@ -315,7 +315,7 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
     env.pop("SWCOMPAT_SYNTHETIC_PRESENT_PHASES", None)
     env.pop("SWCOMPAT_SYNTHETIC_DEFER_GDI", None)
     env.pop("SWCOMPAT_SYNTHETIC_VISIBILITY_LIFECYCLE", None)
-    phase_trial = native_capture is not None and profile in ("dxmt", "dxmt_cpu_canvas")
+    phase_trial = native_capture is not None and profile in ("dxmt", "dxmt_cpu_canvas", "dxmt_software")
     if visibility_trial:
         if not phase_trial or defer_gdi:
             raise ValueError("Visibility lifecycle requires ordinary synthetic native DXMT phases")
