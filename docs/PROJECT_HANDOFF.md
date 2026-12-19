@@ -1,6 +1,17 @@
 # Project handoff and linear roadmap
 
-**Last checkpoint:** 2026-12-19 UTC, native census packet fix under test.
+**Last checkpoint:** 2026-12-19 UTC, spatial native pixel diagnostic under test.
+**Goal:** Run the original legitimately licensed Windows SOLIDWORKS application on Apple Silicon macOS through Wine/Wiage, Rosetta and Metal.
+**Current priority:** Nine scoped stages verified (64.3% of 14). Stage 10 remains partial. Active experiment/stage10-authentic-integrated at 688cfdec46d465bdaa3e6d5fbf50a76a5b86ae6b, one fast-forward commit after f6e82d1. PR #302 remains open at c953eb8d4632d787e12e56d3b7ae515320ef204b.
+
+[50467382241](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50467382241) source preflight and [50467382369](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50467382369) synthetic guardrails passed, including the Windows native packet interoperability test. [50467382313](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50467382313) failed at genuine visibility. Mac job 155721482532: identity PASS, native binding VERIFIED, lease HELD_THROUGH_FINAL_CHECK, root TIMEOUT and cleanup PREFIX_REAPED. Both sparse samples NO_INTERIOR_VARIATION, SAME_FRAME and BOUND_WINDOW; dense DISTRIBUTED twice. HWND census 11 examined, 8 mapped, 0 buttons. Virtual census BOUNDED, 3 examined, 0 buttons, CHILD_COUNT and ROLE_STATE limits. Browser HIDDEN_CLASS / MIXED / INTERMEDIATE.
+Commit 688cfde adds a bounded spatial edge diagnostic over the same exact native window. It reports only NO_EDGES, LOCALIZED, MULTI_REGION or inconclusive categories, without colors or positions. Self-authored flat, border, localized, gradient, multi-region and alpha controls run on a separate macOS source preflight. The original visibility gate is unchanged.
+[50472957384](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50472957384) source preflight, [50472957357](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50472957357) synthetic guardrails and [50472957356](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50472957356) integrated CI were queued at checkpoint.
+**Next action:** Verify native observer controls and inspect spatial categories from the genuine integrated run. Require verified binding, held lease and PREFIX_REAPED. Review probes/installer_owner_capture.swift and scripts/private_root_native_relay.py. Retain original visibility acceptance.
+
+Full installation NOT_VERIFIED, activation NOT_ATTEMPTED, CAD NOT_TESTED and compatibility NOT_DEMONSTRATED. Stage 11 full authentic media remains pending.
+
+**Prior checkpoint:** 2026-12-19 UTC, native census packet fix under test.
 **Goal:** Run the original legitimately licensed Windows SOLIDWORKS application on Apple Silicon macOS through Wine/Wiage, Rosetta and Metal.
 **Current priority:** Nine scoped stages verified (64.3% of 14). Stage 10 remains partial. Active experiment/stage10-authentic-integrated at f6e82d11fec22a81fd719ecd5708202dd39611db, one fast-forward commit after 35ff8fb. PR #302 remains open at c953eb8d4632d787e12e56d3b7ae515320ef204b.
 
