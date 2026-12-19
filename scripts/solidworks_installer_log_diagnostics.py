@@ -33,6 +33,18 @@ CODES = {
     "0x80004005": "GENERIC_FAILURE",
 }
 CODE = re.compile(r"\b0x[0-9a-f]{8}\b", re.IGNORECASE)
+NETWORK_CODES = {
+    "err_file_not_found": "BROWSER_FILE_NOT_FOUND",
+    "err_access_denied": "BROWSER_ACCESS_DENIED",
+    "err_connection_refused": "BROWSER_CONNECTION_FAILURE",
+    "err_connection_reset": "BROWSER_CONNECTION_FAILURE",
+    "err_timed_out": "BROWSER_CONNECTION_FAILURE",
+    "err_name_not_resolved": "BROWSER_NAME_RESOLUTION_FAILURE",
+    "err_cert_authority_invalid": "BROWSER_CERTIFICATE_FAILURE",
+    "err_cert_common_name_invalid": "BROWSER_CERTIFICATE_FAILURE",
+}
+NETWORK_CODE = re.compile(r"\berr_[a-z_]+\b", re.IGNORECASE)
+SCRIPT = re.compile(r"javascript|script|\.js\b", re.IGNORECASE)
 
 
 def stamp(st):
@@ -54,8 +66,8 @@ class Snapshot:
     complete: bool
 
 
-def snapshot(prefix: Path) -> Snapshot:
-    """Inspect only the documented user log directories, without following links."""
+def snapshot(prefix: Path, *, details=False) -> Snapshot:
+    """Inspect documented summary or detail directories without following links."""
     files = {}
     complete = True
     remaining = MAX_ENTRIES
@@ -132,8 +144,13 @@ def snapshot(prefix: Path) -> Snapshot:
         if current is None:
             continue
         for version in dirs(current, MAX_VERSIONS):
-            for entry in entries(version):
-                if not SUMMARY.fullmatch(entry.name):
+            directory = child(version, "Other Logs") if details else version
+            if directory is None:
+                continue
+            for entry in entries(directory):
+                matches = (entry.name.casefold().endswith((".txt", ".log")) if details
+                           else bool(SUMMARY.fullmatch(entry.name)))
+                if not matches:
                     continue
                 try:
                     # DirEntry.stat omits file identity on Windows. Use
@@ -165,9 +182,16 @@ def classify(data: bytes) -> set[str]:
     found = set()
     for line in text.splitlines():
         lower = line.lower()
+        if BROWSER.search(line):
+            found.add("BROWSER_REFERENCE")
+        if ASSET.search(line):
+            found.add("WEB_ASSET_REFERENCE")
         for code in CODE.findall(lower):
             if code in CODES:
                 found.add(CODES[code])
+        for code in NETWORK_CODE.findall(lower):
+            if code in NETWORK_CODES:
+                found.add(NETWORK_CODES[code])
         if not ERROR.search(line) and not MISSING.search(line):
             continue
         found.add("ERROR_INDICATOR")
@@ -177,6 +201,8 @@ def classify(data: bytes) -> set[str]:
             found.add("BROWSER_NAVIGATION_INDICATOR")
         if ASSET.search(line) and MISSING.search(line):
             found.add("WEB_ASSET_MISSING_INDICATOR")
+        if SCRIPT.search(line):
+            found.add("SCRIPT_ERROR_INDICATOR")
     return found
 
 

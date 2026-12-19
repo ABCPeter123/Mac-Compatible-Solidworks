@@ -227,6 +227,7 @@ def run(env):
         verified_root_setup(directory, extraction, env["SWCOMPAT_MANAGER_SHA256"])
         staged, _ = verified_manager_engine(directory, extraction, env["SWCOMPAT_SLDIM_SHA256"])
     log_baseline = log_snapshot(prefix)
+    detail_baseline = log_snapshot(prefix, details=True)
     report = None
     try:
         from scripts.launch_native_window_binding import binding_session
@@ -245,6 +246,12 @@ def run(env):
             report["installer_log_evidence"] = (
                 inspect_new_logs(log_baseline, log_snapshot(prefix)) if report.get("cleanup") == "PREFIX_REAPED"
                 else {"status": "UNAVAILABLE", "new_summaries": 0, "sample_truncated": False, "indicators": []})
+            detail_evidence = (
+                inspect_new_logs(detail_baseline, log_snapshot(prefix, details=True))
+                if report.get("cleanup") == "PREFIX_REAPED"
+                else {"status": "UNAVAILABLE", "new_summaries": 0, "sample_truncated": False, "indicators": []})
+            detail_evidence["new_detail_logs"] = detail_evidence.pop("new_summaries")
+            report["installer_detail_log_evidence"] = detail_evidence
             if delegated:
                 with phase("POST_LAUNCH_DIGEST"):
                     verified_root_setup(directory, extraction, env["SWCOMPAT_MANAGER_SHA256"])

@@ -324,6 +324,7 @@ class MatchedRootTrialTests(unittest.TestCase):
                 self.assertEqual(report["media_verification"],"SHA256_VERIFIED")
                 self.assertEqual(report["full_installation"],"NOT_VERIFIED")
                 self.assertEqual(report["installer_log_evidence"]["status"],"NONE_NEW")
+                self.assertEqual(report["installer_detail_log_evidence"]["status"],"NONE_NEW")
                 self.assertEqual(report["extraction"]["english_web_assets"]["status"],"NOT_OBSERVED")
                 self.assertEqual(report["msaa_census_status"],"OBSERVED")
                 self.assertTrue(relay.call_args.kwargs["require_census"])
