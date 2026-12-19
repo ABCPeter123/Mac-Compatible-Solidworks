@@ -50,6 +50,18 @@ class InstallerLogDiagnosticsTests(unittest.TestCase):
         self.assertIn("BROWSER_INITIALIZATION_INDICATOR", result)
         self.assertIn("CLASS_NOT_REGISTERED", result)
         self.assertNotIn("DEADBEEF", str(result))
+        for encoding in ("utf-16-le", "utf-16-be"):
+            with self.subTest(encoding=encoding):
+                self.assertIn("CLASS_NOT_REGISTERED", d.classify(
+                    "WebView2 controller creation failed 0x80040154".encode(encoding)))
+
+    def test_truncated_big_endian_summary(self):
+        before = d.snapshot(self.prefix)
+        content = ("ordinary log line\n" * 10000 + "0x8007007e\n").encode("utf-16-be")
+        (self.logs / "SummaryIMLog.txt").write_bytes(content)
+        result = d.inspect_new(before, d.snapshot(self.prefix))
+        self.assertTrue(result["sample_truncated"])
+        self.assertIn("MODULE_MISSING", result["indicators"])
 
     def test_read_limit_and_inaccessible_snapshot(self):
         before = d.snapshot(self.prefix)

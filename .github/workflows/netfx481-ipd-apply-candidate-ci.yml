@@ -9,9 +9,6 @@ on:
       - 'patches/**'
       - 'probes/**'
       - 'swcompat/**'
-      - 'tests/test_solidworks_installer_log_diagnostics.py'
-      - 'tests/test_solidworks_manager_extraction.py'
-      - 'tests/test_solidworks_matched_root_trial.py'
   workflow_dispatch:
     inputs:
       try_matched_graphics_after_ipd:

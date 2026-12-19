@@ -149,13 +149,18 @@ def snapshot(prefix: Path) -> Snapshot:
     return Snapshot(files, complete)
 
 
-def classify(data: bytes) -> set[str]:
+def encoding_for(data: bytes) -> str:
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
-        text = data.decode("utf-16", errors="replace")
-    elif data[:256].count(b"\x00") > 20:
-        text = data.decode("utf-16-le", errors="replace")
-    else:
-        text = data.decode("utf-8-sig", errors="replace")
+        return "utf-16"
+    sample = data[:256]
+    even, odd = sample[::2].count(b"\x00"), sample[1::2].count(b"\x00")
+    if max(even, odd) > 20 and abs(even - odd) > 20:
+        return "utf-16-be" if even > odd else "utf-16-le"
+    return "utf-8-sig"
+
+
+def classify(data: bytes) -> set[str]:
+    text = data.decode(encoding_for(data), errors="replace")
     found = set()
     for line in text.splitlines():
         lower = line.lower()
@@ -197,12 +202,13 @@ def inspect_new(before: Snapshot, after: Snapshot) -> dict:
                     half = READ_LIMIT // 2
                     data = stream.read(half)
                     start = size - half
-                    if data.startswith((b"\xff\xfe", b"\xfe\xff")) or data[:256].count(b"\x00") > 20:
+                    encoding = encoding_for(data)
+                    if encoding.startswith("utf-16"):
                         start += start % 2
                     stream.seek(start)
-                    separator = (b"\x00\n" if data.startswith(b"\xfe\xff") else
-                                 b"\n\x00" if data.startswith(b"\xff\xfe") or
-                                 data[:256].count(b"\x00") > 20 else b"\n")
+                    big_endian = encoding == "utf-16-be" or data.startswith(b"\xfe\xff")
+                    separator = (b"\x00\n" if big_endian else b"\n\x00"
+                                 if encoding.startswith("utf-16") else b"\n")
                     data += separator + stream.read(half)
                     result["sample_truncated"] = True
                 else:
