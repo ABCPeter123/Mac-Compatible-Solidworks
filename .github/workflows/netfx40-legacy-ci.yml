@@ -2854,6 +2854,16 @@ jobs:
               stage = "TIMEOUT"
           except OSError:
               stage = "PROCESS_FAILED"
+          layout_control = "UNAVAILABLE"
+          try:
+              layout = subprocess.run([str(wine), str(Path("build/solidworks_installer_ui_probe.exe").resolve()),
+                                       "--browser-layout-self-test"], env=env, stdout=subprocess.PIPE,
+                                      stderr=subprocess.DEVNULL, timeout=30, check=False)
+              if layout.returncode == 0 and layout.stdout.splitlines().count(b"SWCOMPAT_BROWSER_LAYOUT_SELF_TEST=PASS") == 1:
+                  layout_control = "PASS"
+          except (OSError, subprocess.TimeoutExpired):
+              pass
+          print("SWCOMPAT_WINE_BROWSER_LAYOUT_CONTROL=" + layout_control)
           if not quiesce_pinned_clr_prefix(wine, prefix):
               raise SystemExit("Virtual accessibility control cleanup unverified")
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as output:

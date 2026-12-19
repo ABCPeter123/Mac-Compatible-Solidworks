@@ -265,6 +265,7 @@ static LRESULT CALLBACK test_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
 static bool browser_census_retry_control();
 static const char *virtual_census_self_test();
 static const char *virtual_provider_self_test();
+static bool browser_layout_self_test();
 static int self_test() {
     WNDCLASSW wc = {};
     wc.lpfnWndProc = test_wndproc;
@@ -301,6 +302,11 @@ static int self_test() {
         return 1;
     }
     puts("SWCOMPAT_VIRTUAL_PROVIDER_SELF_TEST=PASS");
+    if (!browser_layout_self_test()) {
+        puts("SWCOMPAT_BROWSER_LAYOUT_SELF_TEST=FAIL");
+        return 1;
+    }
+    puts("SWCOMPAT_BROWSER_LAYOUT_SELF_TEST=PASS");
     if (!delegated_job_lease_self_test()) {
         puts("SWCOMPAT_JOB_LEASE_SELF_TEST=FAIL");
         return 1;
@@ -1135,6 +1141,8 @@ static bool browser_child_class(HWND hwnd, bool &readable) {
         !std::wcscmp(name,L"Chrome_WidgetWin_1") ||
         !std::wcscmp(name,L"Chrome_RenderWidgetHostHWND"));
 }
+#include "browser_layout.h"
+
 // GetWindowLongPtr can legitimately return zero; distinguish API failure.
 static bool child_visible_style(HWND child, bool &visible) {
     SetLastError(ERROR_SUCCESS);
@@ -1690,6 +1698,7 @@ static int private_root_launch(int control) {
             const char *browser_window = "UNAVAILABLE";
             const char *hidden_reason = "UNAVAILABLE";
             const char *ancestor_location = "UNAVAILABLE";
+            const char *layout = "UNAVAILABLE";
             if (census_requested) {
                 const DWORD owner = before.identity.nodes[before.identity.count - 1].pid;
                 census = msaa_readonly_census(before.window, owner);
@@ -1702,6 +1711,8 @@ static int private_root_launch(int control) {
                         [&]() { return recheck_retained_window(before, native, require_competitor, delegation); },
                         [](DWORD delay) { Sleep(delay); });
                     verified_browser_census=census.complete;
+                    if (virtual_requested && verified_browser_census)
+                        layout = browser_layout(root.hProcess, before.window, before.handles.back());
                 }
                 if (module_requested) {
                     modules = owner_module_families(owner, module_complete);
@@ -1736,6 +1747,7 @@ static int private_root_launch(int control) {
                         msaa_virtual_format_packet(virtual_packet, sizeof(virtual_packet), virtual_census))
                         puts(virtual_packet);
                     else puts("SWCOMPAT_PRIVATE_VIRTUAL_CENSUS=UNAVAILABLE");
+                    std::printf("SWCOMPAT_PRIVATE_BROWSER_LAYOUT=%s\n", layout);
                 }
                 if (module_requested) {
                     if (module_complete) std::printf("SWCOMPAT_PRIVATE_MODULES=%u,ROOT_BROWSER=%s,BROWSER_WINDOW=%s,HIDDEN_REASON=%s\n", modules,browser,browser_window,hidden_reason);
@@ -1877,6 +1889,11 @@ int wmain(int argc, wchar_t **argv) {
         if (!msaa_virtual_format_packet(packet, sizeof(packet), sample)) return 1;
         puts(packet);
         return 0;
+    }
+    if (argc == 2 && std::wcscmp(argv[1], L"--browser-layout-self-test") == 0) {
+        const bool ok = browser_layout_self_test();
+        puts(ok ? "SWCOMPAT_BROWSER_LAYOUT_SELF_TEST=PASS" : "SWCOMPAT_BROWSER_LAYOUT_SELF_TEST=FAIL");
+        return ok ? 0 : 1;
     }
     if (argc == 2 && std::wcscmp(argv[1], L"--owner-job-lease-fixture") == 0) {
         Sleep(60000);
