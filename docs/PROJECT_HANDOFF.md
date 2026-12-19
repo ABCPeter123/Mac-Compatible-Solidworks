@@ -1,6 +1,16 @@
 # Project handoff and linear roadmap
 
-**Last checkpoint:** 2026-12-19 UTC, browser layout coverage under test.
+**Last checkpoint:** 2026-12-19 UTC, browser layout Windows build correction.
+**Goal:** Run the original legitimately licensed Windows SOLIDWORKS application on Apple Silicon macOS through Wine/Wiage, Rosetta and Metal.
+**Current priority:** Nine scoped stages verified (64.3% of 14). Stage 10 remains partial. Active experiment/stage10-authentic-integrated at 91166d7e044c2a70b0d1ed6c486d572b0f7a5b2e, after 970c1d9 and 8c83b31. PR #302 remains open at c953eb8d4632d787e12e56d3b7ae515320ef204b.
+
+[50478304114](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50478304114) source and macOS controls passed. [50478304528](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50478304528) Windows build failed on the Windows max macro in probes/browser_layout.h. The [integrated run](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50478304108) for 8c83b31 is obsolete for layout evidence. Commit 970c1d9 fixes the macro expansion. Commit 91166d7 adds the layout header to the Windows guardrail trigger paths.
+[50478494884](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50478494884) checks the corrected Windows build. [50478422518](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50478422518) tests the corrected implementation in the integrated prefix. Both were pending at checkpoint.
+**Next action:** Verify Windows layout self-test and optional Wine layout control, then inspect native_browser_layout in the integrated genuine run. Require verified binding, held lease and PREFIX_REAPED. Keep original visibility gates. Files include probes/browser_layout.h and scripts/private_root_native_relay.py.
+
+Full installation NOT_VERIFIED, activation NOT_ATTEMPTED, CAD NOT_TESTED and compatibility NOT_DEMONSTRATED. Stage 11 full authentic media remains pending.
+
+**Prior checkpoint:** 2026-12-19 UTC, browser layout coverage under test.
 **Goal:** Run the original legitimately licensed Windows SOLIDWORKS application on Apple Silicon macOS through Wine/Wiage, Rosetta and Metal.
 **Current priority:** Nine scoped stages verified (64.3% of 14). Stage 10 remains partial. Active experiment/stage10-authentic-integrated at 8c83b3197c280eeebe031239ce0b94ec3ea48826, one fast-forward commit after 688cfde. PR #302 remains open at c953eb8d4632d787e12e56d3b7ae515320ef204b.
 
