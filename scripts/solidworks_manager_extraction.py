@@ -118,6 +118,23 @@ def plan(archive):
         raise ExtractionError("SETUP_AMBIGUOUS" if preferred else "SETUP_NOT_FOUND")
     return entries, preferred[0][1], total
 
+def documented_web_assets(entries):
+    """Count fixed asset types in the documented English HTML tree.
+
+    The archive can use a different layout. Absence here is diagnostic only.
+    """
+    counts = {"html": 0, "javascript": 0, "stylesheet": 0}
+    extensions = {".html": "html", ".htm": "html", ".js": "javascript", ".css": "stylesheet"}
+    for _, parts, directory in entries:
+        if directory or len(parts) < 5:
+            continue
+        if tuple(p.casefold() for p in parts[:4]) != ("sldim", "lang", "english", "html"):
+            continue
+        category = extensions.get(Path(parts[-1]).suffix.casefold())
+        if category:
+            counts[category] += 1
+    return {"status": "OBSERVED" if any(counts.values()) else "NOT_OBSERVED", **counts}
+
 def extract(media: Path, expected: str, destination: Path) -> dict:
     try:
         verify_media(media, expected)
@@ -162,6 +179,7 @@ def extract(media: Path, expected: str, destination: Path) -> dict:
             return {"schema": 1, "media_verification":"SHA256_VERIFIED",
                     "extraction":"ZIP_CRC_VERIFIED", "files":sum(not d for _,_,d in entries),
                     "bytes":written, "entrypoint":"ROOT_SETUP" if len(setup_parts)==1 else "NESTED_SETUP",
+                    "english_web_assets":documented_web_assets(entries),
                     "architecture":meta["architecture"], "execution":"NOT_ATTEMPTED"}
     except (OSError, ValueError, RuntimeError, NotImplementedError, zipfile.BadZipFile, EOFError, zlib.error) as exc:
         if created:

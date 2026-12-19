@@ -492,6 +492,7 @@ jobs:
           python3 -m unittest discover -s tests -p 'test_netfx481_webview2_persistence.py' -v
           python3 -m unittest discover -s tests -p 'test_solidworks_matched_root_trial.py' -v
           python3 -m unittest discover -s tests -p 'test_solidworks_manager_extraction.py' -v
+          python3 -m unittest discover -s tests -p 'test_solidworks_installer_log_diagnostics.py' -v
       - name: Verify matched installation rollback tests before original media work
         if: inputs.try_matched_graphics_after_ipd
         run: |
@@ -588,6 +589,8 @@ jobs:
         run: |
           python -m unittest discover -s tests -p 'test_solidworks_manager_extraction.py' -v
           if ($LASTEXITCODE -ne 0) { throw "Manager extraction regression failed" }
+          python -m unittest discover -s tests -p 'test_solidworks_installer_log_diagnostics.py' -v
+          if ($LASTEXITCODE -ne 0) { throw "Installer log diagnostics regression failed" }
       - name: Fetch private installer and classify missing R2 object or expired signed URL
         if: (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/stage10-authentic-integrated' && inputs.start_without_msync && inputs.try_matched_graphics_after_ipd && inputs.try_webview2_after_ipd && inputs.observe_installer_native_pixels)) && inputs.try_solidworks_after_ipd && inputs.try_481_ipd_apply_candidate && (!inputs.try_matched_graphics_after_ipd || (github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/stage10-authentic-integrated'))
         shell: pwsh

@@ -18,6 +18,7 @@ import sys
 
 from scripts.solidworks_bootstrap_trial import launch_environment, validate_prefix, verify_media
 from scripts.solidworks_manager_extraction import extract, verified_root_setup, verified_manager_engine
+from scripts.solidworks_installer_log_diagnostics import snapshot as log_snapshot, inspect_new as inspect_new_logs
 from scripts.private_root_native_relay import observe_and_finish
 from scripts.netfx481_webview2_render import PROFILES
 from scripts.pinned_prefix_cleanup import quiesce_pinned_prefix as _terminate_private_setup_wineserver
@@ -225,6 +226,7 @@ def run(env):
     with phase("MANAGER_DIGEST"):
         verified_root_setup(directory, extraction, env["SWCOMPAT_MANAGER_SHA256"])
         staged, _ = verified_manager_engine(directory, extraction, env["SWCOMPAT_SLDIM_SHA256"])
+    log_baseline = log_snapshot(prefix)
     report = None
     try:
         from scripts.launch_native_window_binding import binding_session
@@ -240,6 +242,9 @@ def run(env):
                                         manager_diagnostics=True, late_capture=True, require_modules=True,
                                         binding=binding, density_diagnostic=bound, require_virtual_census=virtual_enabled,
                                         require_host_family=bound)
+            report["installer_log_evidence"] = (
+                inspect_new_logs(log_baseline, log_snapshot(prefix)) if report.get("cleanup") == "PREFIX_REAPED"
+                else {"status": "UNAVAILABLE", "new_summaries": 0, "sample_truncated": False, "indicators": []})
             if delegated:
                 with phase("POST_LAUNCH_DIGEST"):
                     verified_root_setup(directory, extraction, env["SWCOMPAT_MANAGER_SHA256"])
