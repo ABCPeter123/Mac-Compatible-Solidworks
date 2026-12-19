@@ -38,6 +38,14 @@ CODE = re.compile(r"\b0x[0-9a-f]{8}\b", re.IGNORECASE)
 def stamp(st):
     return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
 
+def reparse(st):
+    return bool(getattr(st, "st_file_attributes", 0) & 0x400)
+
+
+def ordinary_directory(entry):
+    st = entry.stat(follow_symlinks=False)
+    return stat.S_ISDIR(st.st_mode) and not reparse(st)
+
 
 @dataclass
 class Snapshot:
@@ -54,7 +62,12 @@ def snapshot(prefix: Path) -> Snapshot:
     def entries(directory):
         nonlocal complete, remaining
         try:
-            if directory.is_symlink() or not directory.is_dir():
+            try:
+                st = os.lstat(directory)
+            except FileNotFoundError:
+                return []
+            if not stat.S_ISDIR(st.st_mode) or reparse(st):
+                complete = False
                 return []
             result = []
             with os.scandir(directory) as scan:
@@ -78,7 +91,7 @@ def snapshot(prefix: Path) -> Snapshot:
         if not matches:
             return None
         try:
-            if matches[0].is_dir(follow_symlinks=False):
+            if ordinary_directory(matches[0]):
                 return Path(matches[0].path)
         except OSError:
             complete = False
@@ -89,7 +102,7 @@ def snapshot(prefix: Path) -> Snapshot:
         result = []
         for entry in entries(directory):
             try:
-                if entry.is_dir(follow_symlinks=False):
+                if ordinary_directory(entry):
                     result.append(Path(entry.path))
             except OSError:
                 complete = False
@@ -98,7 +111,11 @@ def snapshot(prefix: Path) -> Snapshot:
                 return []
         return result
 
-    if prefix.is_symlink() or (prefix / "drive_c").is_symlink():
+    try:
+        roots = (os.lstat(prefix), os.lstat(prefix / "drive_c"))
+    except OSError:
+        return Snapshot({}, False)
+    if any(not stat.S_ISDIR(st.st_mode) or reparse(st) for st in roots):
         return Snapshot({}, False)
     users = child(prefix / "drive_c", "users")
     if not users:
@@ -118,8 +135,10 @@ def snapshot(prefix: Path) -> Snapshot:
                 if not SUMMARY.fullmatch(entry.name):
                     continue
                 try:
-                    st = entry.stat(follow_symlinks=False)
-                    if not stat.S_ISREG(st.st_mode):
+                    # DirEntry.stat omits file identity on Windows. Use
+                    # os.stat so its identity can be compared with fstat.
+                    st = os.stat(entry.path, follow_symlinks=False)
+                    if not stat.S_ISREG(st.st_mode) or reparse(st):
                         continue
                     if len(files) >= MAX_LOGS:
                         complete = False
@@ -167,7 +186,7 @@ def inspect_new(before: Snapshot, after: Snapshot) -> dict:
         if before.files.get(path) == expected:
             continue
         try:
-            fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+            fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
             with os.fdopen(fd, "rb") as stream:
                 st = os.fstat(stream.fileno())
                 if not stat.S_ISREG(st.st_mode) or stamp(st) != expected:
