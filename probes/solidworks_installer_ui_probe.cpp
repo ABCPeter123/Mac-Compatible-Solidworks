@@ -262,6 +262,7 @@ static LRESULT CALLBACK test_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
     return DefWindowProcW(hwnd, msg, wparam, lparam);
 }
 
+static bool browser_census_retry_control();
 static int self_test() {
     WNDCLASSW wc = {};
     wc.lpfnWndProc = test_wndproc;
@@ -283,6 +284,11 @@ static int self_test() {
         puts("SWCOMPAT_SW_UI_SELF_TEST=FAIL");
         return 1;
     }
+    if (!browser_census_retry_control()) {
+        puts("SWCOMPAT_BROWSER_CENSUS_RETRY_SELF_TEST=FAIL");
+        return 1;
+    }
+    puts("SWCOMPAT_BROWSER_CENSUS_RETRY_SELF_TEST=PASS");
     if (!delegated_job_lease_self_test()) {
         puts("SWCOMPAT_JOB_LEASE_SELF_TEST=FAIL");
         return 1;
@@ -1261,6 +1267,34 @@ static bool cross_process_browser_host_control(HWND parent) {
     }
     return observed&&rejected&&census_rejected&&verified_census&&stopped&&code==0&&absent;
 }
+static bool browser_census_retry_control() {
+    unsigned samples = 0, pauses = 0, checks = 0;
+    auto retained = [&]() { ++checks; return true; };
+    auto pause = [&](DWORD delay) { if (delay) ++pauses; };
+    auto changing = [&]() {
+        ++samples;
+        if (samples < 3) return msaa_census_failure("WINDOW_SET_CHANGED");
+        MsaaCensus result;
+        result.complete = true;
+        result.failure = nullptr;
+        return result;
+    };
+    MsaaCensus result = msaa_browser_census_retry(changing, retained, pause);
+    if (!result.complete || samples != 3 || pauses != 2 || checks != 6) return false;
+    samples = pauses = checks = 0;
+    auto unstable = [&]() { ++samples; return msaa_census_failure("WINDOW_CHANGED"); };
+    result = msaa_browser_census_retry(unstable, retained, pause);
+    if (result.complete || samples != 4 || pauses != 3) return false;
+    samples = pauses = checks = 0;
+    auto permanent = [&]() { ++samples; return msaa_census_failure("OWNER_MISMATCH"); };
+    result = msaa_browser_census_retry(permanent, retained, pause);
+    if (result.complete || samples != 1 || pauses) return false;
+    samples = pauses = checks = 0;
+    auto lost = [&]() { return ++checks == 1; };
+    result = msaa_browser_census_retry(changing, lost, pause);
+    return !result.complete && result.failure && !std::strcmp(result.failure, "PROCESS_CHANGED") &&
+        samples == 1 && pauses == 0;
+}
 static bool browser_census_topology_control(HWND root, HWND other) {
     if (!root || !other || root == other) return false;
     BrowserCensusWalk before{root, {{root, nullptr, 1}, {other, root, 2}}};
@@ -1566,8 +1600,11 @@ static int private_root_launch(int control) {
                 census = msaa_readonly_census(before.window, owner);
                 if (module_requested && !census.complete && census.failure &&
                     !std::strcmp(census.failure,"OWNER_MISMATCH")) {
-                    census=msaa_readonly_verified_browser_census(root.hProcess,before.window,
-                        before.handles.back(),L"msedgewebview2.exe");
+                    census=msaa_browser_census_retry(
+                        [&]() { return msaa_readonly_verified_browser_census(root.hProcess, before.window,
+                            before.handles.back(), L"msedgewebview2.exe"); },
+                        [&]() { return recheck_retained_window(before, native, require_competitor, delegation); },
+                        [](DWORD delay) { Sleep(delay); });
                     verified_browser_census=census.complete;
                 }
                 if (module_requested) {

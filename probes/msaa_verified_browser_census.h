@@ -3,6 +3,7 @@
 // for a held window with verified browser descendants. No names, text, values,
 // actions, HWNDs or PIDs are returned to the host.
 #include <utility>
+#include <cstring>
 
 struct BrowserCensusWindow {
     HWND hwnd;
@@ -172,4 +173,21 @@ static MsaaCensus msaa_readonly_verified_browser_census(
     out.complete = true;
     out.failure = nullptr;
     return out;
+}
+
+// Retry only transient window topology changes. Every attempt performs a
+// complete authenticated census and must retain the same bound root.
+template<class Sample, class Retained, class Pause>
+static MsaaCensus msaa_browser_census_retry(Sample sample, Retained retained, Pause pause) {
+    constexpr DWORD delays[] = {250, 1000, 2000};
+    for (unsigned attempt = 0; ; ++attempt) {
+        if (!retained()) return msaa_census_failure("PROCESS_CHANGED");
+        MsaaCensus result = sample();
+        if (!retained()) return msaa_census_failure("PROCESS_CHANGED");
+        const bool transient = !result.complete && result.failure &&
+            (!std::strcmp(result.failure, "WINDOW_CHANGED") ||
+             !std::strcmp(result.failure, "WINDOW_SET_CHANGED"));
+        if (!transient || attempt == 3) return result;
+        pause(delays[attempt]);
+    }
 }
