@@ -1,6 +1,18 @@
 # Project handoff and linear roadmap
 
-**Last checkpoint:** 2026-12-19 UTC, browser layout Windows build correction.
+**Last checkpoint:** 2026-12-19 UTC, foreground scheduling differential under test.
+**Goal:** Run the original legitimately licensed Windows SOLIDWORKS application on Apple Silicon macOS through Wine/Wiage, Rosetta and Metal.
+**Current priority:** Nine scoped stages verified (64.3% of 14). Stage 10 remains partial. Active experiment/stage10-authentic-integrated at 818d02b13cbb4652027d4d0e1b69b709ec5599c3, after 91166d7. PR #302 remains open at c953eb8d4632d787e12e56d3b7ae515320ef204b.
+
+[50478494884](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50478494884) Windows and Ubuntu guardrails passed, including browser layout self-test. [50478422518](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50478422518) failed at genuine visibility. Mac job 155756911592: Wine layout and virtual controls PASS, identity PASS, native binding VERIFIED, lease HELD_THROUGH_FINAL_CHECK, root TIMEOUT, cleanup PREFIX_REAPED. Sparse samples NO_INTERIOR_VARIATION with SAME_FRAME and BOUND_WINDOW. Dense DISTRIBUTED twice, spatial LOCALIZED twice, browser layout LARGE and class VISIBLE_CLASS. HWND census 11 examined, 8 mapped, 0 buttons. Virtual census 3 examined, 0 buttons, CHILD_COUNT and ROLE_STATE limits. Large is clipped Win32 rectangle coverage, not proof of native rendered content.
+[50478304108](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50478304108) was the obsolete pre-fix Windows macro build failure. Commit 970c1d9 fixes it, and 91166d7 ensures header changes trigger Windows guardrails.
+Commit 818d02b adds a diagnostic CPU Canvas and foreground scheduling profile, tested by a matching x86 WebView2 control before genuine launch. It keeps the original acceptance gates. [Microsoft documents browser arguments for diagnosis](https://learn.microsoft.com/microsoft-edge/webview2/concepts/webview-features-flags) and notes elevated hosts may ignore environment flags. [Chromium defines the scheduling switches](https://chromium.googlesource.com/chromium/src/+/lkgr/content/public/common/content_switches.cc). Actual adoption by the genuine host is unverified.
+[50483998906](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50483998906) source preflight and [50483998876](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50483998876) integrated CI were queued or in progress.
+**Next action:** Check source tests, x86 foreground control and genuine native observation in 50483998876. Require verified binding, held lease and PREFIX_REAPED. Compare with CPU Canvas baseline. Review scripts/solidworks_matched_root_trial.py, scripts/netfx481_webview2_render.py and scripts/webview2_x86_control.py.
+
+Full installation NOT_VERIFIED, activation NOT_ATTEMPTED, CAD NOT_TESTED and compatibility NOT_DEMONSTRATED. Stage 11 full authentic media remains pending.
+
+**Prior checkpoint:** 2026-12-19 UTC, browser layout Windows build correction.
 **Goal:** Run the original legitimately licensed Windows SOLIDWORKS application on Apple Silicon macOS through Wine/Wiage, Rosetta and Metal.
 **Current priority:** Nine scoped stages verified (64.3% of 14). Stage 10 remains partial. Active experiment/stage10-authentic-integrated at 91166d7e044c2a70b0d1ed6c486d572b0f7a5b2e, after 970c1d9 and 8c83b31. PR #302 remains open at c953eb8d4632d787e12e56d3b7ae515320ef204b.
 
