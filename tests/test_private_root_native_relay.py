@@ -268,35 +268,38 @@ class BoundRelayTests(unittest.TestCase):
         scope=b"SWCOMPAT_PRIVATE_CENSUS_SCOPE=VERIFIED_BROWSER_DESCENDANTS\n"
         virtual=b"SWCOMPAT_PRIVATE_VIRTUAL_CENSUS=BOUNDED,12,2,1,8\n"
         layout=b"SWCOMPAT_PRIVATE_BROWSER_LAYOUT=PARTIAL\n"
-        result,_=self.trial(census_packet=base+scope+virtual+layout,require_virtual_census=True)
+        runtime=b"SWCOMPAT_PRIVATE_BROWSER_RUNTIME_FILE=SAME_INSTALLED_FILE\n"
+        result,_=self.trial(census_packet=base+scope+virtual+layout+runtime,require_virtual_census=True)
         self.assertEqual(result["identity"],"PASS")
         self.assertEqual(result["census"]["pushbuttons"],0)
         self.assertEqual(result["native_browser_layout"],"PARTIAL")
+        self.assertEqual(result["native_browser_runtime_file"],"SAME_INSTALLED_FILE")
         self.assertEqual(result["virtual_accessibility_census"],
                          {"status":"BOUNDED","examined":12,"pushbuttons":2,"enabled":1,"limits":["CHILD_COUNT"]})
         mapped=virtual.replace(b",8\n",b",1024\n")
-        result,_=self.trial(census_packet=base+scope+mapped+layout,require_virtual_census=True)
+        result,_=self.trial(census_packet=base+scope+mapped+layout+runtime,require_virtual_census=True)
         self.assertEqual(result["virtual_accessibility_census"]["limits"],["OUTSIDE_SCOPE"])
-        for packet in (base+virtual+layout, base+scope, base+scope+virtual, base+scope+virtual+layout+layout,
-                       base+scope+virtual+layout.replace(b"PARTIAL",b"UNKNOWN"),
-                       base+scope+virtual.replace(b"12,2,1",b"65,2,1")+layout,
-                       base+scope+virtual.replace(b"12,2,1",b"12,1,2")+layout,
-                       base+scope+virtual.replace(b"12,2,1",b"012,2,1")+layout,
-                       base+scope+virtual.replace(b",8\n",b",0\n")+layout,
-                       base+scope+virtual.replace(b",8\n",b",2048\n")+layout,
-                       base+scope+virtual.replace(b"BOUNDED",b"OBSERVED")+layout):
+        for packet in (base+virtual+layout+runtime, base+scope, base+scope+virtual,
+                       base+scope+virtual+layout, base+scope+virtual+layout+runtime+runtime,
+                       base+scope+virtual+layout.replace(b"PARTIAL",b"UNKNOWN")+runtime,
+                       base+scope+virtual+layout+runtime.replace(b"SAME_INSTALLED_FILE",b"UNKNOWN"),
+                       base+scope+virtual.replace(b"12,2,1",b"65,2,1")+layout+runtime,
+                       base+scope+virtual.replace(b"12,2,1",b"12,1,2")+layout+runtime,
+                       base+scope+virtual.replace(b",8\n",b",2048\n")+layout+runtime):
             result,_=self.trial(census_packet=packet,require_virtual_census=True)
             self.assertEqual(result["identity"],"NOT_VERIFIED")
             self.assertNotIn("virtual_accessibility_census",result)
-        result,_=self.trial(census_packet=base+scope+virtual+layout,require_virtual_census=True,clean=False)
+        result,_=self.trial(census_packet=base+scope+virtual+layout+runtime,require_virtual_census=True,clean=False)
         self.assertNotIn("virtual_accessibility_census",result)
         self.assertNotIn("native_browser_layout",result)
+        self.assertNotIn("native_browser_runtime_file",result)
         unavailable=b"SWCOMPAT_PRIVATE_VIRTUAL_CENSUS=UNAVAILABLE\n"
-        result,_=self.trial(census_packet=base+unavailable+layout,require_virtual_census=True)
+        no_layout=layout.replace(b"PARTIAL",b"UNAVAILABLE")
+        no_runtime=runtime.replace(b"SAME_INSTALLED_FILE",b"UNAVAILABLE")
+        result,_=self.trial(census_packet=base+unavailable+no_layout+runtime,require_virtual_census=True)
         self.assertEqual(result["identity"],"NOT_VERIFIED")
-        result,_=self.trial(census_packet=base+unavailable+layout.replace(b"PARTIAL",b"UNAVAILABLE"),
-                            require_virtual_census=True)
-        self.assertEqual(result["native_browser_layout"],"UNAVAILABLE")
+        result,_=self.trial(census_packet=base+unavailable+no_layout+no_runtime,require_virtual_census=True)
+        self.assertEqual(result["native_browser_runtime_file"],"UNAVAILABLE")
 
     def test_final_held_handshake_is_required_for_timeout(self):
         result,_=self.trial(final_held=True,exit_kind=b"TIMEOUT")

@@ -113,6 +113,13 @@ def parse_browser_layout(packet: bytes) -> str:
     return match[1].decode("ascii")
 
 
+def parse_browser_runtime_file(packet: bytes) -> str:
+    match = re.fullmatch(rb"SWCOMPAT_PRIVATE_BROWSER_RUNTIME_FILE=(SAME_INSTALLED_FILE|OTHER_FILE|MIXED|NOT_OBSERVED|REFERENCE_UNAVAILABLE|UNAVAILABLE)", packet)
+    if not match:
+        raise ValueError("Invalid browser runtime file packet")
+    return match[1].decode("ascii")
+
+
 def parse_census(packet: bytes):
     if packet == b"SWCOMPAT_PRIVATE_CENSUS=UNAVAILABLE":
         return None
@@ -371,6 +378,7 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
         census_scope = None
         virtual_census = None
         browser_layout = None
+        browser_runtime_file = None
         modules = None
         if require_census:
             census = parse_census(packet)
@@ -392,6 +400,10 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
             packet = read_line(fd, deadline)
             browser_layout = parse_browser_layout(packet)
             if browser_layout != "UNAVAILABLE" and census_scope != "VERIFIED_BROWSER_DESCENDANTS":
+                return failure("UNEXPECTED_OUTPUT")
+            packet = read_line(fd, deadline)
+            browser_runtime_file = parse_browser_runtime_file(packet)
+            if browser_runtime_file != "UNAVAILABLE" and census_scope != "VERIFIED_BROWSER_DESCENDANTS":
                 return failure("UNEXPECTED_OUTPUT")
             packet = read_line(fd, deadline)
         if require_modules:
@@ -474,6 +486,7 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
         if require_virtual_census:
             report["virtual_accessibility_census"] = virtual_census
             report["native_browser_layout"] = browser_layout
+            report["native_browser_runtime_file"] = browser_runtime_file
         if require_modules:
             report["owner_module_families"] = modules
         return report
@@ -548,6 +561,7 @@ def observe_and_finish(process: subprocess.Popen, observer: Path, wine: Path,
         report.pop("native_spatial_variation", None)
         report.pop("virtual_accessibility_census", None)
         report.pop("native_browser_layout", None)
+        report.pop("native_browser_runtime_file", None)
         report.pop("owner_module_families", None)
         report.pop("native_window_binding", None)
         report.pop("native_binding_phase", None)

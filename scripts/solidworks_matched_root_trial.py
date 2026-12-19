@@ -49,6 +49,11 @@ def virtual_census_enabled(env, bound):
     return bound and env.get("SWCOMPAT_VIRTUAL_CONTROL") == "PASS"
 
 
+def browser_runtime_file_enabled(env, virtual_enabled):
+    """Only request the optional file comparison after its Wine control."""
+    return virtual_enabled and env.get("SWCOMPAT_BROWSER_RUNTIME_CONTROL") == "PASS"
+
+
 def root_launch_environment(env, prefix):
     profile = root_render_profile(env)
     launch_env = launch_environment(env, prefix, "matched-native-dxmt")
@@ -190,10 +195,13 @@ def run(env):
             launch_env.pop(key)
     bound = env.get("SWCOMPAT_ROOT_BOUND_WINDOW") == "1"
     virtual_enabled = virtual_census_enabled(env, bound)
+    runtime_file_enabled = browser_runtime_file_enabled(env, virtual_enabled)
     launch_env.pop("SWCOMPAT_VIRTUAL_CONTROL", None)
+    launch_env.pop("SWCOMPAT_BROWSER_RUNTIME_CONTROL", None)
     launch_env.update(SWCOMPAT_SYNTHETIC_PID_MAP="1", SWCOMPAT_PRIVATE_ROOT_LAUNCH="1",
                       SWCOMPAT_ROOT_MSAA_CENSUS="1", SWCOMPAT_ROOT_MANAGER="1", SWCOMPAT_ROOT_MODULE_CENSUS="1",
-                      SWCOMPAT_ROOT_VIRTUAL_CENSUS="1" if virtual_enabled else "0")
+                      SWCOMPAT_ROOT_VIRTUAL_CENSUS="1" if virtual_enabled else "0",
+                      SWCOMPAT_ROOT_BROWSER_RUNTIME="1" if runtime_file_enabled else "0")
     delegated = env.get("SWCOMPAT_ROOT_DELEGATED_BOUND") == "1"
     if delegated:
         launch_env.update(SWCOMPAT_DELEGATED_PID_MAP="1", SWCOMPAT_PRIVATE_DELEGATED_BOUND="1")
@@ -266,6 +274,7 @@ def run(env):
                                   "dxmt_cpu_canvas_foreground": "matched-native-dxmt-cpu-canvas-foreground"}[render_profile],
         browser_render_profile_requested=render_profile,
         virtual_accessibility_control=("PASS" if virtual_enabled else "UNAVAILABLE" if bound else "NOT_REQUESTED"),
+        browser_runtime_file_control=("PASS" if runtime_file_enabled else "UNAVAILABLE" if bound else "NOT_REQUESTED"),
         macos_onscreen_pixels="NOT_VERIFIED", installation_manager_ui="NOT_VERIFIED",
         full_installation="NOT_VERIFIED", activation="NOT_ATTEMPTED",
         cad_launch="NOT_TESTED", solidworks_compatibility="NOT_DEMONSTRATED")

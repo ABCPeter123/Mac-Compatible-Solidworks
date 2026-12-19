@@ -111,6 +111,12 @@ class MatchedRootTrialTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 require_scope({k:v for k,v in env.items() if k!=key},"darwin")
 
+    def test_browser_runtime_file_requires_virtual_and_wine_control(self):
+        from scripts.solidworks_matched_root_trial import browser_runtime_file_enabled
+        self.assertTrue(browser_runtime_file_enabled({"SWCOMPAT_BROWSER_RUNTIME_CONTROL":"PASS"},True))
+        self.assertFalse(browser_runtime_file_enabled({"SWCOMPAT_BROWSER_RUNTIME_CONTROL":"PASS"},False))
+        self.assertFalse(browser_runtime_file_enabled({"SWCOMPAT_BROWSER_RUNTIME_CONTROL":"UNAVAILABLE"},True))
+
     def test_virtual_census_requires_bound_successful_control(self):
         from scripts.solidworks_matched_root_trial import virtual_census_enabled
         self.assertTrue(virtual_census_enabled({"SWCOMPAT_VIRTUAL_CONTROL":"PASS"}, True))

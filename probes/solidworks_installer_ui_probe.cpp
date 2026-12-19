@@ -266,6 +266,7 @@ static bool browser_census_retry_control();
 static const char *virtual_census_self_test();
 static const char *virtual_provider_self_test();
 static bool browser_layout_self_test();
+static bool browser_runtime_file_self_test();
 static int self_test() {
     WNDCLASSW wc = {};
     wc.lpfnWndProc = test_wndproc;
@@ -307,6 +308,11 @@ static int self_test() {
         return 1;
     }
     puts("SWCOMPAT_BROWSER_LAYOUT_SELF_TEST=PASS");
+    if (!browser_runtime_file_self_test()) {
+        puts("SWCOMPAT_BROWSER_RUNTIME_FILE_SELF_TEST=FAIL");
+        return 1;
+    }
+    puts("SWCOMPAT_BROWSER_RUNTIME_FILE_SELF_TEST=PASS");
     if (!delegated_job_lease_self_test()) {
         puts("SWCOMPAT_JOB_LEASE_SELF_TEST=FAIL");
         return 1;
@@ -1142,6 +1148,7 @@ static bool browser_child_class(HWND hwnd, bool &readable) {
         !std::wcscmp(name,L"Chrome_RenderWidgetHostHWND"));
 }
 #include "browser_layout.h"
+#include "browser_runtime_file.h"
 
 // GetWindowLongPtr can legitimately return zero; distinguish API failure.
 static bool child_visible_style(HWND child, bool &visible) {
@@ -1645,6 +1652,9 @@ static int private_root_launch(int control) {
         census_flag, 4) == 1 && census_flag[0] == L'1';
     wchar_t module_flag[4] = {};
     wchar_t virtual_flag[4] = {};
+    wchar_t runtime_flag[4] = {};
+    const bool runtime_requested = bound_mode &&
+        GetEnvironmentVariableW(L"SWCOMPAT_ROOT_BROWSER_RUNTIME", runtime_flag, 4) == 1 && runtime_flag[0] == L'1';
     const bool virtual_requested = bound_mode && manager_requested && census_requested &&
         GetEnvironmentVariableW(L"SWCOMPAT_ROOT_VIRTUAL_CENSUS", virtual_flag, 4) == 1 &&
         virtual_flag[0] == L'1';
@@ -1699,6 +1709,7 @@ static int private_root_launch(int control) {
             const char *hidden_reason = "UNAVAILABLE";
             const char *ancestor_location = "UNAVAILABLE";
             const char *layout = "UNAVAILABLE";
+            const char *runtime_file = "UNAVAILABLE";
             if (census_requested) {
                 const DWORD owner = before.identity.nodes[before.identity.count - 1].pid;
                 census = msaa_readonly_census(before.window, owner);
@@ -1713,6 +1724,8 @@ static int private_root_launch(int control) {
                     verified_browser_census=census.complete;
                     if (virtual_requested && verified_browser_census)
                         layout = browser_layout(root.hProcess, before.window, before.handles.back());
+                    if (runtime_requested && verified_browser_census)
+                        runtime_file = browser_runtime_file(root.hProcess);
                 }
                 if (module_requested) {
                     modules = owner_module_families(owner, module_complete);
@@ -1748,6 +1761,7 @@ static int private_root_launch(int control) {
                         puts(virtual_packet);
                     else puts("SWCOMPAT_PRIVATE_VIRTUAL_CENSUS=UNAVAILABLE");
                     std::printf("SWCOMPAT_PRIVATE_BROWSER_LAYOUT=%s\n", layout);
+                    std::printf("SWCOMPAT_PRIVATE_BROWSER_RUNTIME_FILE=%s\n", runtime_file);
                 }
                 if (module_requested) {
                     if (module_complete) std::printf("SWCOMPAT_PRIVATE_MODULES=%u,ROOT_BROWSER=%s,BROWSER_WINDOW=%s,HIDDEN_REASON=%s\n", modules,browser,browser_window,hidden_reason);
@@ -1889,6 +1903,11 @@ int wmain(int argc, wchar_t **argv) {
         if (!msaa_virtual_format_packet(packet, sizeof(packet), sample)) return 1;
         puts(packet);
         return 0;
+    }
+    if (argc == 2 && std::wcscmp(argv[1], L"--browser-runtime-file-self-test") == 0) {
+        const bool ok = browser_runtime_file_self_test();
+        puts(ok ? "SWCOMPAT_BROWSER_RUNTIME_FILE_SELF_TEST=PASS" : "SWCOMPAT_BROWSER_RUNTIME_FILE_SELF_TEST=FAIL");
+        return ok ? 0 : 1;
     }
     if (argc == 2 && std::wcscmp(argv[1], L"--browser-layout-self-test") == 0) {
         const bool ok = browser_layout_self_test();
