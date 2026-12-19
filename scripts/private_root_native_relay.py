@@ -188,11 +188,11 @@ def parse_modules(packet: bytes):
 
 def parse_host_family(packet: bytes) -> dict:
     match = re.fullmatch(
-        rb"SWCOMPAT_PRIVATE_HOST_FAMILY=(UNAVAILABLE|0|[1-9][0-9]{0,2}),WINDOW=(WPF|WINFORMS|QT|MFC|OTHER|UNAVAILABLE)",
+        rb"SWCOMPAT_PRIVATE_HOST_FAMILY=(UNAVAILABLE|0|[1-9][0-9]{0,2}),WINDOW=(WPF|WINFORMS|QT|MFC|OTHER|UNAVAILABLE),TOKEN=(ELEVATED|NOT_ELEVATED|UNAVAILABLE)",
         packet)
     if not match or (match[1] != b"UNAVAILABLE" and int(match[1]) > 127):
         raise ValueError("Invalid host family packet")
-    result = {"window_class": match[2].decode("ascii")}
+    result = {"window_class": match[2].decode("ascii"), "token_elevation": match[3].decode("ascii")}
     if match[1] == b"UNAVAILABLE":
         result["module_status"] = "UNAVAILABLE"
     else:

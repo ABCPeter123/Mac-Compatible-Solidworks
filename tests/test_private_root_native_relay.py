@@ -398,13 +398,14 @@ class BoundRelayTests(unittest.TestCase):
         modules=(b"SWCOMPAT_PRIVATE_MODULES=1,ROOT_BROWSER=OBSERVED,BROWSER_WINDOW=VISIBLE_CLASS,HIDDEN_REASON=NOT_APPLICABLE\n"
                  b"SWCOMPAT_PRIVATE_INITIAL_BROWSER=VISIBLE_CLASS,NOT_APPLICABLE\n"
                  b"SWCOMPAT_PRIVATE_BROWSER_ANCESTORS=NOT_APPLICABLE,NOT_APPLICABLE\n")
-        host=b"SWCOMPAT_PRIVATE_HOST_FAMILY=25,WINDOW=WINFORMS\n"
+        host=b"SWCOMPAT_PRIVATE_HOST_FAMILY=25,WINDOW=WINFORMS,TOKEN=NOT_ELEVATED\n"
         structure=b"SWCOMPAT_PRIVATE_BROWSER_STRUCTURE=OBSERVED,COUNT=3,SAME=1,MIN=1,MAX=4,STYLE=3,WIDGETS=1,ARCH=X86\n"
         result,_=self.trial(modules=modules+host+structure,require_host_family=True)
         self.assertEqual(result["identity"],"PASS")
         self.assertEqual(result["native_browser_structure"]["max_depth"],4)
         family=result["native_host_family"]
         self.assertEqual(family["window_class"],"WINFORMS")
+        self.assertEqual(family["token_elevation"],"NOT_ELEVATED")
         self.assertTrue(family["modules"]["clr"])
         self.assertTrue(family["modules"]["webview2_wpf"])
         self.assertTrue(family["modules"]["webview2_winforms"])
@@ -413,6 +414,7 @@ class BoundRelayTests(unittest.TestCase):
                        modules+host+structure.replace(b"MAX=4",b"MAX=33"),
                        modules+host.replace(b"25,",b"128,")+structure,
                        modules+host.replace(b"25,",b"025,")+structure,
+                       modules+host.replace(b"TOKEN=NOT_ELEVATED",b"TOKEN=PRIVATE")+structure,
                        modules+host.replace(b"WINFORMS",b"PRIVATE_NAME")+structure):
             result,_=self.trial(modules=packet,require_host_family=True)
             self.assertEqual(result["identity"],"NOT_VERIFIED")

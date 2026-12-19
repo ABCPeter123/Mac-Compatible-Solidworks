@@ -1187,6 +1187,7 @@ static bool browser_child_class(HWND hwnd, bool &readable) {
 #include "browser_layout.h"
 #include "browser_structure.h"
 #include "browser_runtime_file.h"
+#include "host_token_elevation.h"
 
 // GetWindowLongPtr can legitimately return zero; distinguish API failure.
 static bool child_visible_style(HWND child, bool &visible) {
@@ -1817,10 +1818,12 @@ static int private_root_launch(int control) {
                     if (host_requested) {
                         if (std::strcmp(host_window, held_host_window_family(before.window)))
                             host_window = "UNAVAILABLE";
+                        const char *token = before.handles.empty() ? "UNAVAILABLE" :
+                            host_token_elevation(before.handles.back());
                         if (module_complete)
-                            std::printf("SWCOMPAT_PRIVATE_HOST_FAMILY=%u,WINDOW=%s\n", host_flags, host_window);
+                            std::printf("SWCOMPAT_PRIVATE_HOST_FAMILY=%u,WINDOW=%s,TOKEN=%s\n", host_flags, host_window, token);
                         else
-                            std::printf("SWCOMPAT_PRIVATE_HOST_FAMILY=UNAVAILABLE,WINDOW=%s\n", host_window);
+                            std::printf("SWCOMPAT_PRIVATE_HOST_FAMILY=UNAVAILABLE,WINDOW=%s,TOKEN=%s\n", host_window, token);
                         print_browser_structure(structure);
                     }
                 }
@@ -2004,6 +2007,11 @@ int wmain(int argc, wchar_t **argv) {
     if (argc == 2 && std::wcscmp(argv[1], L"--browser-structure-self-test") == 0) {
         const bool ok = browser_structure_self_test();
         puts(ok ? "SWCOMPAT_BROWSER_STRUCTURE_SELF_TEST=PASS" : "SWCOMPAT_BROWSER_STRUCTURE_SELF_TEST=FAIL");
+        return ok ? 0 : 1;
+    }
+    if (argc == 2 && std::wcscmp(argv[1], L"--host-token-self-test") == 0) {
+        const bool ok = host_token_elevation_self_test();
+        puts(ok ? "SWCOMPAT_HOST_TOKEN_SELF_TEST=PASS" : "SWCOMPAT_HOST_TOKEN_SELF_TEST=FAIL");
         return ok ? 0 : 1;
     }
     if (argc == 2 && std::wcscmp(argv[1], L"--host-family-self-test") == 0) {
