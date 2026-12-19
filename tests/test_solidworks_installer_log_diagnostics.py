@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts import solidworks_installer_log_diagnostics as d
-from scripts.solidworks_manager_extraction import documented_web_assets
+from scripts.solidworks_manager_extraction import documented_web_assets, web_assets
 
 
 class InstallerLogDiagnosticsTests(unittest.TestCase):
@@ -30,7 +30,8 @@ class InstallerLogDiagnosticsTests(unittest.TestCase):
         self.assertEqual(result["new_summaries"], 1)
         self.assertEqual(set(result["indicators"]), {
             "ERROR_INDICATOR", "BROWSER_NAVIGATION_INDICATOR",
-            "WEB_ASSET_MISSING_INDICATOR", "FILE_OR_PATH_MISSING"})
+            "WEB_ASSET_MISSING_INDICATOR", "FILE_OR_PATH_MISSING",
+            "BROWSER_REFERENCE", "WEB_ASSET_REFERENCE"})
         self.assertNotIn("private", json.dumps(result))
         self.assertNotIn("secret", json.dumps(result))
         self.assertNotIn("ACCESS_DENIED", result["indicators"])
@@ -41,6 +42,23 @@ class InstallerLogDiagnosticsTests(unittest.TestCase):
         values = dict(st_dev=1, st_ino=2, st_size=3, st_mtime_ns=4)
         self.assertEqual(d.stamp(SimpleNamespace(**values, st_ctime_ns=5)),
                          d.stamp(SimpleNamespace(**values, st_ctime_ns=6)))
+
+    def test_detailed_logs_are_scoped_and_classified_without_names(self):
+        other = self.logs / "Other Logs"
+        other.mkdir()
+        (other / "private-old.log").write_text("ERR_ACCESS_DENIED")
+        baseline = d.snapshot(self.prefix, details=True)
+        (other / "private-new.txt").write_text(
+            "WebView2 navigation failed ERR_FILE_NOT_FOUND\nJavaScript error in private.js")
+        (other / "ignored.bin").write_text("ERR_CERT_AUTHORITY_INVALID")
+        (self.logs / "SummaryIMLog.txt").write_text("ERR_NAME_NOT_RESOLVED")
+        result = d.inspect_new(baseline, d.snapshot(self.prefix, details=True))
+        self.assertEqual(result["new_summaries"], 1)
+        self.assertIn("BROWSER_FILE_NOT_FOUND", result["indicators"])
+        self.assertIn("SCRIPT_ERROR_INDICATOR", result["indicators"])
+        self.assertNotIn("BROWSER_ACCESS_DENIED", result["indicators"])
+        self.assertNotIn("BROWSER_CERTIFICATE_FAILURE", result["indicators"])
+        self.assertNotIn("private", json.dumps(result))
 
     def test_unchanged_and_incomplete_baseline(self):
         (self.logs / "SummaryIMLog.txt").write_text("0x80070005")
@@ -98,6 +116,7 @@ class InstallerLogDiagnosticsTests(unittest.TestCase):
                    (None, ["sldim", "lang", "french", "HTML", "c.html"], False)]
         result = documented_web_assets(entries)
         self.assertEqual(result, {"status": "OBSERVED", "html": 1, "javascript": 1, "stylesheet": 1})
+        self.assertEqual(web_assets(entries, ("sldim",))["html"], 2)
         self.assertNotIn("private", json.dumps(result))
 
 
