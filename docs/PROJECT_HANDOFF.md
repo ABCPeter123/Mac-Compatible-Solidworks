@@ -1,6 +1,16 @@
 # Project handoff and linear roadmap
 
-**Last checkpoint:** 2026-12-19 UTC, bounded virtual accessibility census under test.
+**Last checkpoint:** 2026-12-19 UTC, Wine virtual accessibility control isolated from installer gates.
+**Goal:** Run the original legitimately licensed Windows SOLIDWORKS application on Apple Silicon macOS through Wine/Wiage, Rosetta and Metal.
+**Current priority:** Nine scoped stages verified (64.3% of 14). Stage 10 remains partial. Active experiment/stage10-authentic-integrated at adb157fe1c124a13924c79504ea4c19e22ce4995, one fast-forward commit after 65309c0. PR #302 remains open at c953eb8.
+
+[50441331688](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50441331688) source preflight and [50441331652](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50441331652) synthetic guardrails passed. [50441331641](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50441331641) failed before genuine launch. Windows authentication and native virtual census self-test passed. Mac 155639279105 passed earlier runtime and graphics checks but the new Wine virtual census self-test failed. The previous wrapper discarded its failure category.
+Commit adb157f adds allowlisted failure stages and resolves the test executable path. The Wine control remains bounded and the exact disposable prefix must be quiesced. If the optional virtual census control fails, the genuine trial proceeds with virtual evidence UNAVAILABLE. The original native visibility, identity, census and cleanup gates remain mandatory. No genuine outcome is claimed for 50441331641.
+[50446165199](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50446165199) source preflight, [50446165201](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50446165201) synthetic guardrails and [50446165190](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50446165190) integrated CI are in progress.
+**Next action:** Check SWCOMPAT_WINE_VIRTUAL_CENSUS_CONTROL and the genuine report. If control PASS, examine virtual_accessibility_census under the verified browser scope. Otherwise use its fixed failure category to repair the self-authored control independently. Require native variation, binding, census and PREFIX_REAPED for the genuine gate. Relevant files are probes/msaa_virtual_census.h, probes/solidworks_installer_ui_probe.cpp and scripts/solidworks_matched_root_trial.py.
+Full installation NOT_VERIFIED, activation NOT_ATTEMPTED, CAD NOT_TESTED and compatibility NOT_DEMONSTRATED. Stage 11 full authentic media remains pending.
+
+**Prior checkpoint:** 2026-12-19 UTC, bounded virtual accessibility census under test.
 **Goal:** Run the original legitimately licensed Windows SOLIDWORKS application on Apple Silicon macOS through Wine/Wiage, Rosetta and Metal.
 **Current priority:** Nine scoped stages verified (64.3% of 14). Stage 10 remains partial. Active experiment/stage10-authentic-integrated at 65309c072311a128e3280b96fdbc08f2d2be9873, one fast-forward commit after bee5c10. PR #302 remains open at c953eb8.
 
