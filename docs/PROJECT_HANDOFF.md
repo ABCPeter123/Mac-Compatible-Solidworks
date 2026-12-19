@@ -1,6 +1,17 @@
 # Project handoff and linear roadmap
 
-**Last checkpoint:** 2026-12-19 UTC, foreground scheduling differential under test.
+**Last checkpoint:** 2026-12-19 UTC, browser runtime file comparison under test.
+**Goal:** Run the original legitimately licensed Windows SOLIDWORKS application on Apple Silicon macOS through Wine/Wiage, Rosetta and Metal.
+**Current priority:** Nine scoped stages verified (64.3% of 14). Stage 10 remains partial. Active experiment/stage10-authentic-integrated at 8cbfbed598346e0184ed0dde9357b1c2eb2ff20b, after 818d02b. PR #302 remains open at c953eb8d4632d787e12e56d3b7ae515320ef204b.
+
+[50483998906](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50483998906) source preflight passed. [50483998876](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50483998876) failed at genuine visibility after matching x86 foreground control passed. Mac job 155773257761: identity PASS, native binding VERIFIED, lease HELD_THROUGH_FINAL_CHECK, root TIMEOUT and cleanup PREFIX_REAPED. Both sparse samples NO_INTERIOR_VARIATION, SAME_FRAME and BOUND_WINDOW. Dense DISTRIBUTED twice, spatial LOCALIZED twice, browser layout LARGE and class VISIBLE_CLASS. HWND census 11/8/0, virtual 3/0 with CHILD_COUNT and ROLE_STATE limits. Foreground scheduling did not establish visible UI.
+Commit 8cbfbed compares live verified browser process file IDs against files in standard installed WebView2 locations. It emits only SAME_INSTALLED_FILE, OTHER_FILE, MIXED, NOT_OBSERVED, REFERENCE_UNAVAILABLE or UNAVAILABLE. This is a point-in-time file identity comparison, not a signature or loaded-memory check. A self-authored Windows control and optional same-prefix Wine control test the file comparison. Original visibility gates remain unchanged.
+[50490187283](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50490187283) source preflight, [50490187287](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50490187287) synthetic guardrails and [50490187303](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50490187303) integrated CI were queued or in progress.
+**Next action:** Check Windows and Wine file identity controls, then inspect native_browser_runtime_file in 50490187303. Require verified binding, held lease and PREFIX_REAPED. Review probes/browser_runtime_file.h and scripts/private_root_native_relay.py.
+
+Full installation NOT_VERIFIED, activation NOT_ATTEMPTED, CAD NOT_TESTED and compatibility NOT_DEMONSTRATED. Stage 11 full authentic media remains pending.
+
+**Prior checkpoint:** 2026-12-19 UTC, foreground scheduling differential under test.
 **Goal:** Run the original legitimately licensed Windows SOLIDWORKS application on Apple Silicon macOS through Wine/Wiage, Rosetta and Metal.
 **Current priority:** Nine scoped stages verified (64.3% of 14). Stage 10 remains partial. Active experiment/stage10-authentic-integrated at 818d02b13cbb4652027d4d0e1b69b709ec5599c3, after 91166d7. PR #302 remains open at c953eb8d4632d787e12e56d3b7ae515320ef204b.
 
