@@ -81,7 +81,7 @@ static const char *browser_layout(HANDLE root, HWND bound, HANDLE owner,
         const LONGLONG covered = cw > 0 && ch > 0 ? cw * ch : 0;
         const unsigned rank = covered == 0 ? 1 : covered * 100 < area * 5 ? 2 :
                               covered * 2 < area ? 3 : 4;
-        best = std::max(best, rank);
+        best = (std::max)(best, rank);
     }
     BrowserChildScan final_scan;
     EnumChildWindows(bound, collect_browser_children, reinterpret_cast<LPARAM>(&final_scan));
