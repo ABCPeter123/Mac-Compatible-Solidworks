@@ -63,7 +63,7 @@ jobs:
           $vcvars = Join-Path $vs "VC/Auxiliary/Build/vcvars64.bat"
           $cmd = "@echo off`r`ncall `"$vcvars`"`r`ncl /nologo /W4 /O2 /DSWCOMPAT_WEBVIEW2 /Fe:build\ci-tools\webview2_win32_launch.exe probes\netfx481_win32_launch.c`r`nexit /b %errorlevel%`r`n"
           Set-Content -LiteralPath build/compile-control.cmd -Value $cmd -Encoding ascii
-          & cmd.exe /d /c build/compile-control.cmd
+          & cmd.exe /d /c "build\compile-control.cmd"
           if ($LASTEXITCODE -ne 0) { throw "Launcher build failed" }
           $self = & build/ci-tools/webview2_win32_launch.exe --selftest-3010
           if ($LASTEXITCODE -ne 0 -or $self -notcontains 'SWCOMPAT_WIN32_SETUP_EXIT_HEX=00000BC2') { throw "Launcher self test failed" }
