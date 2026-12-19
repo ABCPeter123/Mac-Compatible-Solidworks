@@ -1,7 +1,7 @@
 import json
-import os
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -36,6 +36,11 @@ class InstallerLogDiagnosticsTests(unittest.TestCase):
         self.assertNotIn("ACCESS_DENIED", result["indicators"])
         old.write_text("WebView2 initialization failed 0x80040154\nchanged")
         self.assertEqual(d.inspect_new(baseline, d.snapshot(self.prefix))["new_summaries"], 2)
+
+    def test_stamp_ignores_windows_ctime_disagreement(self):
+        values = dict(st_dev=1, st_ino=2, st_size=3, st_mtime_ns=4)
+        self.assertEqual(d.stamp(SimpleNamespace(**values, st_ctime_ns=5)),
+                         d.stamp(SimpleNamespace(**values, st_ctime_ns=6)))
 
     def test_unchanged_and_incomplete_baseline(self):
         (self.logs / "SummaryIMLog.txt").write_text("0x80070005")
