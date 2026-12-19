@@ -8,8 +8,10 @@ struct SwcompatMfcHost {
     HWND parent = nullptr;
 
     const char *create_frame() {
+        LPCTSTR name = AfxRegisterWndClass(CS_HREDRAW | CS_VREDRAW);
+        if (!name) return "FRAME_CLASS";
         frame = new CFrameWnd;
-        if (!frame->Create(nullptr, L"WebView2 local synthetic render",
+        if (!frame->Create(name, L"WebView2 local synthetic render",
                 WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CRect(0, 0, 640, 480)))
             return "FRAME";
         window = frame->GetSafeHwnd();
@@ -25,9 +27,10 @@ struct SwcompatMfcHost {
                 client, frame, 1001)) return "CHILD";
         parent = child.GetSafeHwnd();
         wchar_t a[128] = {}, b[128] = {};
-        if (!parent || !GetClassNameW(window, a, 128) || !GetClassNameW(parent, b, 128) ||
-                std::wcsncmp(a, L"Afx:", 4) || std::wcsncmp(b, L"Afx:", 4))
-            return "CLASS";
+        if (!parent || !GetClassNameW(window, a, 128) || !GetClassNameW(parent, b, 128))
+            return "CLASS_READ";
+        if (std::wcsncmp(a, L"Afx:", 4)) return "FRAME_CLASS";
+        if (std::wcsncmp(b, L"Afx:", 4)) return "CHILD_CLASS";
         return nullptr;
     }
 

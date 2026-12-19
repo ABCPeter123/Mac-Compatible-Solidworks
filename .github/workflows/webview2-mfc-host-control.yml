@@ -146,7 +146,7 @@ jobs:
               exe = Path(f"build/ci-tools/{arch}/mfc/webview2_render_probe.exe").resolve()
               result = subprocess.run([os.environ["SWCOMPAT_WINE"], str(exe), "--mfc-host-self-test"],
                                       env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60)
-              allowed = {b"INIT", b"COM", b"FRAME", b"SIZE", b"CLIENT", b"CHILD", b"CLASS", b"PASS"}
+              allowed = {b"INIT", b"COM", b"FRAME", b"SIZE", b"CLIENT", b"CHILD", b"CLASS_READ", b"FRAME_CLASS", b"CHILD_CLASS", b"PASS"}
               markers = [line.split(b"=", 1)[1] for line in result.stdout.splitlines()
                          if line.startswith(b"SWCOMPAT_MFC_HOST_CONTROL=")]
               stage = markers[0] if len(markers) == 1 and markers[0] in allowed else b"UNAVAILABLE"
