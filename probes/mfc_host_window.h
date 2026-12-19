@@ -4,6 +4,9 @@
 struct SwcompatMfcHost {
     CFrameWnd *frame = nullptr;
     CWnd child;
+#ifdef SWCOMPAT_NESTED_HOST
+    CWnd middle;
+#endif
     HWND window = nullptr;
     HWND parent = nullptr;
 
@@ -22,9 +25,21 @@ struct SwcompatMfcHost {
         RECT client = {};
         if (!GetClientRect(window, &client)) return "CLIENT";
         LPCTSTR name = AfxRegisterWndClass(CS_HREDRAW | CS_VREDRAW);
-        if (!name || !child.CreateEx(0, name, L"",
+        if (!name) return "CHILD";
+        CWnd *container = frame;
+#ifdef SWCOMPAT_NESTED_HOST
+        DWORD extended = 0;
+#ifdef SWCOMPAT_TRANSPARENT_HOST
+        extended = WS_EX_TRANSPARENT;
+#endif
+        if (!middle.CreateEx(extended, name, L"",
                 WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
-                client, frame, 1001)) return "CHILD";
+                client, frame, 1002) || !GetClientRect(middle.GetSafeHwnd(), &client)) return "CHILD";
+        container = &middle;
+#endif
+        if (!child.CreateEx(0, name, L"",
+                WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+                client, container, 1001)) return "CHILD";
         parent = child.GetSafeHwnd();
         wchar_t a[128] = {}, b[128] = {};
         if (!parent || !GetClassNameW(window, a, 128) || !GetClassNameW(parent, b, 128))

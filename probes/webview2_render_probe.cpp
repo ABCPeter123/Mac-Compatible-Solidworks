@@ -27,6 +27,7 @@
 // Console MFC host for the synthetic WebView2 comparison only.
 static CWinApp swcompat_mfc_app;
 #include "mfc_host_window.h"
+#include "synthetic_browser_shape.h"
 #endif
 
 using Microsoft::WRL::Callback;
@@ -684,6 +685,9 @@ int main(int argc, char **argv) {
         return fail("SCRIPT_DOM", FAILED(result->script_hr) ? result->script_hr : E_FAIL);
 
     if(native_trial){
+#ifdef SWCOMPAT_MFC_HOST
+        synthetic_browser_shape(window);
+#endif
         record_topology(window);
         // Arm the scheduler before the independent 20-second capture window,
         // instead of taking a screenshot before requesting any animation.

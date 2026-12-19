@@ -7,8 +7,8 @@ import os
 from pathlib import Path
 
 REPO = "ABCPeter123/Mac-Compatible-Solidworks"
-REF = "refs/heads/experiment/stage10-mfc-host-control"
-SAMPLES = tuple(f"{arch}-{host}" for arch in ("x86", "x64") for host in ("direct", "child", "mfc"))
+REF = "refs/heads/experiment/stage10-x86-nested-host"
+SAMPLES = ("x86-mfc", "x86-nested", "x86-transparent")
 
 
 def restart_report(initial, *, confirmed, eligible, quiesce, boot, probe, live_ready):

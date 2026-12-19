@@ -1,0 +1,303 @@
+name: Nested x86 MFC WebView2 host controls
+on:
+  push:
+    branches: [experiment/stage10-x86-nested-host]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: nested-host-control-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  compile:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify SDK and compile native and static MFC hosts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path build/ci-tools | Out-Null
+          curl.exe --fail --location --retry 3 --output build/sdk.zip "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.4314.35/microsoft.web.webview2.1.0.4314.35.nupkg"
+          if ($LASTEXITCODE -ne 0) { throw "SDK download failed" }
+          if ((Get-FileHash build/sdk.zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne "90778deb1b77e36292828b4b5833c9255c27533f40e0ddd55891ae718944edc4") { throw "SDK digest mismatch" }
+          Expand-Archive -LiteralPath build/sdk.zip -DestinationPath build/sdk -Force
+          $sdk = (Resolve-Path build/sdk/build/native/include).Path
+          foreach ($arch in @("x86", "x64")) {
+            $platform = if ($arch -eq "x86") { "Win32" } else { "x64" }
+            cmake -S probes/webview2 -B "build/native-$arch" -G "Visual Studio 18 2026" -A $platform "-DWEBVIEW2_SDK_INCLUDE=$sdk" "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded"
+            if ($LASTEXITCODE -ne 0) { throw "Native configure failed" }
+            cmake --build "build/native-$arch" --config Release --target webview2_render_probe webview2_child_render_probe webview2_controller_probe --parallel 2
+            if ($LASTEXITCODE -ne 0) { throw "Native build failed" }
+            cmake -S probes/webview2_mfc -B "build/mfc-$arch" -G "Visual Studio 18 2026" -A $platform "-DWEBVIEW2_SDK_INCLUDE=$sdk"
+            if ($LASTEXITCODE -ne 0) { throw "MFC configure failed" }
+            cmake --build "build/mfc-$arch" --config Release --target webview2_mfc_render_probe webview2_mfc_nested_render_probe webview2_mfc_transparent_render_probe --parallel 2
+            if ($LASTEXITCODE -ne 0) { throw "MFC build failed" }
+            & "build/mfc-$arch/Release/webview2_mfc_render_probe.exe" --mfc-host-self-test
+            if ($LASTEXITCODE -ne 0) { throw "Native Windows MFC host self test failed" }
+            foreach ($hostName in @("mfc", "nested", "transparent")) {
+              $dir = "build/ci-tools/$arch/$hostName"
+              New-Item -ItemType Directory -Force -Path $dir | Out-Null
+              $source = switch ($hostName) {
+                "mfc" { "build/mfc-$arch/Release/webview2_mfc_render_probe.exe" }
+                "nested" { "build/mfc-$arch/Release/webview2_mfc_nested_render_probe.exe" }
+                "transparent" { "build/mfc-$arch/Release/webview2_mfc_transparent_render_probe.exe" }
+              }
+              & $source --mfc-host-self-test
+              if ($LASTEXITCODE -ne 0) { throw "MFC variant self test failed" }
+              Copy-Item $source "$dir/webview2_render_probe.exe"
+            }
+          }
+          Copy-Item build/native-x64/Release/webview2_controller_probe.exe build/ci-tools/webview2_controller_probe.exe
+      - name: Verify Microsoft runtime and compile full exit launcher
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          curl.exe --fail --location --retry 3 --max-time 360 --output build/MicrosoftEdgeWebView2RuntimeInstallerX64.exe "https://go.microsoft.com/fwlink/?linkid=2124701"
+          if ($LASTEXITCODE -ne 0) { throw "Runtime download failed" }
+          $file = Get-Item build/MicrosoftEdgeWebView2RuntimeInstallerX64.exe
+          if ($file.Length -lt 8388608 -or $file.Length -gt 471859200) { throw "Runtime size invalid" }
+          $sig = Get-AuthenticodeSignature -LiteralPath $file.FullName
+          if ($sig.Status -ne [System.Management.Automation.SignatureStatus]::Valid -or $null -eq $sig.SignerCertificate -or $sig.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') { throw "Runtime signature invalid" }
+          (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant() | Set-Content -NoNewline -Encoding ascii build/ci-tools/evergreen-installer.sha256
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio/Installer/vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw "MSVC tools missing" }
+          $vcvars = Join-Path $vs "VC/Auxiliary/Build/vcvars64.bat"
+          $cmd = "@echo off`r`ncall `"$vcvars`"`r`ncl /nologo /W4 /O2 /DSWCOMPAT_WEBVIEW2 /Fe:build\ci-tools\webview2_win32_launch.exe probes\netfx481_win32_launch.c`r`nexit /b %errorlevel%`r`n"
+          Set-Content -LiteralPath build/compile-control.cmd -Value $cmd -Encoding ascii
+          & cmd.exe /d /c "build\compile-control.cmd"
+          if ($LASTEXITCODE -ne 0) { throw "Launcher build failed" }
+          $self = & build/ci-tools/webview2_win32_launch.exe --selftest-3010
+          if ($LASTEXITCODE -ne 0 -or $self -notcontains 'SWCOMPAT_WIN32_SETUP_EXIT_HEX=00000BC2') { throw "Launcher self test failed" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mfc-host-self-authored-controls
+          path: build/ci-tools/
+          if-no-files-found: error
+          retention-days: 1
+      - name: Remove downloaded media
+        if: always()
+        shell: pwsh
+        run: Remove-Item -LiteralPath build/MicrosoftEdgeWebView2RuntimeInstallerX64.exe,build/sdk.zip -ErrorAction SilentlyContinue
+  mac:
+    needs: compile
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: mfc-host-self-authored-controls
+          path: build/ci-tools
+      - name: Test public restart gates
+        run: |
+          python3 -m unittest discover -s tests -p test_webview2_mfc_host_restart.py
+          python3 -m unittest discover -s tests -p test_webview2_synthetic_shape.py
+      - name: Prepare self-authored controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp build/ci-tools/webview2_controller_probe.exe build/
+          cp build/ci-tools/webview2_win32_launch.exe build/
+          cp build/ci-tools/evergreen-installer.sha256 build/
+      - name: Authenticate same pinned Wiage as IPD
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          ARCHIVE="$RUNNER_TEMP/wiage-11.13-runtime.tar.gz"
+          curl --fail --location --retry 3 --max-time 600 --output "$ARCHIVE" \
+            "https://github.com/dttdrv/mage/releases/download/preview-2026-08-02/wiage-runtime.tar.gz"
+          printf '%s  %s\n' d0cea7ff492dd3801dfa26a2a7d5ed1331e60f65929318d17301a3ce9cbba56c "$ARCHIVE" | shasum -a 256 -c -
+          python3 -m scripts.wine_engine_archive --archive "$ARCHIVE"
+          mkdir -p "$RUNNER_TEMP/msxml3-wine-build"
+          COPYFILE_DISABLE=1 tar --exclude='._*' --exclude='*/._*' -xzf "$ARCHIVE" -C "$RUNNER_TEMP/msxml3-wine-build"
+          WINE_BIN="$RUNNER_TEMP/msxml3-wine-build/wiage/bin/wine"
+          test -x "$WINE_BIN"
+          test -x "$RUNNER_TEMP/msxml3-wine-build/wiage/bin/wineserver"
+          echo "SWCOMPAT_WINE=$WINE_BIN" >> "$GITHUB_ENV"
+          echo "WINEMSYNC=1" >> "$GITHUB_ENV"
+          echo "MAGE_BACKGROUND_EXE=rundll32.exe:services.exe:explorer.exe:conhost.exe" >> "$GITHUB_ENV"
+      - name: Initialize fresh disposable prefix with same engine and Win11 profile
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Same reserved runner-local name as the existing strict launcher.
+          # No .NET package, msxml3 verb, IPD payload or private media is applied.
+          PREFIX="$RUNNER_TEMP/netfx40-msxml3-prefix"
+          test ! -e "$PREFIX"
+          python3 -m swcompat --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" --logs-dir "$RUNNER_TEMP/wiage-webview-logs" init --timeout 120 --skip-bootstrap-mono-gecko
+          touch "$PREFIX/.swcompat-netfx481-disposable"
+          python3 -m scripts.netfx40_prefix_readiness --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" --output build/wiage-webview-prefix.json --agree-disposable-prefix
+          python3 -m swcompat --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" --logs-dir "$RUNNER_TEMP/wiage-webview-logs" set-winver win11
+          touch "$PREFIX/.swcompat-webview2-disposable"
+      - name: Check MFC frame and child on Wine before graphics setup
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, subprocess
+          from pathlib import Path
+          prefix = Path(os.environ["RUNNER_TEMP"]).resolve() / "netfx40-msxml3-prefix"
+          env = {**os.environ, "WINEPREFIX": str(prefix), "WINEARCH": "win64", "WINEDEBUG": "-all"}
+          env.pop("WINEDLLOVERRIDES", None)
+          for host in ("mfc", "nested", "transparent"):
+              exe = Path(f"build/ci-tools/x86/{host}/webview2_render_probe.exe").resolve()
+              result = subprocess.run([os.environ["SWCOMPAT_WINE"], str(exe), "--mfc-host-self-test"],
+                                      env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=60)
+              allowed = {b"INIT", b"COM", b"FRAME", b"SIZE", b"CLIENT", b"CHILD", b"CLASS_READ", b"FRAME_CLASS", b"CHILD_CLASS", b"PASS"}
+              markers = [line.split(b"=", 1)[1] for line in result.stdout.splitlines()
+                         if line.startswith(b"SWCOMPAT_MFC_HOST_CONTROL=")]
+              stage = markers[0] if len(markers) == 1 and markers[0] in allowed else b"UNAVAILABLE"
+              print("MFC host self test", host, stage.decode("ascii"))
+              if result.returncode != 0 or stage != b"PASS":
+                  raise SystemExit(1)
+          PY
+      - name: Fetch matching official Microsoft runtime and SDK loader
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --max-time 360 --output build/MicrosoftEdgeWebView2RuntimeInstallerX64.exe 'https://go.microsoft.com/fwlink/?linkid=2124701'
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib
+          p = Path("build/MicrosoftEdgeWebView2RuntimeInstallerX64.exe")
+          assert hashlib.file_digest(p.open("rb"), "sha256").hexdigest() == Path("build/evergreen-installer.sha256").read_text().strip()
+          PY
+          curl --fail --location --retry 3 --max-time 120 --output build/sdk.zip 'https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.4314.35/microsoft.web.webview2.1.0.4314.35.nupkg'
+          printf '%s  %s\n' 90778deb1b77e36292828b4b5833c9255c27533f40e0ddd55891ae718944edc4 build/sdk.zip | shasum -a 256 -c -
+          unzip -p build/sdk.zip runtimes/win-x64/native/WebView2Loader.dll > build/WebView2Loader.dll
+          printf '%s  %s\n' d3fce90bdeecb08596e377dea6a316354dd8949e32ff09b89d51be00c14e21b6 build/WebView2Loader.dll | shasum -a 256 -c -
+      - name: Observe actual Windows setup exit and browser readiness without CLR servicing
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m scripts.webview2_runtime_trial --wine "$SWCOMPAT_WINE" --prefix "$RUNNER_TEMP/netfx40-msxml3-prefix" \
+            --installer build/MicrosoftEdgeWebView2RuntimeInstallerX64.exe --sha256-file build/evergreen-installer.sha256 \
+            --probe build/webview2_controller_probe.exe --output build/wiage-webview-runtime.json \
+            --timeout-seconds 360 --agree-disposable-prefix --experiment-full-win32-exit build/webview2_win32_launch.exe
+          python3 -m scripts.solidworks_runtime_gate --input build/wiage-webview-runtime.json
+          echo "Fresh Wine control only; no native CLR or SOLIDWORKS compatibility established."
+      - name: Recheck browser after clean restart (strict operational gate)
+        shell: bash
+        run: |
+          set -euo pipefail
+          PREFIX="$RUNNER_TEMP/netfx40-msxml3-prefix"
+          python3 -m scripts.netfx481_webview2_restart_gate --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" \
+            --probe build/webview2_controller_probe.exe --initial build/wiage-webview-runtime.json --output build/wiage-webview-default-restart.json
+      - name: Build experimental DirectComposition surface and validated window bridge
+        shell: bash
+        env:
+          SWCOMPAT_BUILD_DCOMP_SURFACE: "1"
+          SWCOMPAT_BUILD_CHILD_TRANSFER: "1"
+        run: bash scripts/build_wiage_dxmt_bridge.sh
+      - name: Verify matched frame authorization components and prefix copy before restart
+        shell: bash
+        run: |
+          set -euo pipefail
+          engine="$RUNNER_TEMP/msxml3-wine-build/wiage"
+          build="$RUNNER_TEMP/wiage-dxmt-build"
+          prefix="$RUNNER_TEMP/netfx40-msxml3-prefix"
+          cmp "$build/server/wineserver" "$engine/bin/wineserver"
+          cmp "$build/dlls/win32u/win32u.so" "$engine/lib/wine/x86_64-unix/win32u.so"
+          cmp "$build/dlls/winemac.drv/winemac.so" "$engine/lib/wine/x86_64-unix/winemac.so"
+          cmp "$build/dlls/dcomp/x86_64-windows/dcomp.dll" "$engine/lib/wine/x86_64-windows/dcomp.dll"
+          test ! -L "$prefix/drive_c/windows/system32/dcomp.dll"
+          cmp "$build/dlls/dcomp/x86_64-windows/dcomp.dll" "$prefix/drive_c/windows/system32/dcomp.dll"
+          for component in bin/wineserver lib/wine/x86_64-unix/win32u.so lib/wine/x86_64-unix/winemac.so lib/wine/x86_64-windows/dcomp.dll; do
+            test -f "$engine/$component.swcompat-original"
+          done
+          echo "Matched native Wine component bytes and browser prefix copy: PASS"
+      - name: Install authenticated DXMT and source-built public composition factory
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SWCOMPAT_DXMT_DEVELOPMENT: '1'
+        run: |
+          set -euo pipefail
+          gh api repos/3Shain/dxmt/actions/artifacts/14899531741/zip > "$RUNNER_TEMP/dxmt-dev.zip"
+          printf '%s  %s\n' a2414712c02a77b990e1a2fc998d6520e4b35c0015fd8e717c24eeef279bfa1a "$RUNNER_TEMP/dxmt-dev.zip" | shasum -a 256 -c -
+          python3 -m scripts.dxmt_macos_trial
+          bash scripts/build_dxmt_iosurface_bridge.sh
+          bash scripts/build_dxmt_composition_factory.sh
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from scripts.netfx481_trial import wineboot_restart
+          wine = Path(os.environ["SWCOMPAT_WINE"])
+          prefix = Path(os.environ["RUNNER_TEMP"]).resolve()/"netfx40-msxml3-prefix"
+          if wineboot_restart(wine, prefix) != "COMPLETED":
+              raise SystemExit("Source-built DXGI factory restart failed")
+          PY
+      - name: Build native synthetic pixel observer
+        shell: bash
+        run: xcrun swiftc -parse-as-library probes/metal_window_capture.swift -o build/metal_window_capture
+      - name: Compare direct, child and MFC hosts on the same DXMT prefix
+        shell: bash
+        run: |
+          set -euo pipefail
+          prefix="$RUNNER_TEMP/netfx40-msxml3-prefix"
+          for arch in x86; do
+            for host in mfc nested transparent; do
+              name="$arch-$host"
+              dir="build/ci-tools/$arch/$host"
+              unzip -p build/sdk.zip "runtimes/win-$arch/native/WebView2Loader.dll" > "$dir/WebView2Loader.dll"
+              python3 -m scripts.webview2_mfc_host_restart --sample "$name"
+              if python3 -m scripts.netfx481_webview2_render --wine "$SWCOMPAT_WINE" --prefix "$prefix" \
+                --probe "$dir/webview2_render_probe.exe" --runtime build/wiage-webview-runtime.json \
+                --restart "build/$name-restart.json" --output "build/$name-render.json" \
+                --synthetic-dxmt-profile dxmt_cpu_canvas_foreground --native-capture build/metal_window_capture; then
+                echo "$name native compositor control passed"
+              else
+                echo "$name native compositor control failed"
+              fi
+              test -s "build/$name-render.json"
+            done
+          done
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          results = {}
+          for arch in ("x86",):
+              for host in ("mfc", "nested", "transparent"):
+                  name = f"{arch}-{host}"
+                  report = json.loads(Path(f"build/{name}-render.json").read_text())
+                  results[name] = {key: report.get(key) for key in (
+                      "controller_and_dom", "native_window_pixels", "request_animation_frame",
+                      "stage9_native_compositor", "synthetic_host_shape")}
+          print("Synthetic host comparison", json.dumps(results, sort_keys=True))
+          Path("build/host-comparison.json").write_text(json.dumps(results, sort_keys=True) + "\n")
+          if not all(r["stage9_native_compositor"] == "PASS" and
+                     (r["synthetic_host_shape"] or {}).get("status") == "OBSERVED" for r in results.values()):
+              raise SystemExit(1)
+          PY
+      - name: Quiesce disposable prefix and remove downloads
+        if: always()
+        shell: bash
+        run: |
+          if [[ -n "${SWCOMPAT_WINE:-}" && -d "$RUNNER_TEMP/netfx40-msxml3-prefix" ]]; then
+            python3 - <<'PY'
+          import os
+          from pathlib import Path
+          from scripts.pinned_prefix_cleanup import quiesce_pinned_clr_prefix
+          p = Path(os.environ["RUNNER_TEMP"]).resolve() / "netfx40-msxml3-prefix"
+          if not quiesce_pinned_clr_prefix(Path(os.environ["SWCOMPAT_WINE"]), p):
+              raise SystemExit("Prefix cleanup unverified")
+          PY
+          fi
+          rm -f -- build/MicrosoftEdgeWebView2RuntimeInstallerX64.exe build/sdk.zip build/WebView2Loader.dll
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mfc-host-sanitized-reports
+          path: |
+            build/*-restart.json
+            build/*-render.json
+            build/host-comparison.json
+          if-no-files-found: warn
+          retention-days: 3

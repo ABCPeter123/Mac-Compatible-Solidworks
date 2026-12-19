@@ -38,8 +38,8 @@ class HostRestartTests(unittest.TestCase):
         self.assertFalse(self.execute(live=False)[0]["operational_ready"])
 
     def test_sample_names_are_bounded(self):
-        self.assertEqual(len(SAMPLES), 6)
-        self.assertEqual(len(set(SAMPLES)), 6)
+        self.assertEqual(len(SAMPLES), 3)
+        self.assertEqual(len(set(SAMPLES)), 3)
 
 
 if __name__ == "__main__":

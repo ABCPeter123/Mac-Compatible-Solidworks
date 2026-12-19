@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 
+from scripts.webview2_synthetic_shape import parse_synthetic_shape
 from scripts.netfx481_trial import validate_prefix, wineboot_restart
 from scripts.netfx40_legacy import _terminate_private_setup_wineserver
 from scripts.netfx481_webview2_restart_gate import operational
@@ -446,6 +447,9 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
                 screenshot = stream.read(render.MAX_PNG_BYTES + 1)
         log = raw.decode("utf-8-sig", errors="replace")
         result = measure(log, code, screenshot, runtime, restart=restart)
+        shape = parse_synthetic_shape(log)
+        if shape is not None:
+            result["synthetic_host_shape"] = shape
         # Fixed markers only; no browser output, content, paths or screenshots.
         allowed = {"POSITION": {"PASS","FAIL"}, "FOCUS": {"PASS","FAIL"},
                    "HWND": {"VISIBLE","HIDDEN"}, "FOREGROUND": {"YES","NO"},
