@@ -1,6 +1,16 @@
 # Project handoff and linear roadmap
 
-**Last checkpoint:** 2026-12-19 UTC, virtual census limit classification under test.
+**Last checkpoint:** 2026-12-19 UTC, verified-window mapping scope under test.
+**Goal:** Run the original legitimately licensed Windows SOLIDWORKS application on Apple Silicon macOS through Wine/Wiage, Rosetta and Metal.
+**Current priority:** Nine scoped stages verified (64.3% of 14). Stage 10 remains partial. Active experiment/stage10-authentic-integrated at 35ff8fb08c61a7365737f2e11e3fd385aad69e8e, one fast-forward commit after 73fc950. PR #302 remains open at c953eb8.
+
+[50457030216](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50457030216) source preflight and [50457030209](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50457030209) synthetic guardrails passed. [50457030210](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50457030210) completed FAILURE. POSIX 155687808215 and Windows 155688044667 passed. Mac 155689032399 passed the Wine provider control. Genuine identity PASS, native binding VERIFIED, job lease HELD_THROUGH_FINAL_CHECK, root TIMEOUT and cleanup PREFIX_REAPED. Native samples NO_INTERIOR_VARIATION with SAME_FRAME and BOUND_WINDOW, dense samples DISTRIBUTED twice. HWND census OBSERVED, 10 examined, 7 mapped and 0 pushbuttons. Virtual census BOUNDED, 0 examined and MAPPING limit. Browser host HIDDEN_CLASS / MIXED / INTERMEDIATE. No UI or installation verified.
+Commit 35ff8fb permits virtual objects to map to another live HWND in the already verified browser tree. It rejects mappings outside that tree and distinguishes INTERFACE, NO_WINDOW and OUTSIDE_SCOPE. Added a self-authored mapping scope control. Original visibility, identity, census and cleanup gates remain unchanged.
+[50461891211](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50461891211) source preflight, [50461891212](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50461891212) synthetic guardrails and [50461891418](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50461891418) integrated CI are queued or in progress.
+**Next action:** Check mapping scope control and genuine virtual_accessibility_census limits. Only verified live HWND mappings may be traversed. If NO_WINDOW or INTERFACE persists, inspect the provider path. Require verified binding and PREFIX_REAPED. Relevant files are probes/msaa_virtual_census.h and probes/msaa_verified_browser_census.h.
+Full installation NOT_VERIFIED, activation NOT_ATTEMPTED, CAD NOT_TESTED and compatibility NOT_DEMONSTRATED. Stage 11 full authentic media remains pending.
+
+**Prior checkpoint:** 2026-12-19 UTC, virtual census limit classification under test.
 **Goal:** Run the original legitimately licensed Windows SOLIDWORKS application on Apple Silicon macOS through Wine/Wiage, Rosetta and Metal.
 **Current priority:** Nine scoped stages verified (64.3% of 14). Stage 10 remains partial. Active experiment/stage10-authentic-integrated at 73fc95000eb63420656814c7585a1f4948822110, one fast-forward commit after f38a6e4. PR #302 remains open at c953eb8.
 
