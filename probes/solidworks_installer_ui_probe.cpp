@@ -264,6 +264,7 @@ static LRESULT CALLBACK test_wndproc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
 
 static bool browser_census_retry_control();
 static const char *virtual_census_self_test();
+static const char *virtual_provider_self_test();
 static int self_test() {
     WNDCLASSW wc = {};
     wc.lpfnWndProc = test_wndproc;
@@ -295,6 +296,11 @@ static int self_test() {
         return 1;
     }
     puts("SWCOMPAT_VIRTUAL_CENSUS_SELF_TEST=PASS");
+    if (std::strcmp(virtual_provider_self_test(), "PASS")) {
+        puts("SWCOMPAT_VIRTUAL_PROVIDER_SELF_TEST=FAIL");
+        return 1;
+    }
+    puts("SWCOMPAT_VIRTUAL_PROVIDER_SELF_TEST=PASS");
     if (!delegated_job_lease_self_test()) {
         puts("SWCOMPAT_JOB_LEASE_SELF_TEST=FAIL");
         return 1;
@@ -1036,6 +1042,29 @@ static const char *browser_descendant_snapshot(HANDLE root, const wchar_t *famil
 }
 
 #include "msaa_verified_browser_census.h"
+#include "msaa_virtual_fixture.h"
+
+// Exercise the real AccessibleChildren API with a known in-process provider.
+// The standard list control can expose different children under Wine.
+static const char *virtual_provider_self_test() {
+    if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return "COM_INIT";
+    HWND window = CreateWindowW(L"STATIC", L"Self-authored provider control", WS_OVERLAPPEDWINDOW,
+        0, 0, 200, 150, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    const char *stage = window ? "PASS" : "WINDOW_CREATE";
+    VirtualCensusFixture *fixture = window ? new (std::nothrow) VirtualCensusFixture : nullptr;
+    if (window && !fixture) stage = "PROVIDER_CREATE";
+    if (fixture) {
+        MsaaVirtualCensus result;
+        result.deadline = GetTickCount64() + 1500;
+        msaa_virtual_walk(fixture, window, result);
+        if (!result.observed || result.bounded || result.examined != 2) stage = "ENUMERATION";
+        else if (result.pushbuttons != 1 || result.enabled != 0) stage = "ROLE_STATE";
+        fixture->Release();
+    }
+    if (window) DestroyWindow(window);
+    CoUninitialize();
+    return stage;
+}
 
 // A self-authored list and button validate the read-only accessibility path.
 static const char *virtual_census_self_test() {
@@ -1838,6 +1867,13 @@ int wmain(int argc, wchar_t **argv) {
         return private_root_launch(14);
     if (argc == 3 && std::wcscmp(argv[1],L"--browser-host-child-fixture")==0)
         return browser_host_child_fixture(argv[2]);
+    if (argc == 2 && std::wcscmp(argv[1],L"--virtual-provider-self-test")==0) {
+        const char *stage = virtual_provider_self_test();
+        const bool ok = !std::strcmp(stage, "PASS");
+        std::printf("SWCOMPAT_VIRTUAL_PROVIDER_CONTROL=%s\n", stage);
+        puts(ok ? "SWCOMPAT_VIRTUAL_PROVIDER_SELF_TEST=PASS" : "SWCOMPAT_VIRTUAL_PROVIDER_SELF_TEST=FAIL");
+        return ok ? 0 : 1;
+    }
     if (argc == 2 && std::wcscmp(argv[1],L"--virtual-census-self-test")==0) {
         const char *stage = virtual_census_self_test();
         const bool ok = !std::strcmp(stage, "PASS");

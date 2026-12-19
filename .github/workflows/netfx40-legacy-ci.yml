@@ -2837,17 +2837,17 @@ jobs:
           passed = False
           try:
               result = subprocess.run([str(wine), str(Path("build/solidworks_installer_ui_probe.exe").resolve()),
-                                       "--virtual-census-self-test"], env=env, stdout=subprocess.PIPE,
+                                       "--virtual-provider-self-test"], env=env, stdout=subprocess.PIPE,
                                       stderr=subprocess.DEVNULL, timeout=30, check=False)
               lines = result.stdout.splitlines()
-              allowed = {b"COM_INIT", b"WINDOW_CREATE", b"LIST_INSERT", b"LIST_ACCESSIBLE",
-                         b"LIST_CHILDREN", b"BUTTON_ACCESSIBLE", b"BUTTON_ROLE", b"PASS"}
-              prefix_bytes = b"SWCOMPAT_VIRTUAL_CENSUS_CONTROL="
+              allowed = {b"COM_INIT", b"WINDOW_CREATE", b"PROVIDER_CREATE",
+                         b"ENUMERATION", b"ROLE_STATE", b"PASS"}
+              prefix_bytes = b"SWCOMPAT_VIRTUAL_PROVIDER_CONTROL="
               stages = [line[len(prefix_bytes):] for line in lines if line.startswith(prefix_bytes)]
               if len(stages) == 1 and stages[0] in allowed:
                   stage = stages[0].decode("ascii")
               passed = (result.returncode == 0 and stage == "PASS" and
-                        lines.count(b"SWCOMPAT_VIRTUAL_CENSUS_SELF_TEST=PASS") == 1)
+                        lines.count(b"SWCOMPAT_VIRTUAL_PROVIDER_SELF_TEST=PASS") == 1)
               if not passed and stage == "PASS":
                   stage = "PROCESS_FAILED"
           except subprocess.TimeoutExpired:
@@ -2858,7 +2858,7 @@ jobs:
               raise SystemExit("Virtual accessibility control cleanup unverified")
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as output:
               output.write("SWCOMPAT_VIRTUAL_CONTROL=" + ("PASS" if passed else "UNAVAILABLE") + "\n")
-          print("SWCOMPAT_WINE_VIRTUAL_CENSUS_CONTROL=" + stage)
+          print("SWCOMPAT_WINE_VIRTUAL_PROVIDER_CONTROL=" + stage)
           PY
           fi
           xcrun swiftc -parse-as-library probes/synthetic_child_owner.swift -o build/synthetic_child_owner
