@@ -27,16 +27,19 @@ from scripts.webview2_render_gate import classify, load_report
 
 # Only local synthetic HTML. No sandbox, origin, certificate or security
 # switches; no flags are inherited by the private installer.
+FOREGROUND_SCHEDULING = ("--disable-background-timer-throttling", "--disable-renderer-backgrounding",
+                         "--disable-backgrounding-occluded-windows")
+
 PROFILES = {
     "default": (),
     "focus": (),
     "dxmt": (),
     # Keep GPU composition enabled; isolate accelerated Canvas and DComp separately.
     "dxmt_cpu_canvas": ("--disable-accelerated-2d-canvas",),
+    "dxmt_cpu_canvas_foreground": ("--disable-accelerated-2d-canvas",) + FOREGROUND_SCHEDULING,
     "dxmt_cpu_canvas_no_dcomp": ("--disable-accelerated-2d-canvas", "--disable-direct-composition"),
     "dxmt_software": ("--disable-gpu", "--disable-gpu-compositing", "--disable-accelerated-2d-canvas"),
-    "foreground": ("--disable-background-timer-throttling", "--disable-renderer-backgrounding",
-                   "--disable-backgrounding-occluded-windows"),
+    "foreground": FOREGROUND_SCHEDULING,
     "software_foreground": ("--disable-gpu", "--disable-gpu-compositing",
                             "--disable-features=Vulkan", "--disable-background-timer-throttling",
                             "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows"),
@@ -315,7 +318,7 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
     env.pop("SWCOMPAT_SYNTHETIC_PRESENT_PHASES", None)
     env.pop("SWCOMPAT_SYNTHETIC_DEFER_GDI", None)
     env.pop("SWCOMPAT_SYNTHETIC_VISIBILITY_LIFECYCLE", None)
-    phase_trial = native_capture is not None and profile in ("dxmt", "dxmt_cpu_canvas", "dxmt_software")
+    phase_trial = native_capture is not None and profile in ("dxmt", "dxmt_cpu_canvas", "dxmt_cpu_canvas_foreground", "dxmt_software")
     if visibility_trial:
         if not phase_trial or defer_gdi:
             raise ValueError("Visibility lifecycle requires ordinary synthetic native DXMT phases")
@@ -332,7 +335,7 @@ def run(wine: Path, prefix: Path, probe: Path, runtime: dict, restart: dict, *, 
                 or native_capture.resolve().is_relative_to(prefix.resolve())):
             raise ValueError("Expected self-authored native capture control on macOS")
         env["SWCOMPAT_SYNTHETIC_NATIVE_CAPTURE"] = "1"
-    if profile in ("dxmt_software", "dxmt_cpu_canvas", "dxmt_cpu_canvas_no_dcomp"):
+    if profile in ("dxmt_software", "dxmt_cpu_canvas", "dxmt_cpu_canvas_no_dcomp", "dxmt_cpu_canvas_foreground"):
         env["SWCOMPAT_SYNTHETIC_CPU_CANVAS"] = "1"
     if profile == "focus":
         env["SWCOMPAT_SYNTHETIC_FOCUS"] = "1"
@@ -535,7 +538,7 @@ def main() -> int:
     for key in ("wine", "prefix", "probe", "runtime", "restart", "output"):
         p.add_argument("--" + key, required=True, type=Path)
     p.add_argument("--synthetic-dxmt-software", action="store_true", help="Diagnostic synthetic browser software rendering on DXMT prefix")
-    p.add_argument("--synthetic-dxmt-profile", choices=("dxmt_cpu_canvas", "dxmt_cpu_canvas_no_dcomp"), help="Synthetic GPU compositor isolation; not a deployment setting")
+    p.add_argument("--synthetic-dxmt-profile", choices=("dxmt_cpu_canvas", "dxmt_cpu_canvas_no_dcomp", "dxmt_cpu_canvas_foreground"), help="Synthetic GPU compositor isolation; not a deployment setting")
     p.add_argument("--synthetic-dxmt", action="store_true", help="Only authenticated disposable DXMT synthetic control")
     p.add_argument("--synthetic-focus", action="store_true", help="Activate only the synthetic probe window")
     p.add_argument("--compare-compositor-profiles", action="store_true", help="Synthetic diagnostic only; restart Wine between profiles")

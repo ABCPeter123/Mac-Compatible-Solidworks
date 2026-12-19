@@ -80,7 +80,8 @@ class X86BrowserTests(unittest.TestCase):
             for ready,clean,profile in ((True,True,"dxmt"),(False,True,"dxmt"),
                                         (True,False,"dxmt"),(True,True,"dxmt_cpu_canvas"),
                                         (True,True,"dxmt_cpu_canvas_no_dcomp"),
-                                        (True,True,"dxmt_software")):
+                                        (True,True,"dxmt_software"),
+                                        (True,True,"dxmt_cpu_canvas_foreground")):
                 state=live if ready else {**live,"controller_created":False}
                 with self.subTest(ready=ready,clean=clean), \
                      patch.object(control,"require_scope"), \

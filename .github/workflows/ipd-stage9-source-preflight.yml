@@ -69,6 +69,8 @@ jobs:
           python -m unittest discover -s tests -p 'test_netfx48_msi_registration.py' -v
           python -m unittest discover -s tests -p 'test_netfx48_msp_patch_sequence.py' -v
           python -m unittest discover -s tests -p 'test_private_root_native_relay.py' -v
+          python -m unittest discover -s tests -p 'test_solidworks_matched_root_trial.py' -v
+          python -m unittest discover -s tests -p 'test_webview2_x86_control.py' -v
           python -m unittest discover -s tests -p 'test_solidworks_bootstrap_trial.py' -v
           python -m unittest discover -s tests -p 'test_solidworks_licensed_media_order.py' -v
           python -m unittest discover -s tests -p 'test_solidworks_runtime_gate.py' -v

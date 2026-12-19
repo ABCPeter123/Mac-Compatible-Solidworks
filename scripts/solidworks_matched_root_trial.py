@@ -29,7 +29,7 @@ REF = "refs/heads/experiment/stage10-authentic-integrated"
 def root_render_profile(env):
     """Select only the fixed, same-job-tested rendering differential."""
     profile = env.get("SWCOMPAT_ROOT_RENDER_PROFILE", "dxmt")
-    if profile not in {"dxmt", "dxmt_cpu_canvas", "dxmt_cpu_canvas_no_dcomp", "dxmt_software"}:
+    if profile not in {"dxmt", "dxmt_cpu_canvas", "dxmt_cpu_canvas_no_dcomp", "dxmt_software", "dxmt_cpu_canvas_foreground"}:
         raise ValueError("Unknown genuine rendering profile")
     if profile != "dxmt" and (
             env.get("SWCOMPAT_ROOT_BOUND_WINDOW") != "1" or
@@ -37,6 +37,8 @@ def root_render_profile(env):
         raise ValueError("Live x86 CPU Canvas gate not satisfied")
     if profile in ("dxmt_cpu_canvas_no_dcomp", "dxmt_software") and env.get("SWCOMPAT_X86_NO_DCOMP_OUTCOME") != "success":
         raise ValueError("Live x86 DirectComposition differential gate not satisfied")
+    if profile == "dxmt_cpu_canvas_foreground" and env.get("SWCOMPAT_X86_FOREGROUND_OUTCOME") != "success":
+        raise ValueError("Live x86 foreground scheduling gate not satisfied")
     if profile == "dxmt_software" and env.get("SWCOMPAT_X86_SOFTWARE_OUTCOME") != "success":
         raise ValueError("Live x86 software rendering gate not satisfied")
     return profile
@@ -57,6 +59,7 @@ def root_launch_environment(env, prefix):
     launch_env.pop("SWCOMPAT_X86_CPU_OUTCOME", None)
     launch_env.pop("SWCOMPAT_X86_NO_DCOMP_OUTCOME", None)
     launch_env.pop("SWCOMPAT_X86_SOFTWARE_OUTCOME", None)
+    launch_env.pop("SWCOMPAT_X86_FOREGROUND_OUTCOME", None)
     return launch_env
 
 
@@ -259,7 +262,8 @@ def run(env):
         launch_profile_requested={"dxmt": "matched-native-dxmt",
                                   "dxmt_cpu_canvas": "matched-native-dxmt-cpu-canvas",
                                   "dxmt_cpu_canvas_no_dcomp": "matched-native-dxmt-cpu-canvas-no-dcomp",
-                                  "dxmt_software": "matched-native-dxmt-browser-software"}[render_profile],
+                                  "dxmt_software": "matched-native-dxmt-browser-software",
+                                  "dxmt_cpu_canvas_foreground": "matched-native-dxmt-cpu-canvas-foreground"}[render_profile],
         browser_render_profile_requested=render_profile,
         virtual_accessibility_control=("PASS" if virtual_enabled else "UNAVAILABLE" if bound else "NOT_REQUESTED"),
         macos_onscreen_pixels="NOT_VERIFIED", installation_manager_ui="NOT_VERIFIED",

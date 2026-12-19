@@ -94,6 +94,23 @@ class MatchedRootTrialTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             require_scope({**env,"GITHUB_REF":"refs/heads/experiment/other"},"darwin")
 
+    def test_foreground_scheduling_requires_matched_live_control(self):
+        from scripts.solidworks_matched_root_trial import root_launch_environment
+        env={**allowed(), "SWCOMPAT_ROOT_RENDER_PROFILE":"dxmt_cpu_canvas_foreground",
+             "SWCOMPAT_ROOT_BOUND_WINDOW":"1", "SWCOMPAT_X86_CPU_OUTCOME":"success",
+             "SWCOMPAT_X86_FOREGROUND_OUTCOME":"success",
+             "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS":"inherited"}
+        require_scope(env,"darwin")
+        launch=root_launch_environment(env,Path("/test/prefix"))
+        self.assertEqual(launch["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"],
+                         "--disable-accelerated-2d-canvas --disable-background-timer-throttling "
+                         "--disable-renderer-backgrounding --disable-backgrounding-occluded-windows")
+        self.assertNotIn("SWCOMPAT_X86_FOREGROUND_OUTCOME",launch)
+        for key in ("SWCOMPAT_ROOT_BOUND_WINDOW","SWCOMPAT_X86_CPU_OUTCOME",
+                    "SWCOMPAT_X86_FOREGROUND_OUTCOME"):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                require_scope({k:v for k,v in env.items() if k!=key},"darwin")
+
     def test_virtual_census_requires_bound_successful_control(self):
         from scripts.solidworks_matched_root_trial import virtual_census_enabled
         self.assertTrue(virtual_census_enabled({"SWCOMPAT_VIRTUAL_CONTROL":"PASS"}, True))
@@ -144,12 +161,17 @@ class MatchedRootTrialTests(unittest.TestCase):
         self.assertIn("Get-AuthenticodeSignature", body)
         self.assertLess(launch.index('test "$SWCOMPAT_X86_CPU_OUTCOME" = success'),
                         launch.index("scripts.solidworks_private_media_fetch"))
-        self.assertIn("&& 'dxmt_software' || 'dxmt'", launch)
-        self.assertIn('test "$SWCOMPAT_ROOT_RENDER_PROFILE" = dxmt_software', launch)
+        self.assertIn("&& 'dxmt_cpu_canvas_foreground' || 'dxmt'", launch)
+        self.assertIn('test "$SWCOMPAT_ROOT_RENDER_PROFILE" = dxmt_cpu_canvas_foreground', launch)
         self.assertNotIn('test "$SWCOMPAT_ROOT_RENDER_PROFILE" = dxmt_cpu_canvas_no_dcomp', launch)
         self.assertIn("steps.integrated_x86_cpu.outcome",launch)
         self.assertIn("steps.integrated_x86_no_dcomp.outcome",launch)
         self.assertIn("steps.integrated_x86_software.outcome",launch)
+        self.assertIn("steps.integrated_x86_foreground.outcome",launch)
+        self.assertLess(launch.index('test "$SWCOMPAT_X86_FOREGROUND_OUTCOME" = success'),
+                        launch.index("scripts.solidworks_private_media_fetch"))
+        self.assertLess(body.index("python3 -m scripts.webview2_x86_control --foreground-cpu-canvas"),
+                        body.index("      - name: Verify staged synthetic root relay in matched prefix"))
         self.assertLess(launch.index('test "$SWCOMPAT_X86_SOFTWARE_OUTCOME" = success'),
                         launch.index("scripts.solidworks_private_media_fetch"))
         self.assertLess(body.index("python3 -m scripts.webview2_x86_control --software-gpu"),

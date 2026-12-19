@@ -2815,6 +2815,13 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m scripts.webview2_x86_control --software-gpu
+      - name: Verify x86 CPU Canvas with foreground scheduling
+        id: integrated_x86_foreground
+        if: inputs.try_matched_root_identity && inputs.try_solidworks_after_ipd && github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/stage10-authentic-integrated'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m scripts.webview2_x86_control --foreground-cpu-canvas
       - name: Verify staged synthetic root relay in matched prefix
         id: integrated_root
         if: inputs.try_matched_root_identity
@@ -2854,16 +2861,6 @@ jobs:
               stage = "TIMEOUT"
           except OSError:
               stage = "PROCESS_FAILED"
-          layout_control = "UNAVAILABLE"
-          try:
-              layout = subprocess.run([str(wine), str(Path("build/solidworks_installer_ui_probe.exe").resolve()),
-                                       "--browser-layout-self-test"], env=env, stdout=subprocess.PIPE,
-                                      stderr=subprocess.DEVNULL, timeout=30, check=False)
-              if layout.returncode == 0 and layout.stdout.splitlines().count(b"SWCOMPAT_BROWSER_LAYOUT_SELF_TEST=PASS") == 1:
-                  layout_control = "PASS"
-          except (OSError, subprocess.TimeoutExpired):
-              pass
-          print("SWCOMPAT_WINE_BROWSER_LAYOUT_CONTROL=" + layout_control)
           if not quiesce_pinned_clr_prefix(wine, prefix):
               raise SystemExit("Virtual accessibility control cleanup unverified")
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as output:
@@ -2948,10 +2945,11 @@ jobs:
           SWCOMPAT_ROOT_MANAGER: ${{ inputs.try_matched_root_identity && github.ref == 'refs/heads/experiment/stage10-authentic-integrated' && '1' || '0' }}
           SWCOMPAT_ROOT_BOUND_WINDOW: ${{ inputs.try_matched_root_identity && github.ref == 'refs/heads/experiment/stage10-authentic-integrated' && '1' || '0' }}
           SWCOMPAT_ROOT_DELEGATED_BOUND: '1'
-          SWCOMPAT_ROOT_RENDER_PROFILE: ${{ inputs.try_matched_root_identity && github.ref == 'refs/heads/experiment/stage10-authentic-integrated' && 'dxmt_software' || 'dxmt' }}
+          SWCOMPAT_ROOT_RENDER_PROFILE: ${{ inputs.try_matched_root_identity && github.ref == 'refs/heads/experiment/stage10-authentic-integrated' && 'dxmt_cpu_canvas_foreground' || 'dxmt' }}
           SWCOMPAT_X86_CPU_OUTCOME: ${{ steps.integrated_x86_cpu.outcome }}
           SWCOMPAT_X86_NO_DCOMP_OUTCOME: ${{ steps.integrated_x86_no_dcomp.outcome }}
           SWCOMPAT_X86_SOFTWARE_OUTCOME: ${{ steps.integrated_x86_software.outcome }}
+          SWCOMPAT_X86_FOREGROUND_OUTCOME: ${{ steps.integrated_x86_foreground.outcome }}
           SWCOMPAT_MANAGER_SHA256: ${{ needs.authentic-netfx40-windows.outputs.manager_sha256 }}
           SWCOMPAT_SLDIM_SHA256: ${{ needs.authentic-netfx40-windows.outputs.sldim_sha256 }}
           SWCOMPAT_NATIVE_OBSERVATION: ${{ inputs.observe_installer_native_pixels }}
@@ -2985,10 +2983,11 @@ jobs:
             if [[ "$SWCOMPAT_ROOT_IDENTITY" == true ]]; then
               test "$SWCOMPAT_ROOT_OUTCOME" = success
               test "$SWCOMPAT_ROOT_BOUND_WINDOW" = 1
-              test "$SWCOMPAT_ROOT_RENDER_PROFILE" = dxmt_software
+              test "$SWCOMPAT_ROOT_RENDER_PROFILE" = dxmt_cpu_canvas_foreground
               test "$SWCOMPAT_X86_CPU_OUTCOME" = success
               test "$SWCOMPAT_X86_NO_DCOMP_OUTCOME" = success
               test "$SWCOMPAT_X86_SOFTWARE_OUTCOME" = success
+              test "$SWCOMPAT_X86_FOREGROUND_OUTCOME" = success
               test -n "$SWCOMPAT_ROOT_LAUNCHER_SHA256"
               test -n "$SWCOMPAT_ROOT_OBSERVER_SHA256"
             else
