@@ -1,6 +1,16 @@
 # Project handoff and linear roadmap
 
-**Last checkpoint:** 2026-12-19 UTC, software browser differential under test.
+**Last checkpoint:** 2026-12-19 UTC, bound native pixel-density diagnostic under test.
+**Goal:** Run the original legitimately licensed Windows SOLIDWORKS application on Apple Silicon macOS through Wine/Wiage, Rosetta and Metal.
+**Current priority:** Nine scoped stages verified (64.3% of 14). Stage 10 remains partial. Active experiment/stage10-authentic-integrated at bee5c1070cb4cdeb51bae9d3cc5194a2d298e548, one fast-forward commit after bde8ef7. PR #302 remains open at c953eb8.
+
+[50429039181](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50429039181) completed FAILURE. POSIX 155597608704 and Windows 155597811223 passed. Mac 155599057823 passed all x86 browser controls including dxmt_software, all bound synthetic controls and post-browser integrity. Genuine identity PASS, native binding VERIFIED, job lease HELD_THROUGH_FINAL_CHECK, root TIMEOUT and cleanup PREFIX_REAPED. Both native samples NO_INTERIOR_VARIATION with SAME_FRAME and BOUND_WINDOW. Census OBSERVED, 11 examined, 8 mapped and 0 pushbuttons. Browser host changed from HIDDEN_CLASS / SELF_STYLE_UNSET to VISIBLE_CLASS. This does not establish that WebView2 content rendered or that the requested browser flags were consumed.
+
+Commit bee5c10 adds an opt-in, read-only dense scan of the same bound window interior. It reports only UNIFORM, SPARSE, DISTRIBUTED or an inconclusive category for each sample. The existing visibility gate remains unchanged. The Swift helper has a synthetic self-test and the relay tests reject malformed or unbound packets. [50435501609](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50435501609) source preflight and [50435501613](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50435501613) integrated CI are queued or in progress.
+**Next action:** Inspect the Swift self-test, relay tests and integrated Mac result. If identity and cleanup verify, compare native_pixel_density with the original visibility samples. A dense variation category is diagnostic only. Keep strict visibility and census gates. Relevant files are probes/installer_owner_capture.swift, scripts/private_root_native_relay.py and scripts/solidworks_matched_root_trial.py.
+Full installation NOT_VERIFIED, activation NOT_ATTEMPTED, CAD NOT_TESTED and compatibility NOT_DEMONSTRATED. Stage 11 full authentic media remains pending.
+
+**Prior checkpoint:** 2026-12-19 UTC, software browser differential under test.
 **Goal:** Run the original legitimately licensed Windows SOLIDWORKS application on Apple Silicon macOS through Wine/Wiage, Rosetta and Metal.
 **Current priority:** Nine scoped stages verified (64.3% of 14). Stage 10 remains partial. Active experiment/stage10-authentic-integrated at bde8ef71602640d91c80b6d1b518c0f0afdaa493, one fast-forward commit after daa74ce. PR #302 remains open at c953eb8.
 
