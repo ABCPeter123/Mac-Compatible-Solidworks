@@ -113,18 +113,23 @@ def parse_census(packet: bytes):
     return {"examined": examined, "mapped": mapped,
             "pushbuttons": pushbuttons, "enabled": enabled}
 
+VIRTUAL_LIMITS = ("TIME", "ITEMS", "DEPTH", "CHILD_COUNT", "ENUMERATION", "MAPPING", "ROLE_STATE", "PROVIDER")
+
+
 def parse_virtual_census(packet: bytes):
     if packet == b"SWCOMPAT_PRIVATE_VIRTUAL_CENSUS=UNAVAILABLE":
         return None
-    match = re.fullmatch(rb"SWCOMPAT_PRIVATE_VIRTUAL_CENSUS=(OBSERVED|BOUNDED),(0|[1-9][0-9]?),(0|[1-9][0-9]?),(0|[1-9][0-9]?)", packet)
+    match = re.fullmatch(rb"SWCOMPAT_PRIVATE_VIRTUAL_CENSUS=(OBSERVED|BOUNDED),(0|[1-9][0-9]?),(0|[1-9][0-9]?),(0|[1-9][0-9]?),(0|[1-9][0-9]{0,2})", packet)
     if not match:
         raise ValueError("Invalid virtual census")
-    examined, buttons, enabled = map(int, match.groups()[1:])
-    if not 0 <= enabled <= buttons <= examined <= 64:
+    examined, buttons, enabled, limits = map(int, match.groups()[1:])
+    status = match[1].decode("ascii")
+    if not 0 <= enabled <= buttons <= examined <= 64 or limits > 255:
         raise ValueError("Invalid virtual census counts")
-    return {"status": match[1].decode("ascii"), "examined": examined,
-            "pushbuttons": buttons, "enabled": enabled}
-
+    if (status == "OBSERVED") != (limits == 0):
+        raise ValueError("Invalid virtual census limits")
+    return {"status": status, "examined": examined, "pushbuttons": buttons, "enabled": enabled,
+            "limits": [name for bit, name in enumerate(VIRTUAL_LIMITS) if limits & (1 << bit)]}
 
 def parse_census_failure(packet: bytes) -> str:
     match = re.fullmatch(rb"SWCOMPAT_PRIVATE_CENSUS_FAILURE=(ROOT_INVALID|WINDOW_LIMIT|WINDOW_CHANGED|OWNER_MISMATCH|COM_INIT_FAILED|TREE_CHANGED|NO_FOREIGN_CHILD|PROCESS_CHANGED|WINDOW_SET_CHANGED|ANCESTRY_CHANGED)", packet)

@@ -1726,9 +1726,10 @@ static int private_root_launch(int control) {
                 }
                 if (virtual_requested) {
                     if (verified_browser_census && virtual_census.observed)
-                        std::printf("SWCOMPAT_PRIVATE_VIRTUAL_CENSUS=%s,%u,%u,%u\n",
+                        std::printf("SWCOMPAT_PRIVATE_VIRTUAL_CENSUS=%s,%u,%u,%u,%u\n",
                             virtual_census.bounded ? "BOUNDED" : "OBSERVED",
-                            virtual_census.examined, virtual_census.pushbuttons, virtual_census.enabled);
+                            virtual_census.examined, virtual_census.pushbuttons, virtual_census.enabled,
+                            virtual_census.limits);
                     else puts("SWCOMPAT_PRIVATE_VIRTUAL_CENSUS=UNAVAILABLE");
                 }
                 if (module_requested) {

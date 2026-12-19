@@ -262,16 +262,19 @@ class BoundRelayTests(unittest.TestCase):
     def test_virtual_census_is_bounded_and_requires_verified_scope(self):
         base=b"SWCOMPAT_PRIVATE_CENSUS=3,3,0,0\n"
         scope=b"SWCOMPAT_PRIVATE_CENSUS_SCOPE=VERIFIED_BROWSER_DESCENDANTS\n"
-        virtual=b"SWCOMPAT_PRIVATE_VIRTUAL_CENSUS=BOUNDED,12,2,1\n"
+        virtual=b"SWCOMPAT_PRIVATE_VIRTUAL_CENSUS=BOUNDED,12,2,1,8\n"
         result,_=self.trial(census_packet=base+scope+virtual,require_virtual_census=True)
         self.assertEqual(result["identity"],"PASS")
         self.assertEqual(result["census"]["pushbuttons"],0)
         self.assertEqual(result["virtual_accessibility_census"],
-                         {"status":"BOUNDED","examined":12,"pushbuttons":2,"enabled":1})
+                         {"status":"BOUNDED","examined":12,"pushbuttons":2,"enabled":1,"limits":["CHILD_COUNT"]})
         for packet in (base+virtual, base+scope, base+scope+virtual+virtual,
                        base+scope+virtual.replace(b"12,2,1",b"65,2,1"),
                        base+scope+virtual.replace(b"12,2,1",b"12,1,2"),
-                       base+scope+virtual.replace(b"12,2,1",b"012,2,1")):
+                       base+scope+virtual.replace(b"12,2,1",b"012,2,1"),
+                       base+scope+virtual.replace(b",8\n",b",0\n"),
+                       base+scope+virtual.replace(b",8\n",b",256\n"),
+                       base+scope+virtual.replace(b"BOUNDED",b"OBSERVED")):
             result,_=self.trial(census_packet=packet,require_virtual_census=True)
             self.assertEqual(result["identity"],"NOT_VERIFIED")
             self.assertNotIn("virtual_accessibility_census",result)

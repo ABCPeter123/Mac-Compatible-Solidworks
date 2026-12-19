@@ -130,7 +130,6 @@ static MsaaCensus msaa_readonly_verified_browser_census(
 
     MsaaCensus out;
     MsaaVirtualCensus virtual_result;
-    if (virtual_out) virtual_result.deadline = GetTickCount64() + 1500;
     bool stable = true;
     for (const auto &entry : walk.windows) {
         HWND hwnd = entry.hwnd;
@@ -147,7 +146,7 @@ static MsaaCensus msaa_readonly_verified_browser_census(
             if (SUCCEEDED(WindowFromAccessibleObject(acc, &mapped)) && mapped == hwnd &&
                 browser_census_window_live(entry, window)) {
                 ++out.mapped;
-                if (virtual_out) msaa_virtual_walk(acc, hwnd, virtual_result);
+                if (virtual_out) msaa_virtual_sample(acc, hwnd, virtual_result);
                 if (SUCCEEDED(acc->get_accRole(self, &role)) && V_VT(&role) == VT_I4 &&
                     V_I4(&role) == ROLE_SYSTEM_PUSHBUTTON) {
                     ++out.pushbuttons;
