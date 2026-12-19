@@ -203,6 +203,28 @@ def parse_host_family(packet: bytes) -> dict:
     return result
 
 
+def parse_browser_structure(packet: bytes) -> dict:
+    arch = rb"(X86|X64|ARM64|OTHER|UNAVAILABLE)"
+    if packet == b"SWCOMPAT_PRIVATE_BROWSER_STRUCTURE=UNAVAILABLE":
+        return {"status": "UNAVAILABLE"}
+    match = re.fullmatch(rb"SWCOMPAT_PRIVATE_BROWSER_STRUCTURE=NOT_OBSERVED,ARCH=" + arch, packet)
+    if match:
+        return {"status": "NOT_OBSERVED", "architecture": match[1].decode("ascii")}
+    number = rb"(0|[1-9][0-9]?)"
+    match = re.fullmatch(rb"SWCOMPAT_PRIVATE_BROWSER_STRUCTURE=OBSERVED,COUNT=" + number +
+        rb",SAME=" + number + rb",MIN=" + number + rb",MAX=" + number +
+        rb",STYLE=" + number + rb",WIDGETS=" + number + rb",ARCH=" + arch, packet)
+    if not match:
+        raise ValueError("Invalid browser structure packet")
+    count, same, low, high, styles, widgets = map(int, match.groups()[:6])
+    if not (1 <= count <= 16 and same <= count and 1 <= low <= high <= 32 and
+            styles <= 31 and widgets <= count):
+        raise ValueError("Invalid browser structure bounds")
+    return {"status": "OBSERVED", "count": count, "same_owner": same, "min_depth": low,
+            "max_depth": high, "ancestor_styles": styles, "render_widgets": widgets,
+            "architecture": match[7].decode("ascii")}
+
+
 def parse_initial_browser(packet: bytes) -> dict:
     match = re.fullmatch(rb"SWCOMPAT_PRIVATE_INITIAL_BROWSER=(VISIBLE_CLASS|HIDDEN_CLASS|NOT_OBSERVED|UNAVAILABLE),(SELF_STYLE_UNSET|ANCESTOR_VISIBILITY|MIXED|NOT_APPLICABLE|UNAVAILABLE)", packet)
     if not match:
@@ -399,6 +421,7 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
         browser_layout = None
         browser_runtime_file = None
         host_family = None
+        structure = None
         modules = None
         if require_census:
             census = parse_census(packet)
@@ -439,6 +462,8 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
                     packet = read_line(fd, deadline)
         if require_host_family:
             host_family = parse_host_family(packet)
+            packet = read_line(fd, deadline)
+            structure = parse_browser_structure(packet)
             packet = read_line(fd, deadline)
         final_held = False
         job_lease = False
@@ -512,6 +537,7 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
             report["native_browser_runtime_file"] = browser_runtime_file
         if require_host_family:
             report["native_host_family"] = host_family
+            report["native_browser_structure"] = structure
         if require_modules:
             report["owner_module_families"] = modules
         return report
@@ -588,6 +614,7 @@ def observe_and_finish(process: subprocess.Popen, observer: Path, wine: Path,
         report.pop("native_browser_layout", None)
         report.pop("native_browser_runtime_file", None)
         report.pop("native_host_family", None)
+        report.pop("native_browser_structure", None)
         report.pop("owner_module_families", None)
         report.pop("native_window_binding", None)
         report.pop("native_binding_phase", None)

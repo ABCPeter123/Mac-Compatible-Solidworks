@@ -1185,6 +1185,7 @@ static bool browser_child_class(HWND hwnd, bool &readable) {
         !std::wcscmp(name,L"Chrome_RenderWidgetHostHWND"));
 }
 #include "browser_layout.h"
+#include "browser_structure.h"
 #include "browser_runtime_file.h"
 
 // GetWindowLongPtr can legitimately return zero; distinguish API failure.
@@ -1745,6 +1746,7 @@ static int private_root_launch(int control) {
             bool module_complete = false;
             unsigned modules = 0, host_flags = 0;
             const char *host_window = "UNAVAILABLE";
+            BrowserStructure structure;
             const char *browser = "UNAVAILABLE";
             const char *browser_window = "UNAVAILABLE";
             const char *hidden_reason = "UNAVAILABLE";
@@ -1771,6 +1773,8 @@ static int private_root_launch(int control) {
                 if (module_requested) {
                     modules = owner_module_families(owner, module_complete, &host_flags);
                     host_window = held_host_window_family(before.window);
+                    if (host_requested && verified_browser_census)
+                        structure = browser_structure(root.hProcess, before.window, before.handles.back());
                     browser = browser_descendant_snapshot(root.hProcess,L"msedgewebview2.exe");
                     browser_window = browser_host_window(root.hProcess,before.window,before.handles.back(),
                                                          L"msedgewebview2.exe",&hidden_reason,&ancestor_location);
@@ -1817,6 +1821,7 @@ static int private_root_launch(int control) {
                             std::printf("SWCOMPAT_PRIVATE_HOST_FAMILY=%u,WINDOW=%s\n", host_flags, host_window);
                         else
                             std::printf("SWCOMPAT_PRIVATE_HOST_FAMILY=UNAVAILABLE,WINDOW=%s\n", host_window);
+                        print_browser_structure(structure);
                     }
                 }
                 std::fflush(stdout);
@@ -1994,6 +1999,11 @@ int wmain(int argc, wchar_t **argv) {
         const bool ok = !std::strcmp(stage, "PASS");
         std::printf("SWCOMPAT_VIRTUAL_CENSUS_CONTROL=%s\n", stage);
         puts(ok ? "SWCOMPAT_VIRTUAL_CENSUS_SELF_TEST=PASS" : "SWCOMPAT_VIRTUAL_CENSUS_SELF_TEST=FAIL");
+        return ok ? 0 : 1;
+    }
+    if (argc == 2 && std::wcscmp(argv[1], L"--browser-structure-self-test") == 0) {
+        const bool ok = browser_structure_self_test();
+        puts(ok ? "SWCOMPAT_BROWSER_STRUCTURE_SELF_TEST=PASS" : "SWCOMPAT_BROWSER_STRUCTURE_SELF_TEST=FAIL");
         return ok ? 0 : 1;
     }
     if (argc == 2 && std::wcscmp(argv[1], L"--host-family-self-test") == 0) {

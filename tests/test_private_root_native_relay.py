@@ -399,20 +399,25 @@ class BoundRelayTests(unittest.TestCase):
                  b"SWCOMPAT_PRIVATE_INITIAL_BROWSER=VISIBLE_CLASS,NOT_APPLICABLE\n"
                  b"SWCOMPAT_PRIVATE_BROWSER_ANCESTORS=NOT_APPLICABLE,NOT_APPLICABLE\n")
         host=b"SWCOMPAT_PRIVATE_HOST_FAMILY=25,WINDOW=WINFORMS\n"
-        result,_=self.trial(modules=modules+host,require_host_family=True)
+        structure=b"SWCOMPAT_PRIVATE_BROWSER_STRUCTURE=OBSERVED,COUNT=3,SAME=1,MIN=1,MAX=4,STYLE=3,WIDGETS=1,ARCH=X86\n"
+        result,_=self.trial(modules=modules+host+structure,require_host_family=True)
         self.assertEqual(result["identity"],"PASS")
+        self.assertEqual(result["native_browser_structure"]["max_depth"],4)
         family=result["native_host_family"]
         self.assertEqual(family["window_class"],"WINFORMS")
         self.assertTrue(family["modules"]["clr"])
         self.assertTrue(family["modules"]["webview2_wpf"])
         self.assertTrue(family["modules"]["webview2_winforms"])
         self.assertFalse(family["modules"]["wpf"])
-        for packet in (modules, modules+host+host, modules+host.replace(b"25,",b"128,"),
-                       modules+host.replace(b"25,",b"025,"), modules+host.replace(b"WINFORMS",b"PRIVATE_NAME")):
+        for packet in (modules, modules+host, modules+host+structure+structure,
+                       modules+host+structure.replace(b"MAX=4",b"MAX=33"),
+                       modules+host.replace(b"25,",b"128,")+structure,
+                       modules+host.replace(b"25,",b"025,")+structure,
+                       modules+host.replace(b"WINFORMS",b"PRIVATE_NAME")+structure):
             result,_=self.trial(modules=packet,require_host_family=True)
             self.assertEqual(result["identity"],"NOT_VERIFIED")
             self.assertNotIn("native_host_family",result)
-        result,_=self.trial(modules=modules+host,require_host_family=True,clean=False)
+        result,_=self.trial(modules=modules+host+structure,require_host_family=True,clean=False)
         self.assertNotIn("native_host_family",result)
 
     def test_browser_ancestor_evidence_requires_bound_pair_and_fences(self):

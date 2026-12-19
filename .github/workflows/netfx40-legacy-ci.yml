@@ -1159,6 +1159,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Synthetic Win32 HWND responsiveness or GDI surface test failed" }
           & .\build\installer-ui\Release\solidworks_installer_ui_probe.exe --host-family-self-test
           if ($LASTEXITCODE -ne 0) { throw "Host family control failed" }
+          & .\build\installer-ui\Release\solidworks_installer_ui_probe.exe --browser-structure-self-test
+          if ($LASTEXITCODE -ne 0) { throw "Browser structure control failed" }
           cmake -S probes/delegated-setup -B build/delegated-setup -G "Visual Studio 18 2026" -A x64
           if ($LASTEXITCODE -ne 0) { throw "Delegated setup configure failed" }
           cmake --build build/delegated-setup --config Release
@@ -2893,10 +2895,20 @@ jobs:
           except (OSError, subprocess.TimeoutExpired):
               pass
           print("SWCOMPAT_WINE_HOST_FAMILY_CONTROL=" + host_control)
+          structure_control = "UNAVAILABLE"
+          try:
+              structure = subprocess.run([str(wine), str(Path("build/solidworks_installer_ui_probe.exe").resolve()),
+                                          "--browser-structure-self-test"], env=env, stdout=subprocess.PIPE,
+                                         stderr=subprocess.DEVNULL, timeout=30, check=False)
+              if structure.returncode == 0 and structure.stdout.splitlines().count(b"SWCOMPAT_BROWSER_STRUCTURE_SELF_TEST=PASS") == 1:
+                  structure_control = "PASS"
+          except (OSError, subprocess.TimeoutExpired):
+              pass
+          print("SWCOMPAT_WINE_BROWSER_STRUCTURE_CONTROL=" + structure_control)
           if not quiesce_pinned_clr_prefix(wine, prefix):
               raise SystemExit("Virtual accessibility control cleanup unverified")
-          if host_control != "PASS":
-              raise SystemExit("Host family control failed")
+          if host_control != "PASS" or structure_control != "PASS":
+              raise SystemExit("Host structure control failed")
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as output:
               output.write("SWCOMPAT_VIRTUAL_CONTROL=" + ("PASS" if passed else "UNAVAILABLE") + "\n")
               output.write("SWCOMPAT_BROWSER_RUNTIME_CONTROL=" + runtime_control + "\n")
