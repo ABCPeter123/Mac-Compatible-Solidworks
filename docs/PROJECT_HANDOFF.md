@@ -1,6 +1,17 @@
 # Project handoff and linear roadmap
 
-**Last checkpoint:** 2026-12-19 UTC, spatial native pixel diagnostic under test.
+**Last checkpoint:** 2026-12-19 UTC, browser layout coverage under test.
+**Goal:** Run the original legitimately licensed Windows SOLIDWORKS application on Apple Silicon macOS through Wine/Wiage, Rosetta and Metal.
+**Current priority:** Nine scoped stages verified (64.3% of 14). Stage 10 remains partial. Active experiment/stage10-authentic-integrated at 8c83b3197c280eeebe031239ce0b94ec3ea48826, one fast-forward commit after 688cfde. PR #302 remains open at c953eb8d4632d787e12e56d3b7ae515320ef204b.
+
+[50472957384](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50472957384) source preflight and [50472957357](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50472957357) synthetic guardrails passed. [50472957356](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50472957356) failed at genuine visibility. Mac job 155739188455: identity PASS, native binding VERIFIED, lease HELD_THROUGH_FINAL_CHECK, root TIMEOUT and cleanup PREFIX_REAPED. Sparse samples NO_INTERIOR_VARIATION, SAME_FRAME, BOUND_WINDOW. Dense DISTRIBUTED twice but spatial LOCALIZED twice. Browser changed HIDDEN_CLASS to VISIBLE_CLASS. HWND census 11 examined, 8 mapped, 0 buttons. Virtual census BOUNDED, 3 examined, 0 buttons, CHILD_COUNT and ROLE_STATE limits. The spatial heuristic does not prove UI content.
+Commit 8c83b31 adds read-only clipped browser child coverage relative to the verified bound client area. Categories NO_VISIBLE, OUTSIDE, SMALL, PARTIAL, LARGE or UNAVAILABLE. It exports no rectangles and makes no changes to windows. Windows fixture tests geometry and clipping, and an optional Wine control checks the same helper. Original visibility gates remain unchanged.
+[50478304114](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50478304114) source preflight, [50478304528](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50478304528) synthetic guardrails and [50478304108](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50478304108) integrated CI were queued or in progress.
+**Next action:** Check Windows and Wine layout controls, then native_browser_layout in the genuine run. Require verified binding, held lease and PREFIX_REAPED. Inspect probes/browser_layout.h and scripts/private_root_native_relay.py. Use coverage to distinguish an offscreen or small child from a large unrendered host.
+
+Full installation NOT_VERIFIED, activation NOT_ATTEMPTED, CAD NOT_TESTED and compatibility NOT_DEMONSTRATED. Stage 11 full authentic media remains pending.
+
+**Prior checkpoint:** 2026-12-19 UTC, spatial native pixel diagnostic under test.
 **Goal:** Run the original legitimately licensed Windows SOLIDWORKS application on Apple Silicon macOS through Wine/Wiage, Rosetta and Metal.
 **Current priority:** Nine scoped stages verified (64.3% of 14). Stage 10 remains partial. Active experiment/stage10-authentic-integrated at 688cfdec46d465bdaa3e6d5fbf50a76a5b86ae6b, one fast-forward commit after f6e82d1. PR #302 remains open at c953eb8d4632d787e12e56d3b7ae515320ef204b.
 
