@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/workflows/solidworks-web-asset-audit.yml'
       - 'tools/solidworks_web_asset_audit.py'
+      - 'tools/solidworks_manifest_audit.py'
+      - 'tests/test_solidworks_manifest_audit.py'
       - 'tests/test_solidworks_web_asset_audit.py'
 permissions:
   contents: read
@@ -26,6 +28,8 @@ jobs:
         run: |
           python -m unittest discover -s tests -p test_solidworks_web_asset_audit.py -v
           if ($LASTEXITCODE -ne 0) { throw "Synthetic audit tests failed" }
+          python -m unittest discover -s tests -p test_solidworks_manifest_audit.py -v
+          if ($LASTEXITCODE -ne 0) { throw "Manifest audit tests failed" }
       - name: Authenticate and audit original media
         shell: pwsh
         env:
@@ -53,6 +57,11 @@ jobs:
             $parsed = $audit | ConvertFrom-Json
             if ($parsed.schema -ne 1) { throw "Invalid audit report" }
             Write-Output "SWCOMPAT_WEB_ASSET_AUDIT=$audit"
+            $manifest = python -m tools.solidworks_manifest_audit --media build/SolidworksSetup.exe --staged $directory
+            if ($LASTEXITCODE -ne 0) { throw "Manifest audit failed" }
+            $parsedManifest = $manifest | ConvertFrom-Json
+            if ($parsedManifest.schema -ne 1) { throw "Invalid manifest audit report" }
+            Write-Output "SWCOMPAT_MANIFEST_AUDIT=$manifest"
           } finally {
             if (Test-Path -LiteralPath $directory) { Remove-Item -LiteralPath $directory -Recurse -Force }
             Remove-Item -LiteralPath build/SolidworksSetup.exe,build/solidworks-audit-fetch.json,build/solidworks-audit-media.json -ErrorAction SilentlyContinue
