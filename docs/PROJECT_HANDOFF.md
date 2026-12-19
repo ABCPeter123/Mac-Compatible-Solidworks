@@ -1,6 +1,15 @@
 # Project handoff and linear roadmap
 
-**Last checkpoint:** 2026-12-19 UTC, bound native pixel-density diagnostic under test.
+**Last checkpoint:** 2026-12-19 UTC, bounded virtual accessibility census under test.
+**Goal:** Run the original legitimately licensed Windows SOLIDWORKS application on Apple Silicon macOS through Wine/Wiage, Rosetta and Metal.
+**Current priority:** Nine scoped stages verified (64.3% of 14). Stage 10 remains partial. Active experiment/stage10-authentic-integrated at 65309c072311a128e3280b96fdbc08f2d2be9873, one fast-forward commit after bee5c10. PR #302 remains open at c953eb8.
+
+[50435501609](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50435501609) source preflight passed. [50435501613](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50435501613) completed FAILURE. POSIX 155619015494 and Windows authentication 155619245924 passed. Mac 155620414160 passed the Swift density self-test, x86 controls, synthetic bound controls and post-browser integrity. Genuine identity PASS, native binding VERIFIED, job lease HELD_THROUGH_FINAL_CHECK, root TIMEOUT and cleanup PREFIX_REAPED. Both original samples NO_INTERIOR_VARIATION with SAME_FRAME and BOUND_WINDOW. Dense samples DISTRIBUTED twice, meaning over 1% of quantized pixels differ from the dominant bin in the sampled interior. This does not prove spatial distribution or correct UI. Census OBSERVED, 11 examined, 8 mapped and 0 pushbuttons. Browser host changed from HIDDEN_CLASS to VISIBLE_CLASS.
+The original MSAA census checks only CHILDID_SELF for each HWND. Commit 65309c0 adds an optional read-only walk of virtual accessibility children within verified HWNDs. It limits depth, count and time between COM calls, exports counts only and retains the original acceptance gates. A self-authored list and button control runs on Windows and Wine, with a process timeout on Wine. [50441331688](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50441331688) source preflight passed. [50441331652](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50441331652) synthetic guardrails and [50441331641](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50441331641) integrated CI are in progress.
+**Next action:** Check the native and Wine virtual-census self-tests, then the genuine report. Compare virtual_accessibility_census with the unchanged HWND census and native_pixel_density. Require verified binding and PREFIX_REAPED. If controls fail, inspect the first failing job before private launch. Relevant files are probes/msaa_virtual_census.h, probes/msaa_verified_browser_census.h and scripts/private_root_native_relay.py.
+Full installation NOT_VERIFIED, activation NOT_ATTEMPTED, CAD NOT_TESTED and compatibility NOT_DEMONSTRATED. Stage 11 full authentic media remains pending.
+
+**Prior checkpoint:** 2026-12-19 UTC, bound native pixel-density diagnostic under test.
 **Goal:** Run the original legitimately licensed Windows SOLIDWORKS application on Apple Silicon macOS through Wine/Wiage, Rosetta and Metal.
 **Current priority:** Nine scoped stages verified (64.3% of 14). Stage 10 remains partial. Active experiment/stage10-authentic-integrated at bee5c1070cb4cdeb51bae9d3cc5194a2d298e548, one fast-forward commit after bde8ef7. PR #302 remains open at c953eb8.
 
