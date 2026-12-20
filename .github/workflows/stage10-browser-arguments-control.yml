@@ -1,0 +1,82 @@
+name: Stage 10 browser argument control
+on:
+  push:
+    branches: [experiment/stage10-browser-arguments-control]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test self-authored fixtures
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force out/webview-x86 | Out-Null
+          foreach ($arch in @('Win32', 'x64')) {
+            $dir = "build/$arch"
+            cmake -S probes/browser-arguments-control -B $dir -G 'Visual Studio 18 2026' -A $arch
+            if ($LASTEXITCODE -ne 0) { throw 'Configure failed' }
+            cmake --build $dir --config Release --target browser_arguments_control
+            if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+          }
+          Copy-Item build/x64/Release/browser_arguments_control.exe out/
+          Copy-Item build/Win32/Release/browser_arguments_control.exe out/webview-x86/
+          & out/browser_arguments_control.exe --self-test
+          if ($LASTEXITCODE -ne 0) { throw 'Native control failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: browser-argument-controls
+          path: out/
+          if-no-files-found: error
+          retention-days: 1
+  wine-control:
+    needs: build
+    runs-on: macos-26
+    timeout-minutes: 25
+    env:
+      WINEMSYNC: '0'
+      MAGE_BACKGROUND_EXE: rundll32.exe:services.exe:explorer.exe:conhost.exe
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: browser-argument-controls
+          path: build
+      - uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/wiage-11.13-runtime.tar.gz
+          key: public-wiage-arm64-host-v1-d0cea7ff492dd3801dfa26a2a7d5ed1331e60f65929318d17301a3ce9cbba56c
+      - name: Verify pinned public Wine engine
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/wiage-11.13-runtime.tar.gz"
+          test ! -L "$archive"
+          if [[ ! -f "$archive" ]]; then
+            curl --fail --location --retry 3 --max-time 600 --output "$archive" 'https://github.com/dttdrv/mage/releases/download/preview-2026-08-02/wiage-runtime.tar.gz'
+          fi
+          printf '%s  %s\n' d0cea7ff492dd3801dfa26a2a7d5ed1331e60f65929318d17301a3ce9cbba56c "$archive" | shasum -a 256 -c -
+          python3 -m scripts.wine_engine_archive --archive "$archive"
+          mkdir -p "$RUNNER_TEMP/msxml3-wine-build"
+          COPYFILE_DISABLE=1 tar --exclude='._*' --exclude='*/._*' -xzf "$archive" -C "$RUNNER_TEMP/msxml3-wine-build"
+          wine="$RUNNER_TEMP/msxml3-wine-build/wiage/bin/wine"
+          test -x "$wine"
+          echo "SWCOMPAT_WINE=$wine" >> "$GITHUB_ENV"
+      - name: Run only self-authored suspended fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          prefix="$RUNNER_TEMP/netfx40-msxml3-prefix"
+          python3 -m swcompat --wine "$SWCOMPAT_WINE" --prefix "$prefix" --logs-dir "$RUNNER_TEMP/control-logs" init --timeout 120 --skip-bootstrap-mono-gecko
+          touch "$prefix/.swcompat-netfx481-disposable" "$prefix/.swcompat-webview2-disposable" "$prefix/.swcompat-solidworks-installer-disposable"
+          export WINEPREFIX="$prefix" WINEARCH=win64 WINEDEBUG=-all
+          cleanup() { "$RUNNER_TEMP/msxml3-wine-build/wiage/bin/wineserver" -k || true; "$RUNNER_TEMP/msxml3-wine-build/wiage/bin/wineserver" -w || true; }
+          trap cleanup EXIT
+          "$SWCOMPAT_WINE" build/browser_arguments_control.exe --self-test

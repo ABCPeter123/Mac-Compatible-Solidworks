@@ -1,0 +1,11 @@
+cmake_minimum_required(VERSION 3.20)
+project(swcompat_browser_arguments_control LANGUAGES CXX)
+if(NOT WIN32 OR NOT MSVC)
+    message(FATAL_ERROR "Build this Windows control with MSVC.")
+endif()
+add_executable(browser_arguments_control ../browser_arguments_control.cpp)
+target_compile_features(browser_arguments_control PRIVATE cxx_std_17)
+target_compile_options(browser_arguments_control PRIVATE /W4 /EHsc /utf-8)
+target_link_libraries(browser_arguments_control PRIVATE shell32)
+set_property(TARGET browser_arguments_control PROPERTY
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
