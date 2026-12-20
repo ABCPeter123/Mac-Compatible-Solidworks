@@ -5,6 +5,7 @@ import re
 import sys
 
 from scripts.webview2_policy_trial import installed_policy, invoke, helper_digest
+from scripts.wine_browser_launch_trace import synthetic_probe
 from scripts.pinned_prefix_cleanup import quiesce_pinned_prefix
 from scripts.solidworks_bootstrap_trial import validate_prefix
 
@@ -63,7 +64,13 @@ def main():
         for view, probe in probes.items():
             for target, expected in (("control-base", b"ABSENT"), ("control-test", b"PRESENT")):
                 with installed_policy(wine, prefix, helper, env, target, view):
-                    code, lines = invoke(wine, probe, env, "--policy-self-test")
+                    if target == "control-test":
+                        code, lines, trace = synthetic_probe(wine, probe, env, lambda: quiesce_pinned_prefix(wine, prefix))
+                        print("SWCOMPAT_POLICY_TRACE_" + view + "=" + trace, flush=True)
+                        if trace != "FLAG_AT_PROCESS_CREATION":
+                            raise SystemExit(1)
+                    else:
+                        code, lines = invoke(wine, probe, env, "--policy-self-test")
                     result = classify(code, lines, expected)
                     print("SWCOMPAT_POLICY_" + view + "_" + target.replace("-", "_").upper() + "=" + result, flush=True)
                     if result != "PASS":

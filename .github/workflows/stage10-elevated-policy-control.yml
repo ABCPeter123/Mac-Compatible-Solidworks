@@ -78,7 +78,9 @@ jobs:
         with:
           python-version: '3.12'
       - name: Verify bounded diagnostic classification
-        run: python3 -m unittest discover -s tests -p test_webview2_policy_control_standalone.py -v
+        run: |
+          python3 -m unittest discover -s tests -p test_webview2_policy_control_standalone.py -v
+          python3 -m unittest discover -s tests -p test_wine_browser_launch_trace.py -v
       - uses: actions/download-artifact@v4
         with:
           name: self-authored-policy-hosts

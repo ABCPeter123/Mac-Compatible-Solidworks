@@ -504,6 +504,7 @@ int main(int argc, char **argv) {
     const bool policy_test = argc == 2 && !std::strcmp(argv[1], "--policy-self-test");
     if (policy_test) {
         std::printf("SWCOMPAT_WV2_POLICY_TOKEN=%s\n", host_token_elevation(GetCurrentProcess()));
+        std::printf("SWCOMPAT_WV2_POLICY_PROCESS_ID=%lx\n", static_cast<unsigned long>(GetCurrentProcessId()));
         std::fflush(stdout);
     }
     HMODULE dll = LoadLibraryW(L"WebView2Loader.dll");
