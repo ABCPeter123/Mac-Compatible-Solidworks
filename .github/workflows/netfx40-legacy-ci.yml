@@ -492,6 +492,7 @@ jobs:
           python3 -m unittest discover -s tests -p 'test_netfx481_webview2_persistence.py' -v
           python3 -m unittest discover -s tests -p 'test_solidworks_matched_root_trial.py' -v
           python3 -m unittest discover -s tests -p 'test_webview2_policy_trial.py' -v
+          python3 -m unittest discover -s tests -p 'test_browser_argument_evidence.py' -v
           python3 -m unittest discover -s tests -p 'test_solidworks_manager_extraction.py' -v
           python3 -m unittest discover -s tests -p 'test_solidworks_installer_log_diagnostics.py' -v
       - name: Verify matched installation rollback tests before original media work
@@ -1159,6 +1160,18 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
+          foreach ($arch in @('Win32', 'x64')) {
+            $dir = "build/arguments-$arch"
+            cmake -S probes/browser-arguments-control -B $dir -G "Visual Studio 18 2026" -A $arch
+            if ($LASTEXITCODE -ne 0) { throw "Browser arguments configure failed" }
+            cmake --build $dir --config Release --target browser_arguments_control
+            if ($LASTEXITCODE -ne 0) { throw "Browser arguments build failed" }
+          }
+          New-Item -ItemType Directory -Force build/webview-x86 | Out-Null
+          Copy-Item build/arguments-x64/Release/browser_arguments_control.exe build/browser_arguments_control.exe
+          Copy-Item build/arguments-Win32/Release/browser_arguments_control.exe build/webview-x86/browser_arguments_control.exe
+          & build/browser_arguments_control.exe --self-test
+          if ($LASTEXITCODE -ne 0) { throw "Native browser arguments control failed" }
           cmake -S probes/installer-ui -B build/installer-ui -G "Visual Studio 18 2026" -A x64
           if ($LASTEXITCODE -ne 0) { throw "Win32 census CMake configure failed" }
           cmake --build build/installer-ui --config Release --parallel 2
@@ -1196,6 +1209,8 @@ jobs:
             build/webview-policy-64/webview2_render_probe.exe
             build/webview2_win32_launch.exe
             build/solidworks_installer_ui_probe.exe
+            build/browser_arguments_control.exe
+            build/webview-x86/browser_arguments_control.exe
             build/delegated_setup_probe.exe
             build/netfx481_cad_prerequisites_x86.exe
             build/netfx481_cad_prerequisites_x64.exe
@@ -2849,6 +2864,12 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m scripts.webview2_policy_trial
+      - name: Verify browser argument observation on synthetic fixtures
+        if: inputs.try_matched_root_identity && inputs.try_solidworks_after_ipd && github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/stage10-authentic-integrated'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m scripts.browser_arguments_control
       - name: Verify staged synthetic root relay in matched prefix
         id: integrated_root
         if: inputs.try_matched_root_identity
@@ -3071,6 +3092,7 @@ jobs:
               test "$SWCOMPAT_X86_FOREGROUND_OUTCOME" = success
               test "$SWCOMPAT_WEBVIEW2_POLICY_OUTCOME" = success
               test "$SWCOMPAT_WINE_WEBVIEW2_POLICY_CONTROL" = PASS
+              test "$SWCOMPAT_BROWSER_ARGUMENT_CONTROL" = PASS
               test -n "$SWCOMPAT_ROOT_LAUNCHER_SHA256"
               test -n "$SWCOMPAT_ROOT_OBSERVER_SHA256"
             else

@@ -57,6 +57,10 @@ def browser_runtime_file_enabled(env, virtual_enabled):
     return virtual_enabled and env.get("SWCOMPAT_BROWSER_RUNTIME_CONTROL") == "PASS"
 
 
+def browser_arguments_enabled(env, runtime_enabled):
+    return runtime_enabled and env.get("SWCOMPAT_BROWSER_ARGUMENT_CONTROL") == "PASS"
+
+
 def root_launch_environment(env, prefix):
     profile = root_render_profile(env)
     launch_env = launch_environment(env, prefix, "matched-native-dxmt")
@@ -207,12 +211,15 @@ def run(env):
     bound = env.get("SWCOMPAT_ROOT_BOUND_WINDOW") == "1"
     virtual_enabled = virtual_census_enabled(env, bound)
     runtime_file_enabled = browser_runtime_file_enabled(env, virtual_enabled)
+    arguments_enabled = browser_arguments_enabled(env, runtime_file_enabled)
+    launch_env.pop("SWCOMPAT_BROWSER_ARGUMENT_CONTROL", None)
     launch_env.pop("SWCOMPAT_VIRTUAL_CONTROL", None)
     launch_env.pop("SWCOMPAT_BROWSER_RUNTIME_CONTROL", None)
     launch_env.update(SWCOMPAT_SYNTHETIC_PID_MAP="1", SWCOMPAT_PRIVATE_ROOT_LAUNCH="1",
                       SWCOMPAT_ROOT_MSAA_CENSUS="1", SWCOMPAT_ROOT_MANAGER="1", SWCOMPAT_ROOT_MODULE_CENSUS="1",
                       SWCOMPAT_ROOT_VIRTUAL_CENSUS="1" if virtual_enabled else "0",
                       SWCOMPAT_ROOT_BROWSER_RUNTIME="1" if runtime_file_enabled else "0",
+                      SWCOMPAT_ROOT_BROWSER_ARGUMENTS="1" if arguments_enabled else "0",
                       SWCOMPAT_ROOT_HOST_FAMILY="1" if bound else "0")
     delegated = env.get("SWCOMPAT_ROOT_DELEGATED_BOUND") == "1"
     if delegated:
@@ -262,7 +269,7 @@ def run(env):
                                         cleanup_fn=_terminate_private_setup_wineserver, require_census=True,
                                         manager_diagnostics=True, late_capture=True, require_modules=True,
                                         binding=binding, density_diagnostic=bound, require_virtual_census=virtual_enabled,
-                                        require_host_family=bound)
+                                        require_host_family=bound, require_browser_arguments=arguments_enabled)
             report["installer_log_evidence"] = (
                 inspect_new_logs(log_baseline, log_snapshot(prefix)) if report.get("cleanup") == "PREFIX_REAPED"
                 else {"status": "UNAVAILABLE", "new_summaries": 0, "sample_truncated": False, "indicators": []})
@@ -309,7 +316,8 @@ def run(env):
                                   "dxmt_cpu_canvas_foreground": "matched-native-dxmt-cpu-canvas-foreground"}[render_profile],
         browser_render_profile_requested=render_profile,
         browser_policy_requested=("HKLM_SLDIM_RENDERING" if render_profile == "dxmt_cpu_canvas_foreground" else "NOT_REQUESTED"),
-        browser_policy_adoption="NOT_VERIFIED",
+        browser_policy_adoption=("REQUESTED_FLAGS_OBSERVED" if render_profile == "dxmt_cpu_canvas_foreground" and
+                                 report.get("native_browser_arguments") == "ALL_PRESENT" else "NOT_VERIFIED"),
         virtual_accessibility_control=("PASS" if virtual_enabled else "UNAVAILABLE" if bound else "NOT_REQUESTED"),
         browser_runtime_file_control=("PASS" if runtime_file_enabled else "UNAVAILABLE" if bound else "NOT_REQUESTED"),
         macos_onscreen_pixels="NOT_VERIFIED", installation_manager_ui="NOT_VERIFIED",

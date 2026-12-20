@@ -1187,6 +1187,8 @@ static bool browser_child_class(HWND hwnd, bool &readable) {
 #include "browser_layout.h"
 #include "browser_structure.h"
 #include "browser_runtime_file.h"
+#include "browser_arguments.h"
+#include "verified_browser_arguments.h"
 #include "host_token_elevation.h"
 
 // GetWindowLongPtr can legitimately return zero; distinguish API failure.
@@ -1694,6 +1696,9 @@ static int private_root_launch(int control) {
     wchar_t runtime_flag[4] = {};
     const bool runtime_requested = bound_mode &&
         GetEnvironmentVariableW(L"SWCOMPAT_ROOT_BROWSER_RUNTIME", runtime_flag, 4) == 1 && runtime_flag[0] == L'1';
+    wchar_t arguments_flag[4] = {};
+    const bool arguments_requested = runtime_requested &&
+        GetEnvironmentVariableW(L"SWCOMPAT_ROOT_BROWSER_ARGUMENTS", arguments_flag, 4) == 1 && arguments_flag[0] == L'1';
     const bool virtual_requested = bound_mode && manager_requested && census_requested &&
         GetEnvironmentVariableW(L"SWCOMPAT_ROOT_VIRTUAL_CENSUS", virtual_flag, 4) == 1 &&
         virtual_flag[0] == L'1';
@@ -1754,6 +1759,7 @@ static int private_root_launch(int control) {
             const char *ancestor_location = "UNAVAILABLE";
             const char *layout = "UNAVAILABLE";
             const char *runtime_file = "UNAVAILABLE";
+            const char *arguments = "UNAVAILABLE";
             if (census_requested) {
                 const DWORD owner = before.identity.nodes[before.identity.count - 1].pid;
                 census = msaa_readonly_census(before.window, owner);
@@ -1770,6 +1776,8 @@ static int private_root_launch(int control) {
                         layout = browser_layout(root.hProcess, before.window, before.handles.back());
                     if (runtime_requested && verified_browser_census)
                         runtime_file = browser_runtime_file(root.hProcess);
+                    if (arguments_requested && !std::strcmp(runtime_file, "SAME_INSTALLED_FILE"))
+                        arguments = verified_browser_arguments(root.hProcess);
                 }
                 if (module_requested) {
                     modules = owner_module_families(owner, module_complete, &host_flags);
@@ -1825,6 +1833,8 @@ static int private_root_launch(int control) {
                         else
                             std::printf("SWCOMPAT_PRIVATE_HOST_FAMILY=UNAVAILABLE,WINDOW=%s,TOKEN=%s\n", host_window, token);
                         print_browser_structure(structure);
+                        if (arguments_requested)
+                            std::printf("SWCOMPAT_PRIVATE_BROWSER_ARGUMENTS=%s\n", arguments);
                     }
                 }
                 std::fflush(stdout);
