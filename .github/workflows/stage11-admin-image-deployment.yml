@@ -1,0 +1,21 @@
+name: SOLIDWORKS administrative image deployment tests
+on:
+  push:
+    branches: [experiment/stage11-admin-image-deployment]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test synthetic administrative images
+        run: python -m unittest discover -s tests -p test_solidworks_admin_image.py -v
