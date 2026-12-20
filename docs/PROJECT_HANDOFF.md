@@ -1,6 +1,18 @@
 # Project handoff and linear roadmap
 
-**Last checkpoint:** 2026-12-20 UTC, genuine elevated policy trial failed visibility.
+**Last checkpoint:** 2026-12-20 UTC, browser argument observation integrated.
+**Goal:** Run the original legitimately licensed Windows SOLIDWORKS application on Apple Silicon macOS through Wine/Wiage, Rosetta and Metal.
+**Current priority:** Nine of 14 scoped stages verified (64.3%). Stage 10 remains partial. Active experiment/stage10-authentic-integrated at 7f82433348d81df8e04012acd7b9111d9bbce66f. Draft PR #302 remains open at c953eb8d4632d787e12e56d3b7ae515320ef204b and is unmerged.
+
+[50574849870](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50574849870) passed Windows and Apple Silicon synthetic controls at 1da860ec1f99d533dd978aa27ecf6ffaeaa0adaf. Both 32-bit and 64-bit fixtures passed baseline, four fixed rendering switches, and subprocess classification. The observer uses ordinary read-only process access without enabling privileges. It returns only fixed categories and never prints or saves command lines. The installed file comparison remains a point-in-time disk identity check.
+
+Commit 7f82433 integrates the check into the bound genuine trial after same-prefix controls. It checks only ancestry-verified installed browser processes and excludes subprocesses from the primary browser result. It preserves the identity, visibility and cleanup gates. Local Python syntax, YAML, 3 new tests, 38 relay tests and 15 trial tests passed. [50575263514](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50575263514) integrated CI is pending. [50575263478](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50575263478) source preflight is pending.
+
+[50573227296](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50573227296) failed the Wine trace experiment with FLAG_NOT_VISIBLE. It found a matching successful synthetic spawn but did not establish flag absence. The trace method was not integrated. [50566558900](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50566558900) remains the latest completed genuine trial. Identity, binding and cleanup passed, visibility failed and actual policy adoption was unverified.
+
+**Next action:** Inspect jobs and failed logs for 50575263514 and 50575263478. After same-job controls pass, inspect native_browser_arguments in the sanitized genuine report from scripts/solidworks_matched_root_trial.py. ALL_PRESENT establishes requested flags were observed, not that they fixed visibility. NONE_PRESENT, PARTIAL, MIXED, OTHER_FILE, NOT_OBSERVED and UNAVAILABLE require separate interpretation. Preserve verified identity, INTERIOR_VARIATION and PREFIX_REAPED acceptance. Full installation NOT_VERIFIED, activation NOT_ATTEMPTED, CAD NOT_TESTED and compatibility NOT_DEMONSTRATED. Stage 11 remains pending.
+
+**Prior checkpoint:** 2026-12-20 UTC, genuine elevated policy trial failed visibility.
 **Goal:** Run the original legitimately licensed Windows SOLIDWORKS application on Apple Silicon macOS through Wine/Wiage, Rosetta and Metal.
 **Current priority:** Nine scoped stages verified (64.3% of 14). Stage 10 remains partial. Active experiment/stage10-authentic-integrated at b17fcda2118720d7dffcb92de4a2012278cc92cd. Draft PR #302 remains open at c953eb8d4632d787e12e56d3b7ae515320ef204b and is unmerged.
 
