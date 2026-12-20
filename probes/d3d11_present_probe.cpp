@@ -1,9 +1,10 @@
 // Self-authored synthetic D3D11/DXGI control, no vendor content.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#include <d3d11.h>
+#include <d3d11_1.h>
 #include <dxgi1_2.h>
 #include <dcomp.h>
+#include <d2d1_1.h>
 #include <dwmapi.h>
 #include <wrl/client.h>
 #include <cstdio>
@@ -74,6 +75,22 @@ static void run_composition(HWND w){
         report("DCOMP","WARP",h);
     }
     if(FAILED(h)||!dev||!ctx)return;
+    report("FEATURE","DEVICE_LEVEL",static_cast<HRESULT>(dev->GetFeatureLevel()));
+    ComPtr<ID3D11Device1> dev1;
+    h=dev.As(&dev1);
+    report("FEATURE","DEVICE1",h);
+    if(SUCCEEDED(h)&&dev1){
+        const D3D_FEATURE_LEVEL levels[]={D3D_FEATURE_LEVEL_9_1,D3D_FEATURE_LEVEL_9_2,
+            D3D_FEATURE_LEVEL_9_3,D3D_FEATURE_LEVEL_10_0,D3D_FEATURE_LEVEL_10_1,D3D_FEATURE_LEVEL_11_0};
+        const char *names[]={"FL91","FL92","FL93","FL100","FL101","FL110"};
+        for(int i=0;i<6;++i){
+            ComPtr<ID3DDeviceContextState> state;
+            D3D_FEATURE_LEVEL chosen=static_cast<D3D_FEATURE_LEVEL>(0);
+            HRESULT check=dev1->CreateDeviceContextState(0,&levels[i],1,D3D11_SDK_VERSION,
+                __uuidof(ID3D11Device1),&chosen,&state);
+            report("FEATURE",names[i],check);
+        }
+    }
     ComPtr<IDXGIDevice> dxgi;h=dev.As(&dxgi);
     report("DCOMP","DXGI_DEVICE",h);if(FAILED(h))return;
     ComPtr<IDCompositionDevice> composition;
@@ -96,6 +113,26 @@ static void run_composition(HWND w){
     ComPtr<IDXGISwapChain1> swap;
     h=factory->CreateSwapChainForComposition(dev.Get(),&desc,nullptr,&swap);
     report("DCOMP","SWAPCHAIN",h);if(FAILED(h)||!swap)return;
+    // Reproduce the public API sequence used by Wine's visual SetContent.
+    // Record each stage independently, then invoke the original API unchanged.
+    ComPtr<IDXGIDevice> swap_device;
+    HRESULT d2d_hr=swap->GetDevice(IID_PPV_ARGS(&swap_device));
+    report("D2D","SWAP_DEVICE",d2d_hr);
+    if(SUCCEEDED(d2d_hr)&&swap_device){
+        ComPtr<ID2D1Device> d2d;
+        d2d_hr=D2D1CreateDevice(swap_device.Get(),nullptr,&d2d);
+        report("D2D","CREATE",d2d_hr);
+        if(SUCCEEDED(d2d_hr)&&d2d){
+            ComPtr<ID2D1DeviceContext> context;
+            d2d_hr=d2d->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,&context);
+            report("D2D","CONTEXT",d2d_hr);
+            if(SUCCEEDED(d2d_hr)&&context){
+                ComPtr<ID2D1GdiInteropRenderTarget> interop;
+                d2d_hr=context.As(&interop);
+                report("D2D","INTEROP",d2d_hr);
+            }
+        }
+    }
     h=visual->SetContent(swap.Get());
     report("DCOMP","CONTENT",h);if(FAILED(h))return;
     h=target->SetRoot(visual.Get());
