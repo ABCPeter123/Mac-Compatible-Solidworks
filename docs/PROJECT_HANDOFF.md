@@ -1,16 +1,16 @@
 # Project handoff and linear roadmap
 
-**Last checkpoint:** 2026-12-20 UTC, elevated WebView2 policy trial committed, CI running.
+**Last checkpoint:** 2026-12-20 UTC, elevated WebView2 policy control failed.
 **Goal:** Run the original legitimately licensed Windows SOLIDWORKS application on Apple Silicon macOS through Wine/Wiage, Rosetta and Metal.
 **Current priority:** Nine scoped stages verified (64.3% of 14). Stage 10 remains partial. Active experiment/stage10-authentic-integrated at c21e90bf42e736f6cc8af10a22ccd2fad45c17bc. Draft PR #302 remains open at c953eb8d4632d787e12e56d3b7ae515320ef204b and is unmerged.
 
-[50560218795](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50560218795) is in progress at this checkpoint. POSIX source and Windows authentication/compiler jobs 156008839751 and 156009045026 passed. Apple Silicon job 156010155728 is still running. Do not count the new policy control or genuine launch as passed until the job completes.
+[50560218795](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50560218795) completed with failure. POSIX source and Windows authentication/compiler jobs 156008839751 and 156009045026 passed. Apple Silicon job 156010155728 failed at POLICY_SYNTHETIC_TOKEN. The genuine launch was skipped. The control did not distinguish an unelevated host from failure before token reporting, so the cause remains unconfirmed.
 
 The prior genuine run [50554232887](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50554232887) verified identity and bound window ownership, observed an elevated MFC host, and reaped the prefix. The root timed out and native visibility remained NO_INTERIOR_VARIATION. Signed manifest audit [50553884416](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50553884416) found SLDIM HIGHEST_AVAILABLE. Microsoft documents that elevated WebView2 hosts ignore environment overrides and honor HKLM policy overrides. Earlier requested flags were therefore not verified as applied.
 
 Commit c21e90b adds a fixed, application-specific HKLM rendering policy for the authenticated SLDIM engine in the marked disposable Wine prefix. scripts/webview2_policy_trial.py requires elevated synthetic 32-bit and 64-bit hosts to show the expected baseline and policy command-line difference before the genuine launch. The helper refuses native Windows, arbitrary flags and existing values. It removes only its matching value and reaps the prefix. Real SLDIM policy adoption remains unverified. Native pixel, identity and cleanup acceptance gates remain unchanged.
 
-**Next action:** Read completed job 156010155728 logs for SWCOMPAT_WV2_POLICY_CONTROL and the genuine trial report. If the control fails, diagnose its fixed stage in scripts/webview2_policy_trial.py and probes/webview2_render_probe.cpp before another private launch. If it passes, require genuine INTERIOR_VARIATION, verified binding and PREFIX_REAPED before advancing Stage 10. Never infer success from synthetic controls. Full installation NOT_VERIFIED, activation NOT_ATTEMPTED, CAD NOT_TESTED and compatibility NOT_DEMONSTRATED. Stage 11 remains pending.
+**Next action:** Add early token and bounded startup-stage reporting to probes/webview2_render_probe.cpp. Test a self-authored highestAvailable manifest matching SLDIM in a synthetic-only Apple Silicon run. Require both policy differentials before another private launch. For genuine acceptance require INTERIOR_VARIATION, verified binding and PREFIX_REAPED. Never infer success from synthetic controls. Full installation NOT_VERIFIED, activation NOT_ATTEMPTED, CAD NOT_TESTED and compatibility NOT_DEMONSTRATED. Stage 11 remains pending.
 
 **Prior checkpoint:** 2026-12-19 UTC, installed browser file comparison completed.
 **Goal:** Run the original legitimately licensed Windows SOLIDWORKS application on Apple Silicon macOS through Wine/Wiage, Rosetta and Metal.
