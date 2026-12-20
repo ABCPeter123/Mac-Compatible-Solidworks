@@ -1364,12 +1364,19 @@ static bool cross_process_browser_host_control(HWND parent) {
         return false;
     CloseHandle(child.hThread);
     HANDLE self=GetCurrentProcess();
-    bool observed=false, rejected=false, census_rejected=false, verified_census=false;
+    bool observed=false, rejected=false, census_rejected=false, verified_census=false, layout_verified=false;
     const ULONGLONG deadline=GetTickCount64()+8000;
     while (GetTickCount64()<deadline && WaitForSingleObject(child.hProcess,0)==WAIT_TIMEOUT) {
         pump_browser_fixture_messages();
         if (!observed && !std::strcmp(browser_host_window(self,parent,self,family),"VISIBLE_CLASS")) {
             observed=true;
+            const char *layout="UNAVAILABLE", *wrong_layout="UNAVAILABLE";
+            BrowserStructure shape=browser_coherent_structure(self,parent,self,layout,family);
+            BrowserStructure wrong=browser_coherent_structure(self,parent,self,wrong_layout,L"SWCompatWrongFamily.exe");
+            layout_verified=shape.complete && shape.widgets==1 &&
+                std::strcmp(layout,"NO_VISIBLE") && std::strcmp(layout,"UNAVAILABLE") &&
+                !std::strcmp(layout,shape.widget_layout) && !wrong.complete &&
+                !std::strcmp(wrong_layout,"UNAVAILABLE");
             rejected=!std::strcmp(browser_host_window(self,parent,self,L"SWCompatWrongFamily.exe"),"UNAVAILABLE")
                 && !std::strcmp(browser_host_window(self,parent,child.hProcess,family),"UNAVAILABLE");
             const MsaaCensus census=msaa_readonly_census(parent,GetCurrentProcessId());
@@ -1405,13 +1412,14 @@ static bool cross_process_browser_host_control(HWND parent) {
     CloseHandle(child.hProcess);
     pump_browser_fixture_messages();
     const bool absent=!std::strcmp(browser_host_window(self,parent,self,family),"NOT_OBSERVED");
-    if (observed&&rejected&&census_rejected&&verified_census&&stopped&&code==0&&absent) {
+    if (observed&&rejected&&census_rejected&&verified_census&&layout_verified&&stopped&&code==0&&absent) {
         puts("SWCOMPAT_BROWSER_HOST_CROSS_PROCESS_CONTROL=PASS");
+        puts("SWCOMPAT_BROWSER_LAYOUT_CROSS_PROCESS_CONTROL=PASS");
         puts("SWCOMPAT_MSAA_CROSS_PROCESS_REJECTION_CONTROL=PASS");
         puts("SWCOMPAT_MSAA_VERIFIED_BROWSER_CENSUS_CONTROL=PASS");
         puts("SWCOMPAT_MSAA_MAPPING_SCOPE_CONTROL=PASS");
     }
-    return observed&&rejected&&census_rejected&&verified_census&&stopped&&code==0&&absent;
+    return observed&&rejected&&census_rejected&&verified_census&&layout_verified&&stopped&&code==0&&absent;
 }
 static bool browser_census_retry_control() {
     unsigned samples = 0, pauses = 0, checks = 0;

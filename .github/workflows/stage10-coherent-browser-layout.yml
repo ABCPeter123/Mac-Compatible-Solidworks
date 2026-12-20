@@ -29,7 +29,7 @@ jobs:
           cmake --build build/installer-ui --config Release --parallel 2
           if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
           $probe = 'build/installer-ui/Release/solidworks_installer_ui_probe.exe'
-          foreach ($test in @('--browser-layout-self-test', '--browser-structure-self-test')) {
+          foreach ($test in @('--browser-layout-self-test', '--browser-structure-self-test', '--browser-host-window-control')) {
             & $probe $test
             if ($LASTEXITCODE -ne 0) { throw 'Native layout control failed' }
           }

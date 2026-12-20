@@ -133,8 +133,20 @@ static BrowserStructure browser_structure(HANDLE root, HWND bound, HANDLE owner,
         owner_after.pid != owner_before.pid || owner_after.created != owner_before.created ||
         !GetWindowThreadProcessId(bound, &final_pid) || final_pid != owner_before.pid)
         return result;
-    if (snapshot && !browser_layout_snapshot_valid(bound, *snapshot)) return result;
-    if (snapshot) result.widget_layout = snapshot->widget_coverage;
+    if (snapshot) {
+        if (snapshot->visibility.size() != snapshot->widget_classes.size()) return result;
+        unsigned visible_count = 0, visible_widgets = 0;
+        for (std::size_t i = 0; i < snapshot->visibility.size(); ++i) {
+            if (snapshot->visibility[i].first != snapshot->widget_classes[i].first) return result;
+            if (snapshot->visibility[i].second) {
+                ++visible_count;
+                if (snapshot->widget_classes[i].second) ++visible_widgets;
+            }
+        }
+        if (result.count != visible_count || result.widgets != visible_widgets ||
+            !browser_layout_snapshot_valid(bound, *snapshot)) return result;
+        result.widget_layout = snapshot->widget_coverage;
+    }
     result.complete = true;
     return result;
 }
@@ -142,10 +154,11 @@ static BrowserStructure browser_structure(HANDLE root, HWND bound, HANDLE owner,
 // Layout and structure must describe the same revalidated window hierarchy.
 // An unstable sample produces UNAVAILABLE for both rather than conflicting reports.
 static BrowserStructure browser_coherent_structure(HANDLE root, HWND bound, HANDLE owner,
-                                                   const char *&layout) {
+                                                   const char *&layout,
+                                                   const wchar_t *family = L"msedgewebview2.exe") {
     BrowserLayoutSnapshot snapshot;
-    const char *coverage = browser_layout(root, bound, owner, L"msedgewebview2.exe", &snapshot);
-    BrowserStructure result = browser_structure(root, bound, owner, L"msedgewebview2.exe", &snapshot);
+    const char *coverage = browser_layout(root, bound, owner, family, &snapshot);
+    BrowserStructure result = browser_structure(root, bound, owner, family, &snapshot);
     layout = result.complete ? coverage : "UNAVAILABLE";
     return result;
 }
