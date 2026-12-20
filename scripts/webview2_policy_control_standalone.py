@@ -23,6 +23,8 @@ def classify(code, lines, expected):
               for x in lines if x.startswith(b"SWCOMPAT_WV2_RENDER_STAGE=")]
     if len(stages) == 1 and stages[0] in STAGES:
         return "PROBE_" + stages[0]
+    if b"SWCOMPAT_WV2_POLICY_ARGUMENT=UNAVAILABLE" in lines:
+        return "CDP_UNAVAILABLE"
     if code != 0:
         return "PROBE_FAILED"
     if lines.count(b"SWCOMPAT_WV2_POLICY_ARGUMENT=" + expected) != 1:
