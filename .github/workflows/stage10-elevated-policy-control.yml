@@ -46,7 +46,7 @@ jobs:
           $vcvars = Join-Path $vs 'VC/Auxiliary/Build/vcvars64.bat'
           $cmd = "@echo off" + [Environment]::NewLine + 'call "' + $vcvars + '"' + [Environment]::NewLine + 'cl /nologo /W4 /O2 /DSWCOMPAT_WEBVIEW2 /Fe:out\webview2_win32_launch.exe probes\netfx481_win32_launch.c' + [Environment]::NewLine + 'exit /b %errorlevel%'
           Set-Content build/compile.cmd $cmd -Encoding ascii
-          & cmd.exe /d /c build/compile.cmd
+          & cmd.exe /d /c build\compile.cmd
           if ($LASTEXITCODE -ne 0) { throw 'Launcher compilation failed' }
       - name: Authenticate official runtime digest
         shell: pwsh
