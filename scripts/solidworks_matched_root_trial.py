@@ -22,6 +22,8 @@ from scripts.solidworks_installer_log_diagnostics import snapshot as log_snapsho
 from scripts.private_root_native_relay import observe_and_finish
 from scripts.netfx481_webview2_render import PROFILES
 from scripts.pinned_prefix_cleanup import quiesce_pinned_prefix as _terminate_private_setup_wineserver
+from scripts.installer_media_preflight import analyze_pe
+from scripts import webview2_policy_trial as browser_policy
 
 REPO = "ABCPeter123/Mac-Compatible-Solidworks"
 REF = "refs/heads/experiment/stage10-authentic-integrated"
@@ -58,7 +60,7 @@ def browser_runtime_file_enabled(env, virtual_enabled):
 def root_launch_environment(env, prefix):
     profile = root_render_profile(env)
     launch_env = launch_environment(env, prefix, "matched-native-dxmt")
-    if profile != "dxmt":
+    if profile not in {"dxmt", "dxmt_cpu_canvas_foreground"}:
         # Fixed rendering-only switches, never a security or policy change.
         launch_env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = " ".join(PROFILES[profile])
     launch_env.pop("SWCOMPAT_ROOT_RENDER_PROFILE", None)
@@ -86,6 +88,10 @@ def require_scope(env, platform):
     if env.get("SWCOMPAT_ROOT_DELEGATED_BOUND") == "1" and env.get("SWCOMPAT_ROOT_BOUND_WINDOW") != "1":
         raise ValueError("Delegated observation requires bound windows")
     root_render_profile(env)
+    if (root_render_profile(env) == "dxmt_cpu_canvas_foreground" and
+            (env.get("SWCOMPAT_WINE_WEBVIEW2_POLICY_CONTROL") != "PASS" or
+             not re.fullmatch(r"[a-fA-F0-9]{64}", env.get("SWCOMPAT_WEBVIEW2_POLICY_HELPER_SHA256", "")))):
+        raise ValueError("Live elevated WebView2 policy control required")
 
 
 def digest(path):
@@ -176,6 +182,10 @@ def preflight(env):
         require_component(launcher, env.get("SWCOMPAT_ROOT_LAUNCHER_SHA256"))
     with phase("OBSERVER_DIGEST"):
         require_component(observer, env.get("SWCOMPAT_ROOT_OBSERVER_SHA256"))
+    if root_render_profile(env) == "dxmt_cpu_canvas_foreground":
+        with phase("POLICY_HELPER_DIGEST"):
+            require_component(Path("build/webview-x86/webview2_render_probe.exe"),
+                              env.get("SWCOMPAT_WEBVIEW2_POLICY_HELPER_SHA256"))
     with phase("MEDIA_DIGEST_CONFIG"):
         if not re.fullmatch(r"[a-fA-F0-9]{64}", env.get("SWCOMPAT_INSTALLER_SHA256", "")):
             raise ValueError("Invalid expected digest")
@@ -232,7 +242,17 @@ def run(env):
     try:
         from scripts.launch_native_window_binding import binding_session
         session=binding_session(launch_env,observer.resolve()) if bound else nullcontext((launch_env,None))
-        with phase("RELAY"), session as (scoped,binding):
+        policy_session = nullcontext()
+        if render_profile == "dxmt_cpu_canvas_foreground":
+            with phase("POLICY_PREPARE"):
+                policy_wine, policy_prefix, helper, policy_env = browser_policy.checked_inputs(env, sys.platform)
+                architecture = analyze_pe(staged).get("architecture")
+                if architecture not in {"x86", "x64"}:
+                    raise ValueError("Unexpected manager architecture")
+                view = "32" if architecture == "x86" else "64"
+                policy_session = browser_policy.installed_policy(policy_wine, policy_prefix, helper, policy_env,
+                                                                 "installer", view)
+        with phase("RELAY"), policy_session, session as (scoped,binding):
             with phase("LAUNCH_START"):
                 mode = "--owner-private-staged-delegated" if delegated else "--owner-private-staged-launch"
                 p = subprocess.Popen([str(wine), str(launcher.resolve()), mode],
@@ -288,6 +308,8 @@ def run(env):
                                   "dxmt_software": "matched-native-dxmt-browser-software",
                                   "dxmt_cpu_canvas_foreground": "matched-native-dxmt-cpu-canvas-foreground"}[render_profile],
         browser_render_profile_requested=render_profile,
+        browser_policy_requested=("HKLM_SLDIM_RENDERING" if render_profile == "dxmt_cpu_canvas_foreground" else "NOT_REQUESTED"),
+        browser_policy_adoption="NOT_VERIFIED",
         virtual_accessibility_control=("PASS" if virtual_enabled else "UNAVAILABLE" if bound else "NOT_REQUESTED"),
         browser_runtime_file_control=("PASS" if runtime_file_enabled else "UNAVAILABLE" if bound else "NOT_REQUESTED"),
         macos_onscreen_pixels="NOT_VERIFIED", installation_manager_ui="NOT_VERIFIED",

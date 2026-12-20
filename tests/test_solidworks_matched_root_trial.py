@@ -99,15 +99,16 @@ class MatchedRootTrialTests(unittest.TestCase):
         env={**allowed(), "SWCOMPAT_ROOT_RENDER_PROFILE":"dxmt_cpu_canvas_foreground",
              "SWCOMPAT_ROOT_BOUND_WINDOW":"1", "SWCOMPAT_X86_CPU_OUTCOME":"success",
              "SWCOMPAT_X86_FOREGROUND_OUTCOME":"success",
+             "SWCOMPAT_WINE_WEBVIEW2_POLICY_CONTROL":"PASS",
+             "SWCOMPAT_WEBVIEW2_POLICY_HELPER_SHA256":"a"*64,
              "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS":"inherited"}
         require_scope(env,"darwin")
         launch=root_launch_environment(env,Path("/test/prefix"))
-        self.assertEqual(launch["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"],
-                         "--disable-accelerated-2d-canvas --disable-background-timer-throttling "
-                         "--disable-renderer-backgrounding --disable-backgrounding-occluded-windows")
+        self.assertNotIn("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",launch)
         self.assertNotIn("SWCOMPAT_X86_FOREGROUND_OUTCOME",launch)
         for key in ("SWCOMPAT_ROOT_BOUND_WINDOW","SWCOMPAT_X86_CPU_OUTCOME",
-                    "SWCOMPAT_X86_FOREGROUND_OUTCOME"):
+                    "SWCOMPAT_X86_FOREGROUND_OUTCOME", "SWCOMPAT_WINE_WEBVIEW2_POLICY_CONTROL",
+                    "SWCOMPAT_WEBVIEW2_POLICY_HELPER_SHA256"):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 require_scope({k:v for k,v in env.items() if k!=key},"darwin")
 
@@ -174,6 +175,11 @@ class MatchedRootTrialTests(unittest.TestCase):
         self.assertIn("steps.integrated_x86_no_dcomp.outcome",launch)
         self.assertIn("steps.integrated_x86_software.outcome",launch)
         self.assertIn("steps.integrated_x86_foreground.outcome",launch)
+        self.assertIn("steps.integrated_webview_policy.outcome",launch)
+        self.assertLess(body.index("python3 -m scripts.webview2_policy_trial"),
+                        body.index("      - name: Verify staged synthetic root relay in matched prefix"))
+        self.assertLess(launch.index('test "$SWCOMPAT_WINE_WEBVIEW2_POLICY_CONTROL" = PASS'),
+                        launch.index("scripts.solidworks_private_media_fetch"))
         self.assertLess(launch.index('test "$SWCOMPAT_X86_FOREGROUND_OUTCOME" = success'),
                         launch.index("scripts.solidworks_private_media_fetch"))
         self.assertLess(body.index("python3 -m scripts.webview2_x86_control --foreground-cpu-canvas"),

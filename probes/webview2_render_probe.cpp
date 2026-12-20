@@ -18,6 +18,8 @@
 #include <string>
 #include <vector>
 #include <memory>
+#include "host_token_elevation.h"
+#include "webview2_policy_registry.h"
 
 using Microsoft::WRL::Callback;
 using Microsoft::WRL::ComPtr;
@@ -496,7 +498,10 @@ static const char *sample_animation_frames(ICoreWebView2 *webview) {
     return state->ticked ? "TICKED" : (state->stalled ? "STALLED" : "SCRIPT_FAILED");
 }
 
-int main() {
+int main(int argc, char **argv) {
+    if (argc > 1 && !std::strcmp(argv[1], "--policy-registry"))
+        return webview2_policy_registry(argc, argv);
+    const bool policy_test = argc == 2 && !std::strcmp(argv[1], "--policy-self-test");
     HMODULE dll = LoadLibraryW(L"WebView2Loader.dll");
     if (!dll) return fail("LOADER", HRESULT_FROM_WIN32(GetLastError()));
     auto create = reinterpret_cast<CreateEnvironment>(
@@ -615,6 +620,34 @@ int main() {
         return fail("SCRIPT_TIMEOUT", HRESULT_FROM_WIN32(ERROR_TIMEOUT));
     if (FAILED(result->script_hr) || !result->dom_ok)
         return fail("SCRIPT_DOM", FAILED(result->script_hr) ? result->script_hr : E_FAIL);
+
+    // Inspect only our self-authored browser. Never print its command line.
+    if (policy_test) {
+        const char *token = host_token_elevation(GetCurrentProcess());
+        auto callback = Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>(
+            [result](HRESULT code, LPCWSTR reply) -> HRESULT {
+                result->cdp_done = true;
+                result->cdp_hr = code;
+                if (SUCCEEDED(code) && reply) result->cdp_reply = reply;
+                return S_OK;
+            });
+        HRESULT request = result->webview->CallDevToolsProtocolMethod(
+            L"Browser.getBrowserCommandLine", L"{}", callback.Get());
+        bool available = SUCCEEDED(request) && wait_for(result->cdp_done, 15000) &&
+                         SUCCEEDED(result->cdp_hr) && !result->cdp_reply.empty();
+        bool automation = available && result->cdp_reply.find(L"\"--enable-automation\"") != std::wstring::npos;
+        bool canvas = available && result->cdp_reply.find(L"\"--disable-accelerated-2d-canvas\"") != std::wstring::npos;
+        std::printf("SWCOMPAT_WV2_POLICY_TOKEN=%s\n", token);
+        std::printf("SWCOMPAT_WV2_POLICY_ARGUMENT=%s\n", !automation ? "UNAVAILABLE" : canvas ? "PRESENT" : "ABSENT");
+        result->webview.Reset();
+        result->controller.Reset();
+        result->environment.Reset();
+        DestroyWindow(window);
+        UnregisterClassW(klass.lpszClassName, klass.hInstance);
+        CoUninitialize();
+        FreeLibrary(dll);
+        return automation ? 0 : 1;
+    }
 
     if(native_trial){
         record_topology(window);

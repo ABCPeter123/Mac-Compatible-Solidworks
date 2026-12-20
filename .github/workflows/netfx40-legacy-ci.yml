@@ -491,6 +491,7 @@ jobs:
           python3 -m unittest discover -s tests -p 'test_solidworks_private_root_stage.py' -v
           python3 -m unittest discover -s tests -p 'test_netfx481_webview2_persistence.py' -v
           python3 -m unittest discover -s tests -p 'test_solidworks_matched_root_trial.py' -v
+          python3 -m unittest discover -s tests -p 'test_webview2_policy_trial.py' -v
           python3 -m unittest discover -s tests -p 'test_solidworks_manager_extraction.py' -v
           python3 -m unittest discover -s tests -p 'test_solidworks_installer_log_diagnostics.py' -v
       - name: Verify matched installation rollback tests before original media work
@@ -2831,6 +2832,13 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m scripts.webview2_x86_control --foreground-cpu-canvas
+      - name: Verify elevated per-application WebView2 policy in the disposable prefix
+        id: integrated_webview_policy
+        if: inputs.try_matched_root_identity && inputs.try_solidworks_after_ipd && github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && github.ref == 'refs/heads/experiment/stage10-authentic-integrated'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m scripts.webview2_policy_trial
       - name: Verify staged synthetic root relay in matched prefix
         id: integrated_root
         if: inputs.try_matched_root_identity
@@ -3012,6 +3020,7 @@ jobs:
           SWCOMPAT_X86_NO_DCOMP_OUTCOME: ${{ steps.integrated_x86_no_dcomp.outcome }}
           SWCOMPAT_X86_SOFTWARE_OUTCOME: ${{ steps.integrated_x86_software.outcome }}
           SWCOMPAT_X86_FOREGROUND_OUTCOME: ${{ steps.integrated_x86_foreground.outcome }}
+          SWCOMPAT_WEBVIEW2_POLICY_OUTCOME: ${{ steps.integrated_webview_policy.outcome }}
           SWCOMPAT_MANAGER_SHA256: ${{ needs.authentic-netfx40-windows.outputs.manager_sha256 }}
           SWCOMPAT_SLDIM_SHA256: ${{ needs.authentic-netfx40-windows.outputs.sldim_sha256 }}
           SWCOMPAT_NATIVE_OBSERVATION: ${{ inputs.observe_installer_native_pixels }}
@@ -3050,6 +3059,8 @@ jobs:
               test "$SWCOMPAT_X86_NO_DCOMP_OUTCOME" = success
               test "$SWCOMPAT_X86_SOFTWARE_OUTCOME" = success
               test "$SWCOMPAT_X86_FOREGROUND_OUTCOME" = success
+              test "$SWCOMPAT_WEBVIEW2_POLICY_OUTCOME" = success
+              test "$SWCOMPAT_WINE_WEBVIEW2_POLICY_CONTROL" = PASS
               test -n "$SWCOMPAT_ROOT_LAUNCHER_SHA256"
               test -n "$SWCOMPAT_ROOT_OBSERVER_SHA256"
             else
