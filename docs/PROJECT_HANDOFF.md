@@ -1,6 +1,16 @@
 # Project handoff and linear roadmap
 
-**Last checkpoint:** 2026-12-20 UTC, administrative image deployment tool tested.
+**Last checkpoint:** 2026-12-20 UTC, coherent browser layout integrated.
+**Goal:** Run the original legitimately licensed Windows SOLIDWORKS application on Apple Silicon macOS through Wine/Wiage, Rosetta and Metal.
+**Current priority:** Nine of 14 scoped stages verified (64.3%). Stage 10 remains partial. Active experiment/stage10-authentic-integrated contains a4f3dca73702283e643a371166a92402c22a462d and test-only follow-up 8af3fce73f7a1bba45190e3b00567eb4c855cd36. Draft PR #302 remains open and unmerged.
+
+[50656691246](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50656691246) passed the original focused layout controls. [50657115915](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50657115915) passed Linux relay and Windows native controls including the self-authored cross-process browser fixture. The integrated change revalidates layout and structure from one window snapshot and reports render-widget coverage separately. It requires native layout and structure controls before launch. The relay rejects contradictory reports. Local relay and matched-root tests passed 39 and 15 tests. A broader browser test exposed an old packet fixture, corrected in the test-only follow-up. All five browser tests then passed.
+
+[50657387653](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50657387653) is the genuine trial at a4f3dca and is in progress. [50657387673](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50657387673) source preflight passed. The last completed genuine run [50575263514](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50575263514) passed identity, binding and cleanup but timed out with NO_VISIBLE and NO_INTERIOR_VARIATION. Its layout and structure samples occurred at different times. No genuine visibility improvement has been verified.
+
+**Next action:** Inspect the jobs and sanitized genuine report for 50657387653 when complete. Check native_browser_structure.widget_layout and native_browser_layout from the coherent snapshot, identity PASS, binding VERIFIED, INTERIOR_VARIATION and PREFIX_REAPED. If visibility still fails, use the observed coverage to isolate the next cause in probes/browser_layout.h. Full installation NOT_VERIFIED, activation NOT_ATTEMPTED, CAD NOT_TESTED and compatibility NOT_DEMONSTRATED.
+
+**Prior checkpoint:** 2026-12-20 UTC, administrative image deployment tool tested.
 **Goal:** Run the original legitimately licensed Windows SOLIDWORKS application on Apple Silicon macOS through Wine/Wiage, Rosetta and Metal.
 **Current priority:** Nine of 14 scoped stages verified (64.3%). Stage 10 remains partial. Active experiment/stage10-authentic-integrated is 7f82433348d81df8e04012acd7b9111d9bbce66f. Draft PR #302 remains open at c953eb8d4632d787e12e56d3b7ae515320ef204b and is unmerged.
 
