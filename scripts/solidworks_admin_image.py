@@ -207,7 +207,7 @@ def read_product_code(core: Path) -> str:
 
 def outside_image(path: Path, root: Path) -> Path:
     result = path.expanduser().absolute()
-    if result.is_symlink() or result.resolve().is_relative_to(root):
+    if result.is_symlink() or result.resolve().is_relative_to(root.resolve(strict=True)):
         raise ImageError("MANIFEST_LOCATION")
     return result
 
@@ -252,6 +252,7 @@ def validate_prefix(path: Path, image: Path) -> Path:
     prefix = path.expanduser().absolute()
     ordinary(prefix, True)
     prefix = prefix.resolve(strict=True)
+    image = image.resolve(strict=True)
     if prefix.is_relative_to(image) or image.is_relative_to(prefix):
         raise ImageError("PREFIX_LOCATION")
     ordinary(prefix / MARKER)
