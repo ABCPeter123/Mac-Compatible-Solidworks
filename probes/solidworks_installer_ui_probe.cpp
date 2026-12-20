@@ -1772,7 +1772,7 @@ static int private_root_launch(int control) {
                         [&]() { return recheck_retained_window(before, native, require_competitor, delegation); },
                         [](DWORD delay) { Sleep(delay); });
                     verified_browser_census=census.complete;
-                    if (virtual_requested && verified_browser_census)
+                    if (virtual_requested && !host_requested && verified_browser_census)
                         layout = browser_layout(root.hProcess, before.window, before.handles.back());
                     if (runtime_requested && verified_browser_census)
                         runtime_file = browser_runtime_file(root.hProcess);
@@ -1782,8 +1782,12 @@ static int private_root_launch(int control) {
                 if (module_requested) {
                     modules = owner_module_families(owner, module_complete, &host_flags);
                     host_window = held_host_window_family(before.window);
-                    if (host_requested && verified_browser_census)
-                        structure = browser_structure(root.hProcess, before.window, before.handles.back());
+                    if (host_requested && verified_browser_census) {
+                        if (virtual_requested)
+                            structure = browser_coherent_structure(root.hProcess, before.window,
+                                                                 before.handles.back(), layout);
+                        else structure = browser_structure(root.hProcess, before.window, before.handles.back());
+                    }
                     browser = browser_descendant_snapshot(root.hProcess,L"msedgewebview2.exe");
                     browser_window = browser_host_window(root.hProcess,before.window,before.handles.back(),
                                                          L"msedgewebview2.exe",&hidden_reason,&ancestor_location);

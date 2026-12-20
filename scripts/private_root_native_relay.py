@@ -218,18 +218,22 @@ def parse_browser_structure(packet: bytes) -> dict:
     if match:
         return {"status": "NOT_OBSERVED", "architecture": match[1].decode("ascii")}
     number = rb"(0|[1-9][0-9]?)"
+    coverage = rb"(NO_VISIBLE|OUTSIDE|SMALL|PARTIAL|LARGE|UNAVAILABLE)"
     match = re.fullmatch(rb"SWCOMPAT_PRIVATE_BROWSER_STRUCTURE=OBSERVED,COUNT=" + number +
         rb",SAME=" + number + rb",MIN=" + number + rb",MAX=" + number +
-        rb",STYLE=" + number + rb",WIDGETS=" + number + rb",ARCH=" + arch, packet)
+        rb",STYLE=" + number + rb",WIDGETS=" + number + rb",ARCH=" + arch +
+        rb",WIDGET_LAYOUT=" + coverage, packet)
     if not match:
         raise ValueError("Invalid browser structure packet")
     count, same, low, high, styles, widgets = map(int, match.groups()[:6])
+    widget_layout = match[8].decode("ascii")
     if not (1 <= count <= 16 and same <= count and 1 <= low <= high <= 32 and
-            styles <= 31 and widgets <= count):
+            styles <= 31 and widgets <= count and
+            (widget_layout == "UNAVAILABLE" or (widget_layout == "NO_VISIBLE") == (widgets == 0))):
         raise ValueError("Invalid browser structure bounds")
     return {"status": "OBSERVED", "count": count, "same_owner": same, "min_depth": low,
             "max_depth": high, "ancestor_styles": styles, "render_widgets": widgets,
-            "architecture": match[7].decode("ascii")}
+            "architecture": match[7].decode("ascii"), "widget_layout": widget_layout}
 
 
 def parse_initial_browser(packet: bytes) -> dict:
@@ -474,6 +478,10 @@ def observe(process: subprocess.Popen, observer: Path, env: dict,
             host_family = parse_host_family(packet)
             packet = read_line(fd, deadline)
             structure = parse_browser_structure(packet)
+            if require_virtual_census and (
+                    (structure["status"] == "OBSERVED" and browser_layout == "NO_VISIBLE") or
+                    (structure["status"] == "NOT_OBSERVED" and browser_layout not in {"NO_VISIBLE", "UNAVAILABLE"})):
+                return failure("UNEXPECTED_OUTPUT")
             packet = read_line(fd, deadline)
         if require_browser_arguments:
             browser_arguments = parse_browser_arguments(packet)

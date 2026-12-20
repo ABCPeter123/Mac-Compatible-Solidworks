@@ -15,8 +15,52 @@ static bool browser_client_screen_rect(HWND window, RECT &rect) {
     return mapped != 0 || GetLastError() == ERROR_SUCCESS;
 }
 
+// A completed snapshot can be reused by the structure census. Publish nothing
+// until the window set, visibility and geometry have all been revalidated.
+struct BrowserLayoutSnapshot {
+    bool complete = false;
+    std::vector<HWND> windows;
+    std::vector<std::pair<HWND, bool>> visibility, widget_classes;
+    std::vector<BrowserLayoutNode> geometry;
+    std::vector<BrowserLayoutNode> geometry;
+    RECT base = {};
+    const char *widget_coverage = "UNAVAILABLE";
+};
+
+static bool browser_layout_widget(HWND window, bool &widget) {
+    wchar_t name[128] = {};
+    const int n = GetClassNameW(window, name, 128);
+    if (n <= 0 || n >= 127) return false;
+    widget = !std::wcscmp(name, L"Chrome_RenderWidgetHostHWND");
+    return true;
+}
+
+static bool browser_layout_snapshot_valid(HWND bound, const BrowserLayoutSnapshot &snapshot) {
+    RECT base = {};
+    if (!snapshot.complete || !browser_client_screen_rect(bound, base) ||
+        !EqualRect(&base, &snapshot.base)) return false;
+    for (const auto &entry : snapshot.visibility)
+        if ((IsWindowVisible(entry.first) != FALSE) != entry.second) return false;
+    for (const auto &entry : snapshot.widget_classes) {
+        bool widget = false, readable = false;
+        if (!browser_child_class(entry.first, readable) ||
+            !browser_layout_widget(entry.first, widget) || widget != entry.second) return false;
+    }
+    for (const auto &node : snapshot.geometry) {
+        RECT rect = {};
+        DWORD pid = 0;
+        if (GetAncestor(node.window, GA_PARENT) != node.parent ||
+            !GetWindowThreadProcessId(node.window, &pid) || pid != node.pid ||
+            !browser_client_screen_rect(node.window, rect) || !EqualRect(&rect, &node.client))
+            return false;
+    }
+    return true;
+}
+
 static const char *browser_layout(HANDLE root, HWND bound, HANDLE owner,
-                                  const wchar_t *family = L"msedgewebview2.exe") {
+                                  const wchar_t *family = L"msedgewebview2.exe",
+                                  BrowserLayoutSnapshot *snapshot = nullptr) {
+    if (snapshot) *snapshot = BrowserLayoutSnapshot{};
     ChainNode root_before = {}, owner_before = {};
     DWORD bound_pid = 0;
     if (!read_chain_node(root, root_before) || !read_chain_node(owner, owner_before) ||
@@ -31,8 +75,8 @@ static const char *browser_layout(HANDLE root, HWND bound, HANDLE owner,
     BrowserChildScan scan;
     EnumChildWindows(bound, collect_browser_children, reinterpret_cast<LPARAM>(&scan));
     if (scan.capped) return "UNAVAILABLE";
-    unsigned best = 0, candidates = 0;
-    std::vector<std::pair<HWND, bool>> visibility;
+    unsigned best = 0, best_widget = 0, candidates = 0;
+    std::vector<std::pair<HWND, bool>> visibility, widget_classes;
     for (HWND child : scan.windows) {
         bool readable = false;
         if (!browser_child_class(child, readable)) {
@@ -44,8 +88,11 @@ static const char *browser_layout(HANDLE root, HWND bound, HANDLE owner,
         if (!GetWindowThreadProcessId(child, &pid) ||
             (pid != owner_before.pid && std::strcmp(browser_descendant_snapshot(root, family, pid), "OBSERVED")))
             return "UNAVAILABLE";
+        bool widget = false;
+        if (!browser_layout_widget(child, widget)) return "UNAVAILABLE";
         const bool visible = IsWindowVisible(child) != FALSE;
         visibility.emplace_back(child, visible);
+        widget_classes.emplace_back(child, widget);
         if (!visible) continue;
         RECT clipped = base;
         std::vector<BrowserLayoutNode> chain;
@@ -72,6 +119,7 @@ static const char *browser_layout(HANDLE root, HWND bound, HANDLE owner,
                 !browser_client_screen_rect(node.window, rect) || !EqualRect(&rect, &node.client))
                 return "UNAVAILABLE";
         }
+        if (snapshot) geometry.insert(geometry.end(), chain.begin(), chain.end());
         DWORD final_child_pid = 0;
         if (!GetWindowThreadProcessId(child, &final_child_pid) || final_child_pid != pid ||
             (pid != owner_before.pid && std::strcmp(browser_descendant_snapshot(root, family, pid), "OBSERVED")))
@@ -82,12 +130,18 @@ static const char *browser_layout(HANDLE root, HWND bound, HANDLE owner,
         const unsigned rank = covered == 0 ? 1 : covered * 100 < area * 5 ? 2 :
                               covered * 2 < area ? 3 : 4;
         best = (std::max)(best, rank);
+        if (widget) best_widget = (std::max)(best_widget, rank);
     }
     BrowserChildScan final_scan;
     EnumChildWindows(bound, collect_browser_children, reinterpret_cast<LPARAM>(&final_scan));
     if (final_scan.capped || final_scan.windows != scan.windows) return "UNAVAILABLE";
     for (const auto &entry : visibility)
         if ((IsWindowVisible(entry.first) != FALSE) != entry.second) return "UNAVAILABLE";
+    for (const auto &entry : widget_classes) {
+        bool widget = false;
+        if (!browser_layout_widget(entry.first, widget) || widget != entry.second)
+            return "UNAVAILABLE";
+    }
     ChainNode root_after = {}, owner_after = {};
     RECT final_base = {};
     DWORD final_pid = 0;
@@ -98,6 +152,15 @@ static const char *browser_layout(HANDLE root, HWND bound, HANDLE owner,
         !browser_client_screen_rect(bound, final_base) || !EqualRect(&base, &final_base))
         return "UNAVAILABLE";
     const char *states[] = {"NO_VISIBLE", "OUTSIDE", "SMALL", "PARTIAL", "LARGE"};
+    if (snapshot) {
+        snapshot->windows = scan.windows;
+        snapshot->visibility = visibility;
+        snapshot->widget_classes = widget_classes;
+        snapshot->geometry = geometry;
+        snapshot->base = base;
+        snapshot->widget_coverage = states[best_widget];
+        snapshot->complete = true;
+    }
     return states[best];
 }
 

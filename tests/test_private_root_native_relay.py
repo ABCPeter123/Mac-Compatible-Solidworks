@@ -399,10 +399,11 @@ class BoundRelayTests(unittest.TestCase):
                  b"SWCOMPAT_PRIVATE_INITIAL_BROWSER=VISIBLE_CLASS,NOT_APPLICABLE\n"
                  b"SWCOMPAT_PRIVATE_BROWSER_ANCESTORS=NOT_APPLICABLE,NOT_APPLICABLE\n")
         host=b"SWCOMPAT_PRIVATE_HOST_FAMILY=25,WINDOW=WINFORMS,TOKEN=NOT_ELEVATED\n"
-        structure=b"SWCOMPAT_PRIVATE_BROWSER_STRUCTURE=OBSERVED,COUNT=3,SAME=1,MIN=1,MAX=4,STYLE=3,WIDGETS=1,ARCH=X86\n"
+        structure=b"SWCOMPAT_PRIVATE_BROWSER_STRUCTURE=OBSERVED,COUNT=3,SAME=1,MIN=1,MAX=4,STYLE=3,WIDGETS=1,ARCH=X86,WIDGET_LAYOUT=PARTIAL\n"
         result,_=self.trial(modules=modules+host+structure,require_host_family=True)
         self.assertEqual(result["identity"],"PASS")
         self.assertEqual(result["native_browser_structure"]["max_depth"],4)
+        self.assertEqual(result["native_browser_structure"]["widget_layout"],"PARTIAL")
         family=result["native_host_family"]
         self.assertEqual(family["window_class"],"WINFORMS")
         self.assertEqual(family["token_elevation"],"NOT_ELEVATED")
@@ -412,6 +413,8 @@ class BoundRelayTests(unittest.TestCase):
         self.assertFalse(family["modules"]["wpf"])
         for packet in (modules, modules+host, modules+host+structure+structure,
                        modules+host+structure.replace(b"MAX=4",b"MAX=33"),
+                       modules+host+structure.replace(b"WIDGET_LAYOUT=PARTIAL",b"WIDGET_LAYOUT=NO_VISIBLE"),
+                       modules+host+structure.replace(b"WIDGET_LAYOUT=PARTIAL",b"WIDGET_LAYOUT=PRIVATE"),
                        modules+host.replace(b"25,",b"128,")+structure,
                        modules+host.replace(b"25,",b"025,")+structure,
                        modules+host.replace(b"TOKEN=NOT_ELEVATED",b"TOKEN=PRIVATE")+structure,
@@ -421,6 +424,27 @@ class BoundRelayTests(unittest.TestCase):
             self.assertNotIn("native_host_family",result)
         result,_=self.trial(modules=modules+host+structure,require_host_family=True,clean=False)
         self.assertNotIn("native_host_family",result)
+
+    def test_layout_and_structure_must_describe_the_same_visible_windows(self):
+        census=(b"SWCOMPAT_PRIVATE_CENSUS=3,3,0,0\n"
+                b"SWCOMPAT_PRIVATE_CENSUS_SCOPE=VERIFIED_BROWSER_DESCENDANTS\n"
+                b"SWCOMPAT_PRIVATE_VIRTUAL_CENSUS=UNAVAILABLE\n"
+                b"SWCOMPAT_PRIVATE_BROWSER_LAYOUT=PARTIAL\n"
+                b"SWCOMPAT_PRIVATE_BROWSER_RUNTIME_FILE=SAME_INSTALLED_FILE\n")
+        modules=(b"SWCOMPAT_PRIVATE_MODULES=1,ROOT_BROWSER=OBSERVED,BROWSER_WINDOW=VISIBLE_CLASS,HIDDEN_REASON=NOT_APPLICABLE\n"
+                 b"SWCOMPAT_PRIVATE_INITIAL_BROWSER=VISIBLE_CLASS,NOT_APPLICABLE\n"
+                 b"SWCOMPAT_PRIVATE_BROWSER_ANCESTORS=NOT_APPLICABLE,NOT_APPLICABLE\n"
+                 b"SWCOMPAT_PRIVATE_HOST_FAMILY=0,WINDOW=MFC,TOKEN=ELEVATED\n")
+        structure=b"SWCOMPAT_PRIVATE_BROWSER_STRUCTURE=OBSERVED,COUNT=1,SAME=0,MIN=2,MAX=2,STYLE=0,WIDGETS=1,ARCH=X86,WIDGET_LAYOUT=PARTIAL\n"
+        result,_=self.trial(census_packet=census,modules=modules+structure,
+                            require_virtual_census=True,require_host_family=True)
+        self.assertEqual(result["identity"],"PASS")
+        self.assertEqual(result["native_browser_structure"]["widget_layout"],"PARTIAL")
+        bad=census.replace(b"BROWSER_LAYOUT=PARTIAL",b"BROWSER_LAYOUT=NO_VISIBLE")
+        result,_=self.trial(census_packet=bad,modules=modules+structure,
+                            require_virtual_census=True,require_host_family=True)
+        self.assertEqual(result["identity"],"NOT_VERIFIED")
+        self.assertNotIn("native_browser_structure",result)
 
     def test_browser_ancestor_evidence_requires_bound_pair_and_fences(self):
         late=b"SWCOMPAT_PRIVATE_MODULES=1,ROOT_BROWSER=OBSERVED,BROWSER_WINDOW=HIDDEN_CLASS,HIDDEN_REASON=MIXED\n"

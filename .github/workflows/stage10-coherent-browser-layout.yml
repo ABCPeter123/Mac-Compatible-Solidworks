@@ -1,0 +1,35 @@
+name: Stage 10 coherent browser layout controls
+on:
+  push:
+    branches: [experiment/stage10-coherent-browser-layout]
+permissions:
+  contents: read
+jobs:
+  relay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test bounded relay and layout packets
+        run: python -m unittest discover -s tests -p test_private_root_native_relay.py -v
+  native:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and test native layout controls
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cmake -S probes/installer-ui -B build/installer-ui -G 'Visual Studio 18 2026' -A x64
+          if ($LASTEXITCODE -ne 0) { throw 'Configure failed' }
+          cmake --build build/installer-ui --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+          $probe = 'build/installer-ui/Release/solidworks_installer_ui_probe.exe'
+          foreach ($test in @('--browser-layout-self-test', '--browser-structure-self-test')) {
+            & $probe $test
+            if ($LASTEXITCODE -ne 0) { throw 'Native layout control failed' }
+          }
