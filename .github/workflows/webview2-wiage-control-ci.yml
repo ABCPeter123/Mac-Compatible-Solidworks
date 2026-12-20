@@ -1,9 +1,11 @@
-name: Fresh Wiage WebView2 engine differential
+name: Fresh Wiage WebView2 synthetic activation differential
 on:
   workflow_dispatch:
   pull_request:
     paths:
       - '.github/workflows/webview2-wiage-control-ci.yml'
+      - 'probes/webview2_render_probe.cpp'
+      - 'scripts/netfx481_webview2_render.py'
 permissions:
   contents: read
 concurrency:
@@ -30,9 +32,10 @@ jobs:
           $sdk = (Resolve-Path build/sdk/build/native/include).Path
           cmake -S probes/webview2 -B build/webview2-msvc -G "Visual Studio 18 2026" -A x64 "-DWEBVIEW2_SDK_INCLUDE=$sdk"
           if ($LASTEXITCODE -ne 0) { throw "Controller CMake failed" }
-          cmake --build build/webview2-msvc --config Release --target webview2_controller_probe --parallel 2
+          cmake --build build/webview2-msvc --config Release --target webview2_controller_probe webview2_render_probe --parallel 2
           if ($LASTEXITCODE -ne 0) { throw "Controller/render MSVC build failed" }
           Copy-Item build/webview2-msvc/Release/webview2_controller_probe.exe build/webview2_controller_probe.exe
+          Copy-Item build/webview2-msvc/Release/webview2_render_probe.exe build/webview2_render_probe.exe
       - name: Verify official Microsoft-signed Evergreen x64 standalone runtime
         shell: pwsh
         run: |
@@ -70,6 +73,7 @@ jobs:
             build/evergreen-installer.sha256
             build/webview2_win32_launch.exe
             build/webview2_controller_probe.exe
+            build/webview2_render_probe.exe
           if-no-files-found: error
           retention-days: 1
       - name: Remove original Microsoft media
@@ -80,7 +84,7 @@ jobs:
     name: WebView2 on fresh Wiage macOS 26 Win11 (no native CLR)
     needs: signed-source
     runs-on: macos-26
-    timeout-minutes: 22
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -146,6 +150,26 @@ jobs:
             --timeout-seconds 240 --agree-disposable-prefix --experiment-full-win32-exit build/webview2_win32_launch.exe
           python3 -m scripts.solidworks_runtime_gate --input build/wiage-webview-runtime.json
           echo "Fresh Wine control only; no native CLR or SOLIDWORKS compatibility established."
+      - name: Recheck browser after clean restart and measure default composition
+        shell: bash
+        run: |
+          set -euo pipefail
+          PREFIX="$RUNNER_TEMP/netfx40-msxml3-prefix"
+          python3 -m scripts.netfx481_webview2_restart_gate --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" \
+            --probe build/webview2_controller_probe.exe --initial build/wiage-webview-runtime.json --output build/wiage-webview-default-restart.json
+          python3 -m scripts.netfx481_webview2_render --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" \
+            --probe build/webview2_render_probe.exe --runtime build/wiage-webview-runtime.json \
+            --restart build/wiage-webview-default-restart.json --output build/wiage-webview-default-render.json
+      - name: Test explicit activation of the synthetic browser host
+        shell: bash
+        run: |
+          set -euo pipefail
+          PREFIX="$RUNNER_TEMP/netfx40-msxml3-prefix"
+          python3 -m scripts.netfx481_webview2_restart_gate --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" \
+            --probe build/webview2_controller_probe.exe --initial build/wiage-webview-runtime.json --output build/wiage-webview-focus-restart.json
+          python3 -m scripts.netfx481_webview2_render --wine "$SWCOMPAT_WINE" --prefix "$PREFIX" \
+            --probe build/webview2_render_probe.exe --runtime build/wiage-webview-runtime.json \
+            --restart build/wiage-webview-focus-restart.json --output build/wiage-webview-focus-render.json --synthetic-focus
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -153,6 +177,10 @@ jobs:
           path: |
             build/wiage-webview-prefix.json
             build/wiage-webview-runtime.json
+            build/wiage-webview-default-restart.json
+            build/wiage-webview-default-render.json
+            build/wiage-webview-focus-restart.json
+            build/wiage-webview-focus-render.json
           if-no-files-found: warn
           retention-days: 3
       - name: Remove original media
