@@ -1,6 +1,16 @@
 # Project handoff and linear roadmap
 
-**Last checkpoint:** 2026-12-20 UTC, browser argument observation integrated.
+**Last checkpoint:** 2026-12-20 UTC, administrative image deployment tool tested.
+**Goal:** Run the original legitimately licensed Windows SOLIDWORKS application on Apple Silicon macOS through Wine/Wiage, Rosetta and Metal.
+**Current priority:** Nine of 14 scoped stages verified (64.3%). Stage 10 remains partial. Active experiment/stage10-authentic-integrated is 7f82433348d81df8e04012acd7b9111d9bbce66f. Draft PR #302 remains open at c953eb8d4632d787e12e56d3b7ae515320ef204b and is unmerged.
+
+[50575263514](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50575263514) completed FAILURE at genuine installer visibility, job 156057276708. [50575263478](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50575263478) source and native controls passed, as did the integrated Windows build. The genuine browser primary process had ALL_PRESENT fixed requested rendering flags and SAME_INSTALLED_FILE disk identity. Identity PASS, native binding VERIFIED, lease HELD_THROUGH_FINAL_CHECK, cleanup PREFIX_REAPED. Root TIMEOUT, native layout NO_VISIBLE, both native samples NO_INTERIOR_VARIATION, spatial variation LOCALIZED. This rules out missing requested flags in that observation, not all browser rendering causes.
+
+Independent branch experiment/stage11-admin-image-deployment at 932376be5f169801fce02ff6ff651f1827f68433 adds scripts/solidworks_admin_image.py and docs/ADMIN_IMAGE_DEPLOYMENT.md. The tool verifies the original launcher signature and core MSI identity on Windows, fingerprints the complete authorized image, and runs documented StartSWInstall.exe /install /now only in an explicitly marked disposable Wine prefix. It reports launch, wait, core registration and cleanup separately. [50589390816](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50589390816) passed 12 tests on Windows and Linux, including real synthetic MSI identity reading on Windows. Initial [50589320947](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50589320947) exposed Windows path normalization failures corrected in 932376b. No licensed administrative image was available for execution. This branch is independent and unmerged.
+
+**Next action:** Obtain a complete authorized administrative image configured in the Administrative Image Option Editor. Run verify on Windows and run in a marked disposable Wine prefix as documented in docs/ADMIN_IMAGE_DEPLOYMENT.md. Require observed core registration, then independently verify original installed components, legitimate activation and CAD launch. If only bootstrap media is available, continue Stage 10 at probes/browser_layout.h with the observed NO_VISIBLE state. Do not treat synthetic tests or launcher exit as a completed installation. Full installation NOT_VERIFIED, activation NOT_ATTEMPTED, CAD NOT_TESTED and compatibility NOT_DEMONSTRATED.
+
+**Prior checkpoint:** 2026-12-20 UTC, browser argument observation integrated.
 **Goal:** Run the original legitimately licensed Windows SOLIDWORKS application on Apple Silicon macOS through Wine/Wiage, Rosetta and Metal.
 **Current priority:** Nine of 14 scoped stages verified (64.3%). Stage 10 remains partial. Active experiment/stage10-authentic-integrated at 7f82433348d81df8e04012acd7b9111d9bbce66f. Draft PR #302 remains open at c953eb8d4632d787e12e56d3b7ae515320ef204b and is unmerged.
 
