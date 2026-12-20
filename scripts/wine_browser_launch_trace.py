@@ -58,7 +58,7 @@ def synthetic_probe(wine, probe, env, cleanup):
     trace = Trace()
     markers = []
     failed = []
-    process_env = {**env, "WINEDEBUG": "-all,trace+process"}
+    process_env = {**env, "WINEDEBUG": "-all,trace+process,+pid,+tid"}
     try:
         process = subprocess.Popen([str(wine), str(probe), "--policy-self-test"], env=process_env,
                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
