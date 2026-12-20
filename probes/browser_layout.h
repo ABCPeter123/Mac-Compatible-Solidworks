@@ -22,7 +22,6 @@ struct BrowserLayoutSnapshot {
     std::vector<HWND> windows;
     std::vector<std::pair<HWND, bool>> visibility, widget_classes;
     std::vector<BrowserLayoutNode> geometry;
-    std::vector<BrowserLayoutNode> geometry;
     RECT base = {};
     const char *widget_coverage = "UNAVAILABLE";
 };
@@ -77,6 +76,7 @@ static const char *browser_layout(HANDLE root, HWND bound, HANDLE owner,
     if (scan.capped) return "UNAVAILABLE";
     unsigned best = 0, best_widget = 0, candidates = 0;
     std::vector<std::pair<HWND, bool>> visibility, widget_classes;
+    std::vector<BrowserLayoutNode> geometry;
     for (HWND child : scan.windows) {
         bool readable = false;
         if (!browser_child_class(child, readable)) {
