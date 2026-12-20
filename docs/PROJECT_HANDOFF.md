@@ -1,6 +1,16 @@
 # Project handoff and linear roadmap
 
-**Last checkpoint:** 2026-12-20 UTC, elevated WebView2 policy control failed.
+**Last checkpoint:** 2026-12-20 UTC, elevated policy control verified and integrated.
+**Goal:** Run the original legitimately licensed Windows SOLIDWORKS application on Apple Silicon macOS through Wine/Wiage, Rosetta and Metal.
+**Current priority:** Nine scoped stages verified (64.3% of 14). Stage 10 remains partial. Active experiment/stage10-authentic-integrated at b17fcda2118720d7dffcb92de4a2012278cc92cd. Draft PR #302 remains open at c953eb8d4632d787e12e56d3b7ae515320ef204b and is unmerged.
+
+[50565458814](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50565458814) passed Windows manifest verification and Apple Silicon synthetic tests. Both elevated 32-bit and 64-bit hosts showed the expected absent and present command-line flag under per-app HKLM policy. The test inspects the synthetic browser only and emits fixed categories. The first standalone run failed in a Windows launcher build command, corrected in 80fbfdc.
+
+Commit b17fcda ports the verified highestAvailable control hosts into the integrated branch. scripts/verify-webview2-policy-manifest.ps1 checks their embedded manifests. scripts/webview2_policy_trial.py verifies both architectures before the authenticated SLDIM launch. [50566558900](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50566558900) is running. The prior genuine run [50554232887](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50554232887) failed visibility with an elevated MFC host and clean prefix. The previous integrated policy run [50560218795](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/50560218795) stopped before genuine launch because its synthetic host did not meet the token control. Synthetic success does not prove SLDIM adoption.
+
+**Next action:** Check completed job logs for SWCOMPAT_WV2_POLICY_CONTROL and the genuine trial report. Require verified identity, bound native window, INTERIOR_VARIATION and PREFIX_REAPED before advancing Stage 10. If it fails, inspect the bounded evidence and address the earliest failed gate. Full installation NOT_VERIFIED, activation NOT_ATTEMPTED, CAD NOT_TESTED, compatibility NOT_DEMONSTRATED. Stage 11 remains pending.
+
+**Prior checkpoint:** 2026-12-20 UTC, elevated WebView2 policy control failed.
 **Goal:** Run the original legitimately licensed Windows SOLIDWORKS application on Apple Silicon macOS through Wine/Wiage, Rosetta and Metal.
 **Current priority:** Nine scoped stages verified (64.3% of 14). Stage 10 remains partial. Active experiment/stage10-authentic-integrated at c21e90bf42e736f6cc8af10a22ccd2fad45c17bc. Draft PR #302 remains open at c953eb8d4632d787e12e56d3b7ae515320ef204b and is unmerged.
 
