@@ -61,12 +61,37 @@ class PolicyTrialTests(unittest.TestCase):
                  (b"SWCOMPAT_WV2_POLICY_TOKEN=ELEVATED", b"SWCOMPAT_WV2_POLICY_ARGUMENT=PRESENT"))
         for lines in cases:
             with patch.object(policy, "checked_inputs", return_value=("wine", "prefix", "helper", {})), \
+                 patch.object(policy, "policy_probes", return_value=[("32", "probe32"), ("64", "probe64")]), \
                  patch.object(policy, "quiesce_pinned_prefix", return_value=True), \
-                 patch.object(policy, "installed_policy") as installed, \
+                 patch.object(policy, "installed_policy"), \
                  patch.object(policy, "invoke", return_value=(0, list(lines))):
-                installed.return_value.__enter__.return_value = None
-                with self.assertRaises(ValueError):
+                with self.assertRaisesRegex(ValueError, "POLICY_SYNTHETIC_ARGUMENT"):
                     policy.control({})
+
+    def test_control_checks_both_elevated_hosts(self):
+        token = b"SWCOMPAT_WV2_POLICY_TOKEN=ELEVATED"
+        base = (0, [token, b"SWCOMPAT_WV2_POLICY_ARGUMENT=ABSENT"])
+        test = (0, [token, b"SWCOMPAT_WV2_POLICY_ARGUMENT=PRESENT"])
+        with patch.object(policy, "checked_inputs", return_value=("wine", "prefix", "helper", {})), \
+             patch.object(policy, "policy_probes", return_value=[("32", "probe32"), ("64", "probe64")]), \
+             patch.object(policy, "quiesce_pinned_prefix", return_value=True), \
+             patch.object(policy, "installed_policy") as installed, \
+             patch.object(policy, "invoke", side_effect=[base, test, base, test]) as invoke, \
+             patch.object(policy, "helper_digest", return_value="digest"):
+            self.assertEqual(policy.control({}), "digest")
+            self.assertEqual(invoke.call_count, 4)
+            self.assertEqual([c.args[-2:] for c in installed.call_args_list], [
+                ("control-base", "32"), ("control-test", "32"),
+                ("control-base", "64"), ("control-test", "64")])
+
+    def test_classification_only_emits_fixed_categories(self):
+        token = b"SWCOMPAT_WV2_POLICY_TOKEN=ELEVATED"
+        self.assertEqual(policy.classify(1, [token, b"SWCOMPAT_WV2_RENDER_STAGE=ENVIRONMENT_TIMEOUT"], b"ABSENT"),
+                         "PROBE_ENVIRONMENT_TIMEOUT")
+        self.assertEqual(policy.classify(1, [token, b"SWCOMPAT_WV2_RENDER_STAGE=PRIVATE_DATA"], b"ABSENT"),
+                         "PROBE_FAILED")
+        self.assertEqual(policy.classify(1, [token, b"SWCOMPAT_WV2_POLICY_ARGUMENT=UNAVAILABLE"], b"ABSENT"),
+                         "CDP_UNAVAILABLE")
 
 
 if __name__ == "__main__":

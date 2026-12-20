@@ -1114,10 +1114,13 @@ jobs:
           $sdk = (Resolve-Path build/sdk/build/native/include).Path
           cmake -S probes/webview2 -B build/webview2-msvc -G "Visual Studio 18 2026" -A x64 "-DWEBVIEW2_SDK_INCLUDE=$sdk"
           if ($LASTEXITCODE -ne 0) { throw "Controller CMake failed" }
-          cmake --build build/webview2-msvc --config Release --target webview2_controller_probe webview2_render_probe --parallel 2
+          cmake --build build/webview2-msvc --config Release --target webview2_controller_probe webview2_render_probe webview2_policy_probe --parallel 3
           if ($LASTEXITCODE -ne 0) { throw "Controller/render MSVC build failed" }
           Copy-Item build/webview2-msvc/Release/webview2_controller_probe.exe build/webview2_controller_probe.exe
           Copy-Item build/webview2-msvc/Release/webview2_render_probe.exe build/webview2_render_probe.exe
+          ./scripts/verify-webview2-policy-manifest.ps1 -Executable build/webview2-msvc/policy/Release/webview2_render_probe.exe
+          New-Item -ItemType Directory -Force build/webview-policy-64 | Out-Null
+          Copy-Item build/webview2-msvc/policy/Release/webview2_render_probe.exe build/webview-policy-64/webview2_render_probe.exe
       - name: Build architecture-matched x86 WebView2 controls from pinned SDK
         if: inputs.try_matched_root_identity && github.repository == 'ABCPeter123/Mac-Compatible-Solidworks' && (github.ref == 'refs/heads/experiment/stage10-authentic-integrated' || (github.event_name == 'push' && (github.ref == 'refs/heads/experiment/stage10-bound-matched-integration' || github.ref == 'refs/heads/experiment/stage10-delegated-window-binding')))
         shell: pwsh
@@ -1126,11 +1129,14 @@ jobs:
           $sdk = (Resolve-Path build/sdk/build/native/include).Path
           cmake -S probes/webview2 -B build/webview2-msvc-x86 -G "Visual Studio 18 2026" -A Win32 "-DWEBVIEW2_SDK_INCLUDE=$sdk"
           if ($LASTEXITCODE -ne 0) { throw "x86 controller CMake failed" }
-          cmake --build build/webview2-msvc-x86 --config Release --target webview2_controller_probe webview2_render_probe --parallel 2
+          cmake --build build/webview2-msvc-x86 --config Release --target webview2_controller_probe webview2_render_probe webview2_policy_probe --parallel 3
           if ($LASTEXITCODE -ne 0) { throw "x86 controller/render MSVC build failed" }
           New-Item -ItemType Directory -Force -Path build/webview-x86 | Out-Null
           Copy-Item build/webview2-msvc-x86/Release/webview2_controller_probe.exe build/webview-x86/webview2_controller_probe.exe
           Copy-Item build/webview2-msvc-x86/Release/webview2_render_probe.exe build/webview-x86/webview2_render_probe.exe
+          ./scripts/verify-webview2-policy-manifest.ps1 -Executable build/webview2-msvc-x86/policy/Release/webview2_render_probe.exe
+          New-Item -ItemType Directory -Force build/webview-policy-32 | Out-Null
+          Copy-Item build/webview2-msvc-x86/policy/Release/webview2_render_probe.exe build/webview-policy-32/webview2_render_probe.exe
           $digest = (Get-FileHash build/sdk/runtimes/win-x86/native/WebView2Loader.dll -Algorithm SHA256).Hash.ToLowerInvariant()
           Set-Content -LiteralPath build/webview-x86/loader.sha256 -Value $digest -Encoding ascii
       - name: Verify official Microsoft-signed Evergreen x64 standalone runtime
@@ -1186,6 +1192,8 @@ jobs:
             build/webview-x86/webview2_controller_probe.exe
             build/webview-x86/webview2_render_probe.exe
             build/webview-x86/loader.sha256
+            build/webview-policy-32/webview2_render_probe.exe
+            build/webview-policy-64/webview2_render_probe.exe
             build/webview2_win32_launch.exe
             build/solidworks_installer_ui_probe.exe
             build/delegated_setup_probe.exe
@@ -1743,6 +1751,8 @@ jobs:
           mkdir -p build/webview-x86
           unzip -p build/ipd-webview-sdk.zip runtimes/win-x86/native/WebView2Loader.dll > build/webview-x86/WebView2Loader.dll
           python3 -m scripts.webview2_x86_control --verify-only
+          cp build/webview-x86/WebView2Loader.dll build/webview-policy-32/WebView2Loader.dll
+          cp build/WebView2Loader.dll build/webview-policy-64/WebView2Loader.dll
       - name: Install official WebView2 in fresh prefix before native CLR servicing
         if: inputs.try_481_ipd_apply_candidate && (inputs.try_webview2_after_ipd || (github.event_name == 'workflow_dispatch' && inputs.try_solidworks_after_ipd))
         shell: bash

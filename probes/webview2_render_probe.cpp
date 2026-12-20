@@ -502,6 +502,10 @@ int main(int argc, char **argv) {
     if (argc > 1 && !std::strcmp(argv[1], "--policy-registry"))
         return webview2_policy_registry(argc, argv);
     const bool policy_test = argc == 2 && !std::strcmp(argv[1], "--policy-self-test");
+    if (policy_test) {
+        std::printf("SWCOMPAT_WV2_POLICY_TOKEN=%s\n", host_token_elevation(GetCurrentProcess()));
+        std::fflush(stdout);
+    }
     HMODULE dll = LoadLibraryW(L"WebView2Loader.dll");
     if (!dll) return fail("LOADER", HRESULT_FROM_WIN32(GetLastError()));
     auto create = reinterpret_cast<CreateEnvironment>(
@@ -623,7 +627,6 @@ int main(int argc, char **argv) {
 
     // Inspect only our self-authored browser. Never print its command line.
     if (policy_test) {
-        const char *token = host_token_elevation(GetCurrentProcess());
         auto callback = Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>(
             [result](HRESULT code, LPCWSTR reply) -> HRESULT {
                 result->cdp_done = true;
@@ -637,7 +640,6 @@ int main(int argc, char **argv) {
                          SUCCEEDED(result->cdp_hr) && !result->cdp_reply.empty();
         bool automation = available && result->cdp_reply.find(L"\"--enable-automation\"") != std::wstring::npos;
         bool canvas = available && result->cdp_reply.find(L"\"--disable-accelerated-2d-canvas\"") != std::wstring::npos;
-        std::printf("SWCOMPAT_WV2_POLICY_TOKEN=%s\n", token);
         std::printf("SWCOMPAT_WV2_POLICY_ARGUMENT=%s\n", !automation ? "UNAVAILABLE" : canvas ? "PRESENT" : "ABSENT");
         result->webview.Reset();
         result->controller.Reset();

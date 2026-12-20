@@ -95,21 +95,55 @@ def installed_policy(wine, prefix, helper, env, target, view):
             raise ValueError("POLICY_CLEANUP")
 
 
+STAGES = {"LOADER", "LOADER_EXPORT", "COM", "WINDOW_CLASS", "WINDOW_CREATE", "TEMP_DIRECTORY",
+          "ENVIRONMENT_REQUEST", "ENVIRONMENT_TIMEOUT", "ENVIRONMENT_CALLBACK", "CONTROLLER_REQUEST",
+          "CONTROLLER_TIMEOUT", "CONTROLLER_CALLBACK", "WEBVIEW_INTERFACE", "CONTROLLER_BOUNDS",
+          "CONTROLLER_VISIBLE", "NAVIGATION_HANDLER", "NAVIGATION_REQUEST", "NAVIGATION_TIMEOUT",
+          "NAVIGATION_CALLBACK", "SCRIPT_REQUEST", "SCRIPT_TIMEOUT", "SCRIPT_DOM"}
+
+
+def classify(code, lines, expected):
+    if lines.count(b"SWCOMPAT_WV2_POLICY_TOKEN=ELEVATED") != 1:
+        return "TOKEN_NOT_ELEVATED" if b"SWCOMPAT_WV2_POLICY_TOKEN=NOT_ELEVATED" in lines else "TOKEN_UNAVAILABLE"
+    stages = [x.removeprefix(b"SWCOMPAT_WV2_RENDER_STAGE=").decode("ascii", "replace")
+              for x in lines if x.startswith(b"SWCOMPAT_WV2_RENDER_STAGE=")]
+    if len(stages) == 1 and stages[0] in STAGES:
+        return "PROBE_" + stages[0]
+    if b"SWCOMPAT_WV2_POLICY_ARGUMENT=UNAVAILABLE" in lines:
+        return "CDP_UNAVAILABLE"
+    if code != 0:
+        return "PROBE_FAILED"
+    if lines.count(b"SWCOMPAT_WV2_POLICY_ARGUMENT=" + expected) != 1:
+        return "ARGUMENT_UNVERIFIED"
+    return "PASS"
+
+
+
+def policy_probes(prefix):
+    probes = []
+    for view in ("32", "64"):
+        probe = Path("build", "webview-policy-" + view, "webview2_render_probe.exe")
+        loader = probe.with_name("WebView2Loader.dll")
+        if (probe.is_symlink() or not probe.is_file() or probe.resolve().is_relative_to(prefix)
+                or loader.is_symlink() or not loader.is_file()):
+            raise ValueError("POLICY_HELPER")
+        probes.append((view, probe.resolve()))
+    return probes
+
+
 def control(env):
     wine, prefix, helper, process_env = checked_inputs(env, sys.platform)
-    x64_probe = Path("build/webview2_render_probe.exe")
-    if x64_probe.is_symlink() or not x64_probe.is_file() or x64_probe.resolve().is_relative_to(prefix):
-        raise ValueError("POLICY_HELPER")
+    probes = policy_probes(prefix)
     if not quiesce_pinned_prefix(wine, prefix):
         raise ValueError("POLICY_INITIAL_CLEANUP")
     try:
-        for view, probe in (("32", helper), ("64", x64_probe.resolve())):
+        for view, probe in probes:
             for target, expected in (("control-base", b"ABSENT"), ("control-test", b"PRESENT")):
                 with installed_policy(wine, prefix, helper, process_env, target, view):
                     code, lines = invoke(wine, probe, process_env, "--policy-self-test")
-                    if lines.count(b"SWCOMPAT_WV2_POLICY_TOKEN=ELEVATED") != 1:
-                        raise ValueError("POLICY_SYNTHETIC_TOKEN")
-                    if code != 0 or lines.count(b"SWCOMPAT_WV2_POLICY_ARGUMENT=" + expected) != 1:
+                    result = classify(code, lines, expected)
+                    print("SWCOMPAT_WV2_POLICY_" + view + "_" + target.replace("-", "_").upper() + "=" + result)
+                    if result != "PASS":
                         raise ValueError("POLICY_SYNTHETIC_ARGUMENT")
             print("SWCOMPAT_WV2_POLICY_CONTROL_" + view + "=PASS")
     finally:
