@@ -1184,8 +1184,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Host family control failed" }
           & .\build\installer-ui\Release\solidworks_installer_ui_probe.exe --host-token-self-test
           if ($LASTEXITCODE -ne 0) { throw "Host token control failed" }
+          & .\build\installer-ui\Release\solidworks_installer_ui_probe.exe --browser-layout-self-test
+          if ($LASTEXITCODE -ne 0) { throw "Browser layout control failed" }
           & .\build\installer-ui\Release\solidworks_installer_ui_probe.exe --browser-structure-self-test
           if ($LASTEXITCODE -ne 0) { throw "Browser structure control failed" }
+          $browserControl = & .\build\installer-ui\Release\solidworks_installer_ui_probe.exe --browser-host-window-control
+          $browserControl | Write-Output
+          if ($LASTEXITCODE -ne 0 -or $browserControl -notcontains "SWCOMPAT_BROWSER_LAYOUT_CROSS_PROCESS_CONTROL=PASS") { throw "Cross-process browser layout control failed" }
           cmake -S probes/delegated-setup -B build/delegated-setup -G "Visual Studio 18 2026" -A x64
           if ($LASTEXITCODE -ne 0) { throw "Delegated setup configure failed" }
           cmake --build build/delegated-setup --config Release
@@ -2961,8 +2966,8 @@ jobs:
           print("SWCOMPAT_WINE_BROWSER_STRUCTURE_CONTROL=" + structure_control)
           if not quiesce_pinned_clr_prefix(wine, prefix):
               raise SystemExit("Virtual accessibility control cleanup unverified")
-          if host_control != "PASS" or structure_control != "PASS":
-              raise SystemExit("Host structure control failed")
+          if layout_control != "PASS" or host_control != "PASS" or structure_control != "PASS":
+              raise SystemExit("Browser layout or structure control failed")
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as output:
               output.write("SWCOMPAT_VIRTUAL_CONTROL=" + ("PASS" if passed else "UNAVAILABLE") + "\n")
               output.write("SWCOMPAT_BROWSER_RUNTIME_CONTROL=" + runtime_control + "\n")

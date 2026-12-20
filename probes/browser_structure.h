@@ -12,6 +12,7 @@ struct BrowserStructure {
     unsigned count = 0, same_owner = 0, min_depth = 0, max_depth = 0;
     unsigned styles = 0, widgets = 0;
     const char *architecture = "UNAVAILABLE";
+    const char *widget_layout = "UNAVAILABLE";
 };
 
 static const char *browser_process_architecture(HANDLE process) {
@@ -52,7 +53,8 @@ static bool browser_structure_node(HWND window, BrowserStructureNode &node) {
 }
 
 static BrowserStructure browser_structure(HANDLE root, HWND bound, HANDLE owner,
-                                           const wchar_t *family = L"msedgewebview2.exe") {
+                                           const wchar_t *family = L"msedgewebview2.exe",
+                                           const BrowserLayoutSnapshot *snapshot = nullptr) {
     BrowserStructure result;
     ChainNode root_before = {}, owner_before = {};
     DWORD bound_pid = 0;
@@ -61,7 +63,10 @@ static BrowserStructure browser_structure(HANDLE root, HWND bound, HANDLE owner,
         return result;
     result.architecture = browser_process_architecture(owner);
     BrowserChildScan scan;
-    EnumChildWindows(bound, collect_browser_children, reinterpret_cast<LPARAM>(&scan));
+    if (snapshot) {
+        if (!snapshot->complete) return result;
+        scan.windows = snapshot->windows;
+    } else EnumChildWindows(bound, collect_browser_children, reinterpret_cast<LPARAM>(&scan));
     if (scan.capped) return result;
     std::vector<BrowserStructureNode> nodes;
     std::vector<HWND> visible;
@@ -128,7 +133,33 @@ static BrowserStructure browser_structure(HANDLE root, HWND bound, HANDLE owner,
         owner_after.pid != owner_before.pid || owner_after.created != owner_before.created ||
         !GetWindowThreadProcessId(bound, &final_pid) || final_pid != owner_before.pid)
         return result;
+    if (snapshot) {
+        if (snapshot->visibility.size() != snapshot->widget_classes.size()) return result;
+        unsigned visible_count = 0, visible_widgets = 0;
+        for (std::size_t i = 0; i < snapshot->visibility.size(); ++i) {
+            if (snapshot->visibility[i].first != snapshot->widget_classes[i].first) return result;
+            if (snapshot->visibility[i].second) {
+                ++visible_count;
+                if (snapshot->widget_classes[i].second) ++visible_widgets;
+            }
+        }
+        if (result.count != visible_count || result.widgets != visible_widgets ||
+            !browser_layout_snapshot_valid(bound, *snapshot)) return result;
+        result.widget_layout = snapshot->widget_coverage;
+    }
     result.complete = true;
+    return result;
+}
+
+// Layout and structure must describe the same revalidated window hierarchy.
+// An unstable sample produces UNAVAILABLE for both rather than conflicting reports.
+static BrowserStructure browser_coherent_structure(HANDLE root, HWND bound, HANDLE owner,
+                                                   const char *&layout,
+                                                   const wchar_t *family = L"msedgewebview2.exe") {
+    BrowserLayoutSnapshot snapshot;
+    const char *coverage = browser_layout(root, bound, owner, family, &snapshot);
+    BrowserStructure result = browser_structure(root, bound, owner, family, &snapshot);
+    layout = result.complete ? coverage : "UNAVAILABLE";
     return result;
 }
 
@@ -138,9 +169,9 @@ static void print_browser_structure(const BrowserStructure &value) {
         std::printf("SWCOMPAT_PRIVATE_BROWSER_STRUCTURE=NOT_OBSERVED,ARCH=%s\n", value.architecture);
         return;
     }
-    std::printf("SWCOMPAT_PRIVATE_BROWSER_STRUCTURE=OBSERVED,COUNT=%u,SAME=%u,MIN=%u,MAX=%u,STYLE=%u,WIDGETS=%u,ARCH=%s\n",
+    std::printf("SWCOMPAT_PRIVATE_BROWSER_STRUCTURE=OBSERVED,COUNT=%u,SAME=%u,MIN=%u,MAX=%u,STYLE=%u,WIDGETS=%u,ARCH=%s,WIDGET_LAYOUT=%s\n",
                 value.count, value.same_owner, value.min_depth, value.max_depth,
-                value.styles, value.widgets, value.architecture);
+                value.styles, value.widgets, value.architecture, value.widget_layout);
 }
 
 static bool browser_structure_self_test() {
@@ -158,21 +189,32 @@ static bool browser_structure_self_test() {
     HWND child = CreateWindowExW(0, wc.lpszClassName, L"", WS_CHILD | WS_VISIBLE,
         0, 0, 200, 150, root, nullptr, instance, nullptr);
     HANDLE self = GetCurrentProcess();
-    BrowserStructure direct = browser_structure(self, root, self);
-    bool ok = child && direct.complete && direct.count == 1 && direct.same_owner == 1 &&
+    const char *layout = "UNAVAILABLE";
+    BrowserStructure direct = browser_coherent_structure(self, root, self, layout);
+    bool ok = child && !std::strcmp(layout, "PARTIAL") &&
+        !std::strcmp(direct.widget_layout, "PARTIAL") && direct.complete && direct.count == 1 && direct.same_owner == 1 &&
         direct.min_depth == 1 && direct.max_depth == 1 && direct.widgets == 1 &&
         (direct.styles & 1) && std::strcmp(direct.architecture, "UNAVAILABLE");
     HWND middle = CreateWindowExW(0, L"SWCompatBrowserStructureFixture", L"",
         WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, 0, 0, 250, 200, root, nullptr, instance, nullptr);
     if (child && middle) {
         SetParent(child, middle);
-        BrowserStructure nested = browser_structure(self, root, self);
-        ok = ok && nested.complete && nested.count == 1 && nested.min_depth == 2 &&
+        BrowserStructure nested = browser_coherent_structure(self, root, self, layout);
+        ok = ok && !std::strcmp(layout, "PARTIAL") && !std::strcmp(nested.widget_layout, "PARTIAL") &&
+            nested.complete && nested.count == 1 && nested.min_depth == 2 &&
             nested.max_depth == 2 && (nested.styles & 2);
     } else ok = false;
+    if (child && middle) {
+        const bool moved = SetWindowPos(child, nullptr, 500, 500, 200, 150,
+                                        SWP_NOZORDER | SWP_NOACTIVATE) != FALSE;
+        BrowserStructure outside = browser_coherent_structure(self, root, self, layout);
+        ok = ok && moved && outside.complete && outside.widgets == 1 &&
+            !std::strcmp(layout, "OUTSIDE") && !std::strcmp(outside.widget_layout, "OUTSIDE");
+    }
     if (child) ShowWindow(child, SW_HIDE);
-    BrowserStructure hidden = browser_structure(self, root, self);
-    ok = ok && hidden.complete && hidden.count == 0 && !browser_structure(nullptr, root, self).complete;
+    BrowserStructure hidden = browser_coherent_structure(self, root, self, layout);
+    ok = ok && hidden.complete && hidden.count == 0 && !std::strcmp(layout, "NO_VISIBLE") &&
+        !browser_structure(nullptr, root, self).complete;
     DestroyWindow(root);
     UnregisterClassW(L"Chrome_RenderWidgetHostHWND", instance);
     UnregisterClassW(L"SWCompatBrowserStructureFixture", instance);
