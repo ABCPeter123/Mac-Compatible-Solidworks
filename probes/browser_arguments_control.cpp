@@ -11,7 +11,7 @@ static const wchar_t *all_switches =
     L" --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
 
 #if defined(_WIN64)
-static bool test_fixture(const std::wstring &image, const wchar_t *args, unsigned expected) {
+static bool test_fixture(const std::wstring &image, const wchar_t *args, unsigned expected, bool subprocess = false) {
     std::wstring command = L"\"" + image + L"\" --fixture" + args;
     std::vector<wchar_t> mutable_command(command.begin(), command.end());
     mutable_command.push_back(L'\0');
@@ -30,7 +30,7 @@ static bool test_fixture(const std::wstring &image, const wchar_t *args, unsigne
                    WaitForSingleObject(child.hProcess, 10000) == WAIT_OBJECT_0;
     CloseHandle(child.hThread);
     CloseHandle(child.hProcess);
-    return cleaned && evidence.complete && evidence.switches == expected;
+    return cleaned && evidence.complete && evidence.switches == expected && evidence.subprocess == subprocess;
 }
 
 static int self_test() {
@@ -47,9 +47,11 @@ static int self_test() {
         bool baseline = test_fixture(images[i],
             L" --disable-accelerated-2d-canvas-extra --other=--disable-renderer-backgrounding", 0);
         bool switches = test_fixture(images[i], all_switches, 15);
+        bool subprocess = test_fixture(images[i], L" --type=renderer --disable-accelerated-2d-canvas", 1, true);
         std::printf("SWCOMPAT_BROWSER_ARGUMENT_CONTROL_%s_BASE=%s\n", views[i], baseline ? "PASS" : "UNVERIFIED");
         std::printf("SWCOMPAT_BROWSER_ARGUMENT_CONTROL_%s_FLAGS=%s\n", views[i], switches ? "PASS" : "UNVERIFIED");
-        if (!baseline || !switches) return 1;
+        std::printf("SWCOMPAT_BROWSER_ARGUMENT_CONTROL_%s_SUBPROCESS=%s\n", views[i], subprocess ? "PASS" : "UNVERIFIED");
+        if (!baseline || !switches || !subprocess) return 1;
     }
     return 0;
 }

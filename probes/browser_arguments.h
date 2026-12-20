@@ -13,6 +13,7 @@
 
 struct BrowserArgumentEvidence {
     bool complete = false;
+    bool subprocess = false;
     unsigned switches = 0;
 };
 
@@ -81,19 +82,21 @@ static BrowserArgumentEvidence inspect_browser_arguments(HANDLE process) {
         std::wmemchr(command.data.data(), L'\0', length / sizeof(wchar_t))) return result;
     int argc = 0;
     LPWSTR *argv = CommandLineToArgvW(command.data.data(), &argc);
-    if (!argv || argc < 1 || argc > 4096) {
-        if (argv) LocalFree(argv);
-        return result;
-    }
+    if (!argv || argc < 1) return result;
     const wchar_t *fixed[] = {
         L"--disable-accelerated-2d-canvas",
         L"--disable-background-timer-throttling",
         L"--disable-renderer-backgrounding",
         L"--disable-backgrounding-occluded-windows"
     };
-    for (int i = 1; i < argc; ++i)
-        for (unsigned j = 0; j < 4; ++j)
-            if (!std::wcscmp(argv[i], fixed[j])) result.switches |= 1u << j;
+    if (argc <= 4096) {
+        for (int i = 1; i < argc; ++i) {
+            if (!std::wcscmp(argv[i], L"--type") || !std::wcsncmp(argv[i], L"--type=", 7))
+                result.subprocess = true;
+            for (unsigned j = 0; j < 4; ++j)
+                if (!std::wcscmp(argv[i], fixed[j])) result.switches |= 1u << j;
+        }
+    }
     for (int i = 0; i < argc; ++i) SecureZeroMemory(argv[i], std::wcslen(argv[i]) * sizeof(wchar_t));
     LocalFree(argv);
     if (WaitForSingleObject(process, 0) != WAIT_TIMEOUT) return {};
