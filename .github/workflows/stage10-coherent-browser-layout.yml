@@ -33,3 +33,74 @@ jobs:
             & $probe $test
             if ($LASTEXITCODE -ne 0) { throw 'Native layout control failed' }
           }
+  macos-wine:
+    name: Isolated Apple Silicon Wine layout controls
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build a self-authored Windows probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          arch -x86_64 /usr/bin/true
+          if ! command -v x86_64-w64-mingw32-g++ >/dev/null; then
+            brew install mingw-w64
+          fi
+          x86_64-w64-mingw32-g++ -std=c++17 -O2 -static -municode -D_WIN32_WINNT=0x0A00 \
+            probes/solidworks_installer_ui_probe.cpp -o "$RUNNER_TEMP/layout-probe.exe" \
+            -luser32 -lkernel32 -lgdi32 -lole32 -loleaut32 -loleacc -luuid -lbcrypt -lshell32
+      - name: Authenticate pinned public Wine runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/wiage-runtime.tar.gz"
+          curl --fail --location --retry 3 --max-time 300 --output "$archive" \
+            "https://github.com/dttdrv/mage/releases/download/preview-2026-08-02/wiage-runtime.tar.gz"
+          printf '%s  %s\n' \
+            d0cea7ff492dd3801dfa26a2a7d5ed1331e60f65929318d17301a3ce9cbba56c \
+            "$archive" | shasum -a 256 -c -
+          python3 -m scripts.wine_engine_archive --archive "$archive"
+          mkdir -p "$RUNNER_TEMP/layout-wiage"
+          COPYFILE_DISABLE=1 tar --exclude='._*' --exclude='*/._*' \
+            -xzf "$archive" -C "$RUNNER_TEMP/layout-wiage"
+          rm -f "$archive"
+          wine="$RUNNER_TEMP/layout-wiage/wiage/bin/wine"
+          test -x "$wine" && test -x "${wine%/*}/wineserver"
+          echo "SWCOMPAT_WINE=$wine" >> "$GITHUB_ENV"
+      - name: Run bounded layout controls in a disposable prefix
+        shell: bash
+        env:
+          WINEMSYNC: '1'
+          MAGE_BACKGROUND_EXE: 'rundll32.exe:services.exe:explorer.exe:conhost.exe'
+        run: |
+          set -euo pipefail
+          export WINEPREFIX="$RUNNER_TEMP/layout-wine-prefix"
+          test ! -e "$WINEPREFIX"
+          cleanup_layout_prefix() {
+            if [ -d "$WINEPREFIX" ]; then
+              "${SWCOMPAT_WINE%/*}/wineserver" -k || true
+              "${SWCOMPAT_WINE%/*}/wineserver" -w || true
+            fi
+          }
+          trap cleanup_layout_prefix EXIT
+          python3 -m swcompat --prefix "$WINEPREFIX" --logs-dir "$RUNNER_TEMP/layout-wine-logs" \
+            init --timeout 120 --skip-bootstrap-mono-gecko
+          python3 - <<'PYTHON'
+          import os
+          import subprocess
+          from pathlib import Path
+          wine = os.environ["SWCOMPAT_WINE"]
+          probe = str(Path(os.environ["RUNNER_TEMP"]) / "layout-probe.exe")
+          controls = (
+              ("--browser-layout-self-test", b"SWCOMPAT_BROWSER_LAYOUT_SELF_TEST=PASS"),
+              ("--browser-structure-self-test", b"SWCOMPAT_BROWSER_STRUCTURE_SELF_TEST=PASS"),
+          )
+          for argument, marker in controls:
+              result = subprocess.run([wine, probe, argument], env=os.environ, stdout=subprocess.PIPE,
+                                      stderr=subprocess.DEVNULL, timeout=30, check=False)
+              if result.returncode or result.stdout.splitlines().count(marker) != 1:
+                  raise SystemExit("Wine browser control failed")
+              print(marker.decode("ascii"))
+          PYTHON
