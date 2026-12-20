@@ -24,3 +24,16 @@ target_link_libraries(webview2_render_probe PRIVATE ole32 user32 gdi32 crypt32)
 if(MSVC)
     target_compile_options(webview2_render_probe PRIVATE /W4 /EHsc /utf-8)
 endif()
+
+# Separate self-authored policy host, with the same requested privilege level
+# as the authenticated SLDIM manifest. The ordinary render probe stays unchanged.
+if(MSVC)
+    add_executable(webview2_policy_probe ../webview2_render_probe.cpp)
+    target_compile_features(webview2_policy_probe PRIVATE cxx_std_17)
+    target_include_directories(webview2_policy_probe PRIVATE "${WEBVIEW2_SDK_INCLUDE}")
+    target_link_libraries(webview2_policy_probe PRIVATE ole32 user32 gdi32 crypt32)
+    target_compile_options(webview2_policy_probe PRIVATE /W4 /EHsc /utf-8)
+    target_link_options(webview2_policy_probe PRIVATE "/MANIFESTUAC:level='highestAvailable' uiAccess='false'")
+    set_target_properties(webview2_policy_probe PROPERTIES OUTPUT_NAME webview2_render_probe
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/policy")
+endif()

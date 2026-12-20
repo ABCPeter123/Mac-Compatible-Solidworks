@@ -1,0 +1,150 @@
+name: Stage 10 elevated WebView2 policy control
+on:
+  push:
+    branches: [experiment/stage10-elevated-policy-control]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and verify self-authored elevated policy hosts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force build, out | Out-Null
+          curl.exe --fail --location --retry 3 --output build/sdk.zip 'https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.4314.35/microsoft.web.webview2.1.0.4314.35.nupkg'
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash build/sdk.zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne '90778deb1b77e36292828b4b5833c9255c27533f40e0ddd55891ae718944edc4') { throw 'SDK verification failed' }
+          Expand-Archive build/sdk.zip build/sdk
+          $sdk = (Resolve-Path build/sdk/build/native/include).Path
+          $mt = Get-ChildItem (Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Windows Kits/10/bin/*/x64/mt.exe') | Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$mt) { throw 'Manifest tool missing' }
+          foreach ($arch in @('Win32','x64')) {
+            $dir = if ($arch -eq 'Win32') { 'build/msvc32' } else { 'build/msvc64' }
+            $view = if ($arch -eq 'Win32') { '32' } else { '64' }
+            cmake -S probes/webview2 -B $dir -G 'Visual Studio 18 2026' -A $arch "-DWEBVIEW2_SDK_INCLUDE=$sdk"
+            if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed' }
+            cmake --build $dir --config Release --target webview2_policy_probe webview2_render_probe webview2_controller_probe --parallel 3
+            if ($LASTEXITCODE -ne 0) { throw 'Probe compilation failed' }
+            $exe = (Resolve-Path "$dir/policy/Release/webview2_render_probe.exe").Path
+            $manifest = "build/policy-$view.manifest"
+            & $mt.FullName "-inputresource:$exe;#1" "-out:$manifest" -nologo
+            if ($LASTEXITCODE -ne 0) { throw 'Manifest extraction failed' }
+            [xml]$xml = Get-Content -LiteralPath $manifest
+            $level = $xml.SelectSingleNode("//*[local-name()='requestedExecutionLevel']")
+            if (!$level -or $level.GetAttribute('level') -ne 'highestAvailable' -or $level.GetAttribute('uiAccess') -ne 'false') { throw 'Unexpected policy host manifest' }
+            New-Item -ItemType Directory -Force "out/policy-$view" | Out-Null
+            Copy-Item $exe "out/policy-$view/webview2_render_probe.exe"
+          }
+          Copy-Item build/msvc32/Release/webview2_render_probe.exe out/registry_helper.exe
+          Copy-Item build/msvc64/Release/webview2_controller_probe.exe out/webview2_controller_probe.exe
+          $vswhere = Join-Path ([Environment]::GetEnvironmentVariable('ProgramFiles(x86)')) 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'MSVC missing' }
+          $vcvars = Join-Path $vs 'VC/Auxiliary/Build/vcvars64.bat'
+          $cmd = "@echo off" + [Environment]::NewLine + 'call "' + $vcvars + '"' + [Environment]::NewLine + 'cl /nologo /W4 /O2 /DSWCOMPAT_WEBVIEW2 /Fe:out\webview2_win32_launch.exe probes\netfx481_win32_launch.c' + [Environment]::NewLine + 'exit /b %errorlevel%'
+          Set-Content build/compile.cmd $cmd -Encoding ascii
+          & cmd.exe /d /c build/compile.cmd
+          if ($LASTEXITCODE -ne 0) { throw 'Launcher compilation failed' }
+      - name: Authenticate official runtime digest
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          curl.exe --fail --location --retry 3 --output build/evergreen.exe 'https://go.microsoft.com/fwlink/?linkid=2124701'
+          if ($LASTEXITCODE -ne 0) { throw 'Runtime download failed' }
+          $file = Get-Item build/evergreen.exe
+          if ($file.Length -lt 8388608 -or $file.Length -gt 471859200) { throw 'Runtime size invalid' }
+          $sig = Get-AuthenticodeSignature $file.FullName
+          if ($sig.Status -ne 'Valid' -or !$sig.SignerCertificate -or $sig.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') { throw 'Runtime signature invalid' }
+          (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant() | Set-Content out/evergreen-installer.sha256 -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: self-authored-policy-hosts
+          path: out/
+          if-no-files-found: error
+          retention-days: 1
+  control:
+    needs: build
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      WINEMSYNC: '0'
+      MAGE_BACKGROUND_EXE: rundll32.exe:services.exe:explorer.exe:conhost.exe
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify bounded diagnostic classification
+        run: python3 -m unittest discover -s tests -p test_webview2_policy_control_standalone.py -v
+      - uses: actions/download-artifact@v4
+        with:
+          name: self-authored-policy-hosts
+          path: build
+      - uses: actions/cache/restore@v4
+        id: wiage
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/wiage-11.13-runtime.tar.gz
+          key: public-wiage-arm64-host-v1-d0cea7ff492dd3801dfa26a2a7d5ed1331e60f65929318d17301a3ce9cbba56c
+      - name: Verify and unpack pinned public Wiage
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/wiage-11.13-runtime.tar.gz"
+          test ! -L "$archive"
+          if [[ ! -f "$archive" ]]; then
+            curl --fail --location --retry 3 --max-time 600 --output "$archive" 'https://github.com/dttdrv/mage/releases/download/preview-2026-08-02/wiage-runtime.tar.gz'
+          fi
+          printf '%s  %s\n' d0cea7ff492dd3801dfa26a2a7d5ed1331e60f65929318d17301a3ce9cbba56c "$archive" | shasum -a 256 -c -
+          python3 -m scripts.wine_engine_archive --archive "$archive"
+          mkdir -p "$RUNNER_TEMP/msxml3-wine-build"
+          COPYFILE_DISABLE=1 tar --exclude='._*' --exclude='*/._*' -xzf "$archive" -C "$RUNNER_TEMP/msxml3-wine-build"
+          wine="$RUNNER_TEMP/msxml3-wine-build/wiage/bin/wine"
+          test -x "$wine"
+          echo "SWCOMPAT_WINE=$wine" >> "$GITHUB_ENV"
+      - name: Fetch verified SDK and signed runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --max-time 120 --output build/sdk.zip 'https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.4314.35/microsoft.web.webview2.1.0.4314.35.nupkg'
+          printf '%s  %s\n' 90778deb1b77e36292828b4b5833c9255c27533f40e0ddd55891ae718944edc4 build/sdk.zip | shasum -a 256 -c -
+          unzip -p build/sdk.zip runtimes/win-x86/native/WebView2Loader.dll > build/policy-32/WebView2Loader.dll
+          unzip -p build/sdk.zip runtimes/win-x64/native/WebView2Loader.dll > build/policy-64/WebView2Loader.dll
+          cp build/policy-64/WebView2Loader.dll build/WebView2Loader.dll
+          printf '%s  %s\n' d3fce90bdeecb08596e377dea6a316354dd8949e32ff09b89d51be00c14e21b6 build/WebView2Loader.dll | shasum -a 256 -c -
+          curl --fail --location --retry 3 --max-time 360 --output build/MicrosoftEdgeWebView2RuntimeInstallerX64.exe 'https://go.microsoft.com/fwlink/?linkid=2124701'
+          python3 - <<'PY'
+          import hashlib
+          from pathlib import Path
+          p = Path("build/MicrosoftEdgeWebView2RuntimeInstallerX64.exe")
+          with p.open("rb") as f:
+              assert hashlib.file_digest(f, "sha256").hexdigest() == Path("build/evergreen-installer.sha256").read_text().strip()
+          PY
+      - name: Prepare marked disposable prefix and install original runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          prefix="$RUNNER_TEMP/netfx40-msxml3-prefix"
+          python3 -m swcompat --wine "$SWCOMPAT_WINE" --prefix "$prefix" --logs-dir "$RUNNER_TEMP/policy-logs" init --timeout 120 --skip-bootstrap-mono-gecko
+          touch "$prefix/.swcompat-netfx481-disposable"
+          python3 -m swcompat --wine "$SWCOMPAT_WINE" --prefix "$prefix" --logs-dir "$RUNNER_TEMP/policy-logs" set-winver win11
+          touch "$prefix/.swcompat-webview2-disposable" "$prefix/.swcompat-solidworks-installer-disposable"
+          python3 -m scripts.webview2_runtime_trial --wine "$SWCOMPAT_WINE" --prefix "$prefix" \
+            --installer build/MicrosoftEdgeWebView2RuntimeInstallerX64.exe --sha256-file build/evergreen-installer.sha256 \
+            --probe build/webview2_controller_probe.exe --output build/runtime.json --timeout-seconds 360 \
+            --agree-disposable-prefix --experiment-full-win32-exit build/webview2_win32_launch.exe
+          python3 -m scripts.solidworks_runtime_gate --input build/runtime.json --require-ready
+          python3 -m scripts.netfx481_webview2_restart_gate --wine "$SWCOMPAT_WINE" --prefix "$prefix" \
+            --probe build/webview2_controller_probe.exe --initial build/runtime.json --output build/restart.json
+      - name: Test elevated policy and baseline on synthetic hosts
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m scripts.webview2_policy_control_standalone
+      - name: Remove downloaded runtime
+        if: always()
+        shell: bash
+        run: rm -f build/MicrosoftEdgeWebView2RuntimeInstallerX64.exe build/sdk.zip
