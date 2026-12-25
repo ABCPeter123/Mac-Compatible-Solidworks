@@ -239,7 +239,7 @@ static bool browser_layout_self_test() {
     HWND root = CreateWindowExW(WS_EX_TOOLWINDOW, L"SWCompatBrowserLayoutFixture", L"",
         WS_POPUP | WS_VISIBLE, 20, 20, 400, 300, nullptr, nullptr, wc.hInstance, nullptr);
     if (!root) return false;
-    HWND child = CreateWindowW(wc.lpszClassName, L"", WS_CHILD | WS_VISIBLE,
+    HWND child = CreateWindowW(L"Chrome_RenderWidgetHostHWND", L"", WS_CHILD | WS_VISIBLE,
         10, 10, 20, 20, root, nullptr, wc.hInstance, nullptr);
     const HANDLE self = GetCurrentProcess();
     if (!SetWindowPos(root, HWND_TOPMOST, 20, 20, 400, 300, SWP_NOACTIVATE)) return false;
