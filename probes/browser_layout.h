@@ -242,30 +242,33 @@ static bool browser_layout_self_test() {
     HWND child = CreateWindowW(wc.lpszClassName, L"", WS_CHILD | WS_VISIBLE,
         10, 10, 20, 20, root, nullptr, wc.hInstance, nullptr);
     const HANDLE self = GetCurrentProcess();
-    SetWindowPos(root, HWND_TOPMOST, 20, 20, 400, 300, SWP_NOACTIVATE);
+    if (!SetWindowPos(root, HWND_TOPMOST, 20, 20, 400, 300, SWP_NOACTIVATE)) return false;
     auto matches = [&](const char *expected) {
         return !std::strcmp(browser_layout(self, root, self), expected);
     };
-    auto occlusion_matches = [&](const char *state, const char *scope) {
+    auto occlusion_matches = [&](const char *case_name, const char *state, const char *scope) {
         BrowserLayoutSnapshot snapshot;
         const char *coverage = browser_layout(self, root, self, L"msedgewebview2.exe", &snapshot);
-        return !std::strcmp(coverage, "LARGE") &&
-            !std::strcmp(browser_occlusion_state(snapshot.widget_occlusion), state) &&
-            !std::strcmp(browser_occlusion_scope(snapshot.widget_occlusion), scope);
+        const char *actual_state = browser_occlusion_state(snapshot.widget_occlusion);
+        const char *actual_scope = browser_occlusion_scope(snapshot.widget_occlusion);
+        const bool passed = !std::strcmp(coverage, "LARGE") &&
+            !std::strcmp(actual_state, state) && !std::strcmp(actual_scope, scope);
+        std::printf("SWCOMPAT_BROWSER_OCCLUSION_%s=%s,%s\n", case_name, actual_state, actual_scope);
+        return passed;
     };
     auto resize = [&](int x, int y, int w, int h) {
         return SetWindowPos(child, nullptr, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE) != FALSE;
     };
     bool ok = child && matches("SMALL") && resize(10,10,200,150) && matches("PARTIAL") &&
-        resize(10,10,350,250) && matches("LARGE") && occlusion_matches("CLEAR", "NONE") &&
+        resize(10,10,350,250) && matches("LARGE") && occlusion_matches("CLEAR", "CLEAR", "NONE") &&
         resize(500,500,20,20) && matches("OUTSIDE");
     HWND overlay = CreateWindowW(L"SWCompatBrowserOccluderFixture", L"",
         WS_CHILD | WS_VISIBLE, 10, 10, 120, 250, root, nullptr, wc.hInstance, nullptr);
     if (overlay && child) {
         SetWindowPos(overlay, HWND_TOP, 10, 10, 120, 250, SWP_NOACTIVATE);
-        ok = ok && resize(10,10,350,250) && occlusion_matches("PARTIAL", "BOUND_CHILD");
+        ok = ok && resize(10,10,350,250) && occlusion_matches("PARTIAL", "PARTIAL", "BOUND_CHILD");
         SetWindowPos(overlay, HWND_TOP, 10, 10, 350, 250, SWP_NOACTIVATE);
-        ok = ok && occlusion_matches("COVERED", "BOUND_CHILD");
+        ok = ok && occlusion_matches("COVERED", "COVERED", "BOUND_CHILD");
         DestroyWindow(overlay);
         ok = ok && occlusion_matches("CLEAR", "NONE");
     } else ok = false;
