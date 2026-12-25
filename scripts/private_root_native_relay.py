@@ -24,10 +24,13 @@ OBSERVATIONS = frozenset({
 })
 
 
+MAX_PRIVATE_PACKET_BYTES = 192
+
+
 def read_line(fd: int, deadline: float) -> bytes:
     """Unbuffered bounded read; no private content in exceptions."""
     value = bytearray()
-    while len(value) < 128:
+    while len(value) < MAX_PRIVATE_PACKET_BYTES:
         remaining = deadline - time.monotonic()
         if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
             raise TimeoutError("Private identity deadline")
@@ -37,7 +40,7 @@ def read_line(fd: int, deadline: float) -> bytes:
         if ch == b"\n":
             return bytes(value).removesuffix(b"\r")
         value.extend(ch)
-    raise ValueError("Private identity transport oversized")
+    raise ValueError("Private identity transport exceeds bounded packet size")
 
 
 def parse_owner(line: bytes) -> int:
@@ -222,18 +225,26 @@ def parse_browser_structure(packet: bytes) -> dict:
     match = re.fullmatch(rb"SWCOMPAT_PRIVATE_BROWSER_STRUCTURE=OBSERVED,COUNT=" + number +
         rb",SAME=" + number + rb",MIN=" + number + rb",MAX=" + number +
         rb",STYLE=" + number + rb",WIDGETS=" + number + rb",ARCH=" + arch +
-        rb",WIDGET_LAYOUT=" + coverage, packet)
+        rb",WIDGET_LAYOUT=" + coverage +
+        rb",WIDGET_OCCLUSION=(CLEAR|PARTIAL|COVERED|UNAVAILABLE)" +
+        rb",WIDGET_OCCLUDER=(NONE|BOUND_CHILD|OUTSIDE_BOUND|MIXED|UNAVAILABLE)", packet)
     if not match:
         raise ValueError("Invalid browser structure packet")
     count, same, low, high, styles, widgets = map(int, match.groups()[:6])
     widget_layout = match[8].decode("ascii")
+    widget_occlusion = match[9].decode("ascii")
+    widget_occluder = match[10].decode("ascii")
     if not (1 <= count <= 16 and same <= count and 1 <= low <= high <= 32 and
             styles <= 31 and widgets <= count and
-            (widget_layout == "UNAVAILABLE" or (widget_layout == "NO_VISIBLE") == (widgets == 0))):
+            (widget_layout == "UNAVAILABLE" or (widget_layout == "NO_VISIBLE") == (widgets == 0)) and
+            (widget_occlusion == "UNAVAILABLE") == (widget_occluder == "UNAVAILABLE") and
+            (widget_occlusion == "CLEAR") == (widget_occluder == "NONE") and
+            (widgets > 0 or widget_occlusion == "UNAVAILABLE")):
         raise ValueError("Invalid browser structure bounds")
     return {"status": "OBSERVED", "count": count, "same_owner": same, "min_depth": low,
             "max_depth": high, "ancestor_styles": styles, "render_widgets": widgets,
-            "architecture": match[7].decode("ascii"), "widget_layout": widget_layout}
+            "architecture": match[7].decode("ascii"), "widget_layout": widget_layout,
+            "widget_occlusion": widget_occlusion, "widget_occluder": widget_occluder}
 
 
 def parse_initial_browser(packet: bytes) -> dict:
