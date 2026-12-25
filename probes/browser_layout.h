@@ -17,6 +17,13 @@ static bool browser_client_screen_rect(HWND window, RECT &rect) {
 
 // A completed snapshot can be reused by the structure census. Publish nothing
 // until the window set, visibility and geometry have all been revalidated.
+struct BrowserOcclusionSample {
+    bool complete = false;
+    HWND widget = nullptr;
+    RECT region = {};
+    unsigned target_hits = 0, bound_child_hits = 0, outside_hits = 0;
+};
+
 struct BrowserLayoutSnapshot {
     bool complete = false;
     std::vector<HWND> windows;
@@ -24,6 +31,7 @@ struct BrowserLayoutSnapshot {
     std::vector<BrowserLayoutNode> geometry;
     RECT base = {};
     const char *widget_coverage = "UNAVAILABLE";
+    BrowserOcclusionSample widget_occlusion;
 };
 
 static bool browser_layout_widget(HWND window, bool &widget) {
@@ -32,6 +40,40 @@ static bool browser_layout_widget(HWND window, bool &widget) {
     if (n <= 0 || n >= 127) return false;
     widget = !std::wcscmp(name, L"Chrome_RenderWidgetHostHWND");
     return true;
+}
+
+static bool browser_layout_sample_occlusion(HWND bound, HWND widget, const RECT &region,
+                                                BrowserOcclusionSample &sample) {
+    const int width = region.right - region.left, height = region.bottom - region.top;
+    if (width < 3 || height < 3 || !IsWindow(widget) || !IsWindowVisible(widget) ||
+        !IsChild(bound, widget)) return false;
+    sample = BrowserOcclusionSample{};
+    sample.widget = widget;
+    sample.region = region;
+    for (int y = 0; y < 3; ++y) for (int x = 0; x < 3; ++x) {
+        POINT point = {region.left + width * (2 * x + 1) / 6,
+                       region.top + height * (2 * y + 1) / 6};
+        HWND hit = WindowFromPoint(point);
+        if (!hit) return false;
+        if (hit == widget || IsChild(widget, hit)) ++sample.target_hits;
+        else if (hit == bound || IsChild(bound, hit)) ++sample.bound_child_hits;
+        else ++sample.outside_hits;
+    }
+    sample.complete = sample.target_hits + sample.bound_child_hits + sample.outside_hits == 9;
+    return sample.complete;
+}
+
+static const char *browser_occlusion_state(const BrowserOcclusionSample &sample) {
+    if (!sample.complete) return "UNAVAILABLE";
+    if (sample.target_hits == 9) return "CLEAR";
+    return sample.target_hits ? "PARTIAL" : "COVERED";
+}
+
+static const char *browser_occlusion_scope(const BrowserOcclusionSample &sample) {
+    if (!sample.complete) return "UNAVAILABLE";
+    if (!sample.bound_child_hits && !sample.outside_hits) return "NONE";
+    if (sample.bound_child_hits && sample.outside_hits) return "MIXED";
+    return sample.bound_child_hits ? "BOUND_CHILD" : "OUTSIDE_BOUND";
 }
 
 static bool browser_layout_snapshot_valid(HWND bound, const BrowserLayoutSnapshot &snapshot) {
@@ -52,6 +94,14 @@ static bool browser_layout_snapshot_valid(HWND bound, const BrowserLayoutSnapsho
             !GetWindowThreadProcessId(node.window, &pid) || pid != node.pid ||
             !browser_client_screen_rect(node.window, rect) || !EqualRect(&rect, &node.client))
             return false;
+    }
+    if (snapshot.widget_occlusion.complete) {
+        BrowserOcclusionSample live;
+        if (!browser_layout_sample_occlusion(bound, snapshot.widget_occlusion.widget,
+                                              snapshot.widget_occlusion.region, live) ||
+            live.target_hits != snapshot.widget_occlusion.target_hits ||
+            live.bound_child_hits != snapshot.widget_occlusion.bound_child_hits ||
+            live.outside_hits != snapshot.widget_occlusion.outside_hits) return false;
     }
     return true;
 }
@@ -130,7 +180,19 @@ static const char *browser_layout(HANDLE root, HWND bound, HANDLE owner,
         const unsigned rank = covered == 0 ? 1 : covered * 100 < area * 5 ? 2 :
                               covered * 2 < area ? 3 : 4;
         best = (std::max)(best, rank);
+        const unsigned prior_widget_rank = best_widget;
         if (widget) best_widget = (std::max)(best_widget, rank);
+        if (snapshot && widget && covered && rank >= prior_widget_rank) {
+            BrowserOcclusionSample candidate;
+            const bool sampled = browser_layout_sample_occlusion(bound, child, clipped, candidate);
+            const bool better = rank > prior_widget_rank ||
+                !snapshot->widget_occlusion.complete ||
+                candidate.target_hits > snapshot->widget_occlusion.target_hits;
+            if (better) {
+                if (sampled) snapshot->widget_occlusion = candidate;
+                else snapshot->widget_occlusion = BrowserOcclusionSample{};
+            }
+        }
     }
     BrowserChildScan final_scan;
     EnumChildWindows(bound, collect_browser_children, reinterpret_cast<LPARAM>(&final_scan));
@@ -172,20 +234,41 @@ static bool browser_layout_self_test() {
     if (!RegisterClassW(&wc)) return false;
     wc.lpszClassName = L"Chrome_RenderWidgetHostHWND";
     if (!RegisterClassW(&wc)) return false;
+    wc.lpszClassName = L"SWCompatBrowserOccluderFixture";
+    if (!RegisterClassW(&wc)) return false;
     HWND root = CreateWindowExW(WS_EX_TOOLWINDOW, L"SWCompatBrowserLayoutFixture", L"",
         WS_POPUP | WS_VISIBLE, 20, 20, 400, 300, nullptr, nullptr, wc.hInstance, nullptr);
     if (!root) return false;
     HWND child = CreateWindowW(wc.lpszClassName, L"", WS_CHILD | WS_VISIBLE,
         10, 10, 20, 20, root, nullptr, wc.hInstance, nullptr);
     const HANDLE self = GetCurrentProcess();
+    SetWindowPos(root, HWND_TOPMOST, 20, 20, 400, 300, SWP_NOACTIVATE);
     auto matches = [&](const char *expected) {
         return !std::strcmp(browser_layout(self, root, self), expected);
+    };
+    auto occlusion_matches = [&](const char *state, const char *scope) {
+        BrowserLayoutSnapshot snapshot;
+        const char *coverage = browser_layout(self, root, self, L"msedgewebview2.exe", &snapshot);
+        return !std::strcmp(coverage, "LARGE") &&
+            !std::strcmp(browser_occlusion_state(snapshot.widget_occlusion), state) &&
+            !std::strcmp(browser_occlusion_scope(snapshot.widget_occlusion), scope);
     };
     auto resize = [&](int x, int y, int w, int h) {
         return SetWindowPos(child, nullptr, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE) != FALSE;
     };
     bool ok = child && matches("SMALL") && resize(10,10,200,150) && matches("PARTIAL") &&
-        resize(10,10,350,250) && matches("LARGE") && resize(500,500,20,20) && matches("OUTSIDE");
+        resize(10,10,350,250) && matches("LARGE") && occlusion_matches("CLEAR", "NONE") &&
+        resize(500,500,20,20) && matches("OUTSIDE");
+    HWND overlay = CreateWindowW(L"SWCompatBrowserOccluderFixture", L"",
+        WS_CHILD | WS_VISIBLE, 10, 10, 120, 250, root, nullptr, wc.hInstance, nullptr);
+    if (overlay && child) {
+        SetWindowPos(overlay, HWND_TOP, 10, 10, 120, 250, SWP_NOACTIVATE);
+        ok = ok && resize(10,10,350,250) && occlusion_matches("PARTIAL", "BOUND_CHILD");
+        SetWindowPos(overlay, HWND_TOP, 10, 10, 350, 250, SWP_NOACTIVATE);
+        ok = ok && occlusion_matches("COVERED", "BOUND_CHILD");
+        DestroyWindow(overlay);
+        ok = ok && occlusion_matches("CLEAR", "NONE");
+    } else ok = false;
     if (child) ShowWindow(child, SW_HIDE);
     ok = ok && matches("NO_VISIBLE");
     HWND container = CreateWindowW(L"STATIC", L"", WS_CHILD | WS_VISIBLE, 0, 0, 20, 20,

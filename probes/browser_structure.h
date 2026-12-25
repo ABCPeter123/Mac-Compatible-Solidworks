@@ -13,6 +13,8 @@ struct BrowserStructure {
     unsigned styles = 0, widgets = 0;
     const char *architecture = "UNAVAILABLE";
     const char *widget_layout = "UNAVAILABLE";
+    const char *widget_occlusion = "UNAVAILABLE";
+    const char *widget_occluder = "UNAVAILABLE";
 };
 
 static const char *browser_process_architecture(HANDLE process) {
@@ -146,6 +148,8 @@ static BrowserStructure browser_structure(HANDLE root, HWND bound, HANDLE owner,
         if (result.count != visible_count || result.widgets != visible_widgets ||
             !browser_layout_snapshot_valid(bound, *snapshot)) return result;
         result.widget_layout = snapshot->widget_coverage;
+        result.widget_occlusion = browser_occlusion_state(snapshot->widget_occlusion);
+        result.widget_occluder = browser_occlusion_scope(snapshot->widget_occlusion);
     }
     result.complete = true;
     return result;
@@ -169,9 +173,10 @@ static void print_browser_structure(const BrowserStructure &value) {
         std::printf("SWCOMPAT_PRIVATE_BROWSER_STRUCTURE=NOT_OBSERVED,ARCH=%s\n", value.architecture);
         return;
     }
-    std::printf("SWCOMPAT_PRIVATE_BROWSER_STRUCTURE=OBSERVED,COUNT=%u,SAME=%u,MIN=%u,MAX=%u,STYLE=%u,WIDGETS=%u,ARCH=%s,WIDGET_LAYOUT=%s\n",
+    std::printf("SWCOMPAT_PRIVATE_BROWSER_STRUCTURE=OBSERVED,COUNT=%u,SAME=%u,MIN=%u,MAX=%u,STYLE=%u,WIDGETS=%u,ARCH=%s,WIDGET_LAYOUT=%s,WIDGET_OCCLUSION=%s,WIDGET_OCCLUDER=%s\n",
                 value.count, value.same_owner, value.min_depth, value.max_depth,
-                value.styles, value.widgets, value.architecture, value.widget_layout);
+                value.styles, value.widgets, value.architecture, value.widget_layout,
+                value.widget_occlusion, value.widget_occluder);
 }
 
 static bool browser_structure_self_test() {
