@@ -270,7 +270,7 @@ static bool browser_layout_self_test() {
         SetWindowPos(overlay, HWND_TOP, 10, 10, 350, 250, SWP_NOACTIVATE);
         ok = ok && occlusion_matches("COVERED", "COVERED", "BOUND_CHILD");
         DestroyWindow(overlay);
-        ok = ok && occlusion_matches("CLEAR", "NONE");
+        ok = ok && occlusion_matches("CLEAR", "CLEAR", "NONE");
     } else ok = false;
     if (child) ShowWindow(child, SW_HIDE);
     ok = ok && matches("NO_VISIBLE");
