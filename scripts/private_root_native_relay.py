@@ -24,7 +24,7 @@ OBSERVATIONS = frozenset({
 })
 
 
-MAX_PRIVATE_PACKET_BYTES = 192
+MAX_PRIVATE_PACKET_BYTES = 224
 
 
 def read_line(fd: int, deadline: float) -> bytes:
@@ -227,15 +227,37 @@ def parse_browser_structure(packet: bytes) -> dict:
         rb",STYLE=" + number + rb",WIDGETS=" + number + rb",ARCH=" + arch +
         rb",WIDGET_LAYOUT=" + coverage +
         rb",WIDGET_OCCLUSION=(CLEAR|PARTIAL|COVERED|UNAVAILABLE)" +
-        rb",WIDGET_OCCLUDER=(NONE|BOUND_CHILD|OUTSIDE_BOUND|MIXED|UNAVAILABLE)", packet)
+        rb",WIDGET_OCCLUDER=(NONE|BOUND_CHILD|OUTSIDE_BOUND|MIXED|UNAVAILABLE)" +
+        rb",WIDGET_HITS=(0|[1-9])/(0|[1-9])/(0|[1-9])", packet)
     if not match:
         raise ValueError("Invalid browser structure packet")
     count, same, low, high, styles, widgets = map(int, match.groups()[:6])
     widget_layout = match[8].decode("ascii")
     widget_occlusion = match[9].decode("ascii")
     widget_occluder = match[10].decode("ascii")
+    target_hits, bound_hits, outside_hits = map(int, match.groups()[10:13])
+    sampled = widget_occlusion != "UNAVAILABLE"
+    hits_valid = (target_hits + bound_hits + outside_hits == 9) if sampled else not (target_hits or bound_hits or outside_hits)
+    if widget_occluder == "NONE":
+        scope_valid = bound_hits == 0 and outside_hits == 0
+    elif widget_occluder == "BOUND_CHILD":
+        scope_valid = bound_hits > 0 and outside_hits == 0
+    elif widget_occluder == "OUTSIDE_BOUND":
+        scope_valid = bound_hits == 0 and outside_hits > 0
+    elif widget_occluder == "MIXED":
+        scope_valid = bound_hits > 0 and outside_hits > 0
+    else:
+        scope_valid = not sampled
+    if widget_occlusion == "CLEAR":
+        state_valid = target_hits == 9
+    elif widget_occlusion == "PARTIAL":
+        state_valid = 1 <= target_hits <= 8
+    elif widget_occlusion == "COVERED":
+        state_valid = target_hits == 0
+    else:
+        state_valid = not (target_hits or bound_hits or outside_hits)
     if not (1 <= count <= 16 and same <= count and 1 <= low <= high <= 32 and
-            styles <= 31 and widgets <= count and
+            styles <= 31 and widgets <= count and hits_valid and scope_valid and state_valid and
             (widget_layout == "UNAVAILABLE" or (widget_layout == "NO_VISIBLE") == (widgets == 0)) and
             (widget_occlusion == "UNAVAILABLE") == (widget_occluder == "UNAVAILABLE") and
             (widget_occlusion == "CLEAR") == (widget_occluder == "NONE") and
@@ -244,7 +266,8 @@ def parse_browser_structure(packet: bytes) -> dict:
     return {"status": "OBSERVED", "count": count, "same_owner": same, "min_depth": low,
             "max_depth": high, "ancestor_styles": styles, "render_widgets": widgets,
             "architecture": match[7].decode("ascii"), "widget_layout": widget_layout,
-            "widget_occlusion": widget_occlusion, "widget_occluder": widget_occluder}
+            "widget_occlusion": widget_occlusion, "widget_occluder": widget_occluder,
+            "widget_hits": {"target": target_hits, "bound_child": bound_hits, "outside": outside_hits}}
 
 
 def parse_initial_browser(packet: bytes) -> dict:
