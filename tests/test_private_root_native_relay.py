@@ -198,14 +198,14 @@ class PrivateRelayTests(unittest.TestCase):
         import time
         from scripts.private_root_native_relay import MAX_PRIVATE_PACKET_BYTES, read_line
         read_fd, write_fd = os.pipe()
-        packet = b"x" * 163 + b"\n"
+        packet = b"x" * 211 + b"\n"
         try:
             os.write(write_fd, packet)
             os.close(write_fd)
             self.assertEqual(read_line(read_fd, time.monotonic() + 1), packet[:-1])
         finally:
             os.close(read_fd)
-        self.assertEqual(MAX_PRIVATE_PACKET_BYTES, 192)
+        self.assertEqual(MAX_PRIVATE_PACKET_BYTES, 224)
 
 class BoundRelayTests(unittest.TestCase):
     def trial(self, *, binding=True, resolved=654, revalidated=True, finished=True,
@@ -413,7 +413,7 @@ class BoundRelayTests(unittest.TestCase):
                  b"SWCOMPAT_PRIVATE_INITIAL_BROWSER=VISIBLE_CLASS,NOT_APPLICABLE\n"
                  b"SWCOMPAT_PRIVATE_BROWSER_ANCESTORS=NOT_APPLICABLE,NOT_APPLICABLE\n")
         host=b"SWCOMPAT_PRIVATE_HOST_FAMILY=25,WINDOW=WINFORMS,TOKEN=NOT_ELEVATED\n"
-        structure=b"SWCOMPAT_PRIVATE_BROWSER_STRUCTURE=OBSERVED,COUNT=3,SAME=1,MIN=1,MAX=4,STYLE=3,WIDGETS=1,ARCH=X86,WIDGET_LAYOUT=PARTIAL,WIDGET_OCCLUSION=CLEAR,WIDGET_OCCLUDER=NONE\n"
+        structure=b"SWCOMPAT_PRIVATE_BROWSER_STRUCTURE=OBSERVED,COUNT=3,SAME=1,MIN=1,MAX=4,STYLE=3,WIDGETS=1,ARCH=X86,WIDGET_LAYOUT=PARTIAL,WIDGET_OCCLUSION=CLEAR,WIDGET_OCCLUDER=NONE,WIDGET_HITS=9/0/0\n"
         result,_=self.trial(modules=modules+host+structure,require_host_family=True)
         self.assertEqual(result["identity"],"PASS")
         self.assertEqual(result["native_browser_structure"]["max_depth"],4)
@@ -451,7 +451,7 @@ class BoundRelayTests(unittest.TestCase):
                  b"SWCOMPAT_PRIVATE_INITIAL_BROWSER=VISIBLE_CLASS,NOT_APPLICABLE\n"
                  b"SWCOMPAT_PRIVATE_BROWSER_ANCESTORS=NOT_APPLICABLE,NOT_APPLICABLE\n"
                  b"SWCOMPAT_PRIVATE_HOST_FAMILY=0,WINDOW=MFC,TOKEN=ELEVATED\n")
-        structure=b"SWCOMPAT_PRIVATE_BROWSER_STRUCTURE=OBSERVED,COUNT=1,SAME=0,MIN=2,MAX=2,STYLE=0,WIDGETS=1,ARCH=X86,WIDGET_LAYOUT=PARTIAL,WIDGET_OCCLUSION=CLEAR,WIDGET_OCCLUDER=NONE\n"
+        structure=b"SWCOMPAT_PRIVATE_BROWSER_STRUCTURE=OBSERVED,COUNT=1,SAME=0,MIN=2,MAX=2,STYLE=0,WIDGETS=1,ARCH=X86,WIDGET_LAYOUT=PARTIAL,WIDGET_OCCLUSION=CLEAR,WIDGET_OCCLUDER=NONE,WIDGET_HITS=9/0/0\n"
         result,_=self.trial(census_packet=census,modules=modules+structure,
                             require_virtual_census=True,require_host_family=True)
         self.assertEqual(result["identity"],"PASS")

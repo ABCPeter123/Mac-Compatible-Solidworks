@@ -11,6 +11,7 @@ struct BrowserStructure {
     bool complete = false;
     unsigned count = 0, same_owner = 0, min_depth = 0, max_depth = 0;
     unsigned styles = 0, widgets = 0;
+    unsigned widget_target_hits = 0, widget_bound_child_hits = 0, widget_outside_hits = 0;
     const char *architecture = "UNAVAILABLE";
     const char *widget_layout = "UNAVAILABLE";
     const char *widget_occlusion = "UNAVAILABLE";
@@ -150,6 +151,11 @@ static BrowserStructure browser_structure(HANDLE root, HWND bound, HANDLE owner,
         result.widget_layout = snapshot->widget_coverage;
         result.widget_occlusion = browser_occlusion_state(snapshot->widget_occlusion);
         result.widget_occluder = browser_occlusion_scope(snapshot->widget_occlusion);
+        if (snapshot->widget_occlusion.complete) {
+            result.widget_target_hits = snapshot->widget_occlusion.target_hits;
+            result.widget_bound_child_hits = snapshot->widget_occlusion.bound_child_hits;
+            result.widget_outside_hits = snapshot->widget_occlusion.outside_hits;
+        }
     }
     result.complete = true;
     return result;
@@ -173,10 +179,11 @@ static void print_browser_structure(const BrowserStructure &value) {
         std::printf("SWCOMPAT_PRIVATE_BROWSER_STRUCTURE=NOT_OBSERVED,ARCH=%s\n", value.architecture);
         return;
     }
-    std::printf("SWCOMPAT_PRIVATE_BROWSER_STRUCTURE=OBSERVED,COUNT=%u,SAME=%u,MIN=%u,MAX=%u,STYLE=%u,WIDGETS=%u,ARCH=%s,WIDGET_LAYOUT=%s,WIDGET_OCCLUSION=%s,WIDGET_OCCLUDER=%s\n",
+    std::printf("SWCOMPAT_PRIVATE_BROWSER_STRUCTURE=OBSERVED,COUNT=%u,SAME=%u,MIN=%u,MAX=%u,STYLE=%u,WIDGETS=%u,ARCH=%s,WIDGET_LAYOUT=%s,WIDGET_OCCLUSION=%s,WIDGET_OCCLUDER=%s,WIDGET_HITS=%u/%u/%u\n",
                 value.count, value.same_owner, value.min_depth, value.max_depth,
                 value.styles, value.widgets, value.architecture, value.widget_layout,
-                value.widget_occlusion, value.widget_occluder);
+                value.widget_occlusion, value.widget_occluder, value.widget_target_hits,
+                value.widget_bound_child_hits, value.widget_outside_hits);
 }
 
 static bool browser_structure_self_test() {
