@@ -1,6 +1,6 @@
 # Project handoff and linear roadmap
 
-**Last checkpoint:** 2026-12-29 UTC, browser occlusion counts validated.
+**Last checkpoint:** 2026-12-30 UTC, authenticated installer retry blocked by GitHub approval.
 **Goal:** Run the original legitimately licensed Windows SOLIDWORKS application on Apple Silicon macOS through Wine/Wiage, Rosetta and Metal.
 **Current priority:** Nine of 14 scoped stages verified (64.3%). Stage 10 remains partial. Active branch `experiment/stage10-authentic-integrated` is `28b0794a3f8a0a55a4681a3f6d80e904f1abe735`. Draft PR #302 remains open and unmerged on a separate experimental branch.
 
@@ -11,6 +11,8 @@ Candidate commit `7164b298e32f522bb537eb7f149c8d7dbd40d8e3` adds strict, bounded
 Integrated commit `28b0794a3f8a0a55a4681a3f6d80e904f1abe735` contains the same change. Its source preflight passed, but [52633514373](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/52633514373) failed before native launch in job 162877955880 with `PRESIGNED_URL_EXPIRED`. No new hit counts were collected. The synthetic installer guardrails passed in [52633514287](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/52633514287); its licensed-media jobs were skipped.
 
 **Next action:** Refresh the private `SWCOMPAT_INSTALLER_URL` GitHub Actions secret, then retry the failed authenticated job or dispatch the authorized integrated workflow with the three existing native-observation flags. The project runbook records the AWS CLI command. Keep the existing SHA-256 only if the object is unchanged. R2 presigned URLs expire after at most seven days, so a one-month URL cannot be used. Do not share the URL. After the retry, inspect `WIDGET_HITS` and use its counts to distinguish in-window stacking from outside-window coverage.
+
+**2026-12-30 update:** The owner reports the URL secret was refreshed. GitHub job `162877955880` in run [52633514373](https://github.com/ABCPeter123/Mac-Compatible-Solidworks/actions/runs/52633514373) is the sole failed authenticated fetch job; its fetch step failed before signature/hash verification, and dependent installer/Apple Silicon jobs were skipped. A request to rerun only this job was rejected by the GitHub connector because the action requires approval and approval policy is `never`. No retry started and no new run ID exists. **Next action:** the owner must rerun failed job `162877955880` in GitHub Actions, or run the documented dispatch after confirming the updated secret is in place. Then inspect the fetch/authentication result and continue the native observation gates only if upstream authentication passes.
 
 Full installation NOT_VERIFIED, activation NOT_ATTEMPTED, CAD NOT_TESTED and compatibility NOT_DEMONSTRATED.
 
