@@ -1,6 +1,8 @@
 # Project handoff and linear roadmap
 
 **Last checkpoint:** 2026-12-30 UTC, current-secret retry blocked by GitHub tool approval policy.
+**CI trigger update:** The SOLIDWORKS bootstrap synthetic guardrails and offline installer media preflight now run on every main push and pull request, without path filters. Authenticated installer download, signature verification, and native trial remain manual-dispatch-only. Focused local tests passed (34 run, 5 platform-dependent skips). Next action after commit: confirm push-triggered synthetic workflow runs; resume the authenticated trial only by explicit dispatch after the private URL is valid.
+
 **Goal:** Run the original legitimately licensed Windows SOLIDWORKS application on Apple Silicon macOS through Wine/Wiage, Rosetta and Metal.
 **Current priority:** Nine of 14 scoped stages verified (64.3%). Stage 10 remains partial. Active branch `experiment/stage10-authentic-integrated` is `28b0794a3f8a0a55a4681a3f6d80e904f1abe735`. Draft PR #302 remains open and unmerged on a separate experimental branch.
 

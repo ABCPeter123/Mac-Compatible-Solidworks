@@ -6,6 +6,8 @@ Every pull request and push to `main` runs [Compatibility foundation](../.github
 
 These code-only jobs cannot demonstrate a completed Microsoft installer or working SOLIDWORKS. A green infrastructure workflow is not proof of installation.
 
+The SOLIDWORKS bootstrap trial's synthetic guardrails and offline installer media preflight also run on every `main` push and pull request, without path filters. In the bootstrap workflow, every authenticated download, signature check, installer launch, and Apple Silicon trial job remains gated on an explicit `workflow_dispatch`; ordinary commits run only synthetic checks and builds.
+
 ## Authenticated installer jobs
 
 The reusable [original .NET 4.0 / 4.8 servicing workflow](../.github/workflows/netfx40-legacy-ci.yml) is `workflow_dispatch` and `workflow_call` gated. The single current, main-only, **self-path-triggered** authentic x64 .NET 4.8 test is [Wiage NGen preflight and signed MSI/MSP](../.github/workflows/netfx48-wiage-ngen-progress-msi-once-ci.yml). It calls the same reusable workflow with pinned Wine, macOS 26, Microsoft media authentication, genuine original x64/x86 NGen preflight, bounded progress-gated retry, unmodified vendor signed MSI/MSP, and independent full Win32 MSP exit capture.

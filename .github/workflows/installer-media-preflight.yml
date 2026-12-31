@@ -2,15 +2,8 @@ name: Offline SOLIDWORKS installer media preflight
 
 on:
   push:
-    paths:
-      - '.github/workflows/installer-media-preflight.yml'
-      - 'scripts/installer_media_preflight.py'
-      - 'tests/test_installer_media_preflight.py'
+    branches: [main]
   pull_request:
-    paths:
-      - '.github/workflows/installer-media-preflight.yml'
-      - 'scripts/installer_media_preflight.py'
-      - 'tests/test_installer_media_preflight.py'
   workflow_dispatch:
 
 permissions:

@@ -1,34 +1,8 @@
 name: Licensed SOLIDWORKS bootstrapper first-launch trial
 on:
   push:
-    paths:
-      - '.github/workflows/solidworks-bootstrap-trial.yml'
-      - 'scripts/solidworks_bootstrap_trial.py'
-      - 'tests/test_solidworks_bootstrap_trial.py'
-      - 'scripts/solidworks_private_media_fetch.py'
-      - 'tests/test_solidworks_private_media_fetch.py'
-      - 'scripts/solidworks_bootstrap_trial.py'
-      - 'probes/solidworks_installer_ui_probe.cpp'
-      - 'probes/installer-ui/CMakeLists.txt'
-      - 'tests/test_solidworks_ui_census.py'
-      - 'scripts/solidworks_ui_gdi_reference.py'
-      - 'tests/test_solidworks_ui_gdi_reference.py'
-      - 'scripts/solidworks_runtime_gate.py'
-      - 'tests/test_solidworks_runtime_gate.py'
+    branches: [main]
   pull_request:
-    paths:
-      - '.github/workflows/solidworks-bootstrap-trial.yml'
-      - 'scripts/solidworks_bootstrap_trial.py'
-      - 'tests/test_solidworks_bootstrap_trial.py'
-      - 'scripts/solidworks_private_media_fetch.py'
-      - 'tests/test_solidworks_private_media_fetch.py'
-      - 'probes/solidworks_installer_ui_probe.cpp'
-      - 'probes/installer-ui/CMakeLists.txt'
-      - 'tests/test_solidworks_ui_census.py'
-      - 'scripts/solidworks_ui_gdi_reference.py'
-      - 'tests/test_solidworks_ui_gdi_reference.py'
-      - 'scripts/solidworks_runtime_gate.py'
-      - 'tests/test_solidworks_runtime_gate.py'
   workflow_dispatch:
 permissions:
   contents: read
