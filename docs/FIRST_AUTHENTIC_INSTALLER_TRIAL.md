@@ -9,9 +9,9 @@ Renew the existing signed GET URL from the owner's authenticated local AWS CLI. 
 ```powershell
 $bucket = "swcompat-installer-private"
 $key = "SolidworksSetup.exe"
-$url = aws s3 presign "s3://$bucket/$key" --endpoint-url $endpoint --profile swcompat-r2 --region auto --expires-in 604800
+$url = (aws s3 presign "s3://$bucket/$key" --endpoint-url $endpoint --profile swcompat-r2 --region auto --expires-in 604800).Trim()
 if ($LASTEXITCODE -ne 0 -or -not $url) { throw "Presign failed" }
-$url | gh secret set SWCOMPAT_INSTALLER_URL --repo ABCPeter123/Mac-Compatible-Solidworks
+gh secret set SWCOMPAT_INSTALLER_URL --repo ABCPeter123/Mac-Compatible-Solidworks --body $url
 if ($LASTEXITCODE -ne 0) { throw "Secret update failed" }
 Remove-Variable url
 ```
